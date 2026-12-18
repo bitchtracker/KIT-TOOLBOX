@@ -27,6 +27,10 @@ import PdfRedactTool from "../../components/tools/PdfRedactTool.svelte";
 import ImageMarkupTool from "../../components/tools/ImageMarkupTool.svelte";
 import BeautifyTool from "../../components/tools/BeautifyTool.svelte";
 import ColorPickerTool from "../../components/tools/ColorPickerTool.svelte";
+import ScreenshotTool from "../../components/tools/ScreenshotTool.svelte";
+import RecordTool from "../../components/tools/RecordTool.svelte";
+import WebPdfTool from "../../components/tools/WebPdfTool.svelte";
+import CoordinateTool from "../../components/tools/CoordinateTool.svelte";
 import DownloadTool from "../../components/tools/DownloadTool.svelte";
 import JsonTool from "../../components/tools/JsonTool.svelte";
 import Base64Tool from "../../components/tools/Base64Tool.svelte";
@@ -67,6 +71,12 @@ const customTools: ToolDef[] = [
   { id: "redact-image", name: "Redact Image", desc: "Black out, pixelate or blur private details", cat: "Images", icon: "shield", kind: "custom", component: ImageMarkupTool, acceptsDrop: true, keywords: "redact blur pixelate censor hide face license plate private" },
   { id: "beautify-screenshot", name: "Beautify Screenshot", desc: "Add a background, padding, rounded corners and shadow", cat: "Images", icon: "Images", kind: "custom", component: BeautifyTool, acceptsDrop: true, keywords: "screenshot pretty background frame shadow mockup social share" },
   { id: "color-picker", name: "Color Picker", desc: "Pick colors from the screen, convert and check contrast", cat: "Images", icon: "globe", kind: "custom", component: ColorPickerTool, keywords: "color picker eyedropper hex rgb hsl oklch contrast wcag palette" },
+  // Phase 2C: capture + web
+  { id: "screenshot", name: "Screenshot", desc: "Capture the screen, keep any part of it, annotate or copy", cat: "Images", icon: "Images", kind: "custom", component: ScreenshotTool, keywords: "screenshot screen capture snip print screen grab" },
+  { id: "record-screen", name: "Record Screen", desc: "Record your screen to MP4, with microphone if you like", cat: "Video", icon: "Video", kind: "custom", component: RecordTool, keywords: "screen recording capture video tutorial screencast obs" },
+  { id: "record-audio", name: "Record Audio", desc: "Record from your microphone to MP3, M4A, WAV or FLAC", cat: "Audio", icon: "Audio", kind: "custom", component: RecordTool, keywords: "record microphone voice memo dictaphone audio" },
+  { id: "webpage-to-pdf", name: "Web Page to PDF", desc: "Save any web page or HTML file as a PDF", cat: "Documents", icon: "globe", kind: "custom", component: WebPdfTool, keywords: "web page website url html print pdf save article" },
+  { id: "coordinate-picker", name: "Coordinate Picker", desc: "Click a map to get coordinates, or look up a place (online)", cat: "Developer", icon: "globe", kind: "custom", component: CoordinateTool, keywords: "gps coordinates latitude longitude map location openstreetmap geocode address" },
 ];
 
 export const TOOLS: ToolDef[] = [...videoTools, ...mediaTools2.filter((t) => t.cat === "Video"), ...audioTools, ...imageTools, ...mediaTools2.filter((t) => t.cat !== "Video"), ...pdfTools, ...docTools, ...fileTools, ...customTools];

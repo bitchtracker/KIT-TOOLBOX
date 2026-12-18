@@ -5,7 +5,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join, resolve } from "node:path";
-import { connect } from "./cdp.mjs";
+import { connect, restoreSettings, useTestSettings } from "./cdp.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const FX = join(ROOT, "test", "fixtures");
@@ -165,6 +165,11 @@ print(tot/3)`));
   ["convert-documents", ["phase2 & more/Zahlen & Daten.xlsx"], { to: "csv" }, ([o]) => { const t = readFileSync(o, "utf8"); assert(/Äpfel,3,1.5/.test(t), t); }],
   ["convert-documents", ["phase2 & more/Zahlen & Daten.xlsx"], { to: "csvde" }, ([o]) => { const t = readFileSync(o, "utf8"); assert(/Äpfel;3;1,5/.test(t), t); }],
   ["convert-documents", ["phase2 & more/Präsentation 2026.pptx"], { to: "odp" }, ([o]) => { assert(o.endsWith(".odp"), o); }],
+  ["markdown-to-pdf", ["phase2 & more/Notizen – README.md"], { html: true }, ([pdf, html]) => {
+    const r = JSON.parse(py(`import fitz,json; d=fitz.open(r'''${pdf}'''); print(json.dumps({"t": d[0].get_text(), "imgs": len(d[0].get_images()), "w": d[0].rect.width}))`).split(/\r?\n/).pop());
+    assert(/Projekt Grüße/.test(r.t) && /Äpfel/.test(r.t) && /code block/.test(r.t) && !/HACKED/.test(r.t) && r.imgs >= 1 && Math.round(r.w) === 595, JSON.stringify(r));
+    const h = readFileSync(html, "utf8"); assert(!/<script|onerror/i.test(h), "unsanitized HTML");
+  }],
   // ---------- Phase 2: archives ----------
   ["create-archive", ["phase2 & more/Bericht Q4 (final).docx", "phase2 & more/Zahlen & Daten.xlsx", "phase2 & more/Untertitel – Grüße [de].srt"], { name: "Test & Archiv", format: "zip", password: "geheim" }, ([o]) => {
     const l = sevenZip(["l", "-slt", o]).stdout; assert(/Untertitel – Grüße \[de\]\.srt/.test(l) && /AES-256/.test(l), l.slice(-400));
@@ -178,7 +183,7 @@ const kit = await connect();
 await kit.evaluate(`(async () => { for (let i = 0; i < 100 && !window.__kit; i++) await new Promise(r => setTimeout(r, 100)); return !!window.__kit; })()`);
 // write test results into test/out instead of the user's Downloads (not persisted)
 const OUT = join(ROOT, "test", "out");
-const prevRoot = await kit.evaluate(`(() => { const s = window.__kit.state.settings; const p = s.outputRoot; s.outputRoot = ${JSON.stringify(OUT)}; s.openWhenDone = false; return p; })()`);
+const prevRoot = await useTestSettings(kit, OUT);
 process.on("exit", () => {});
 
 async function runTool(id, files, opts) {
@@ -248,6 +253,6 @@ if (!filter || "extract-archive".includes(filter)) {
 
 console.log(`\n${pass} passed, ${fail} failed in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 if (failures.length) console.log("\nFailures:\n  " + failures.join("\n  "));
-await kit.evaluate(`(() => { window.__kit.state.settings.outputRoot = ${JSON.stringify(prevRoot)}; return true; })()`);
+await restoreSettings(kit, prevRoot);
 kit.close();
 process.exit(fail ? 1 : 0);

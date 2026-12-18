@@ -3,6 +3,7 @@
 //! (OCR via Windows.Media.Ocr, lossless metadata stripping, PNG optimisation, hashing).
 
 mod fsops;
+mod printpdf;
 mod native;
 mod pdfimg;
 
@@ -26,6 +27,8 @@ const ALLOWED: &[&str] = &["ffmpeg", "ffprobe", "yt-dlp", "qpdf", "soffice", "7z
 struct Procs {
     pids: Mutex<HashMap<String, u32>>,
     cancelled: Mutex<HashMap<String, bool>>,
+    /// stdin of processes started with `stdin: true` (recordings stop gracefully by writing "q")
+    stdins: tokio::sync::Mutex<HashMap<String, tokio::process::ChildStdin>>,
 }
 
 struct Awake(Arc<AtomicBool>);
@@ -156,6 +159,7 @@ async fn run_process(
     args: Vec<String>,
     cwd: Option<String>,
     keep_lines: Option<usize>,
+    stdin: Option<bool>,
 ) -> Result<ProcResult, String> {
     let path = resolve_program(&app, &program)?;
     let mut cmd = base_command(&path);
@@ -163,7 +167,13 @@ async fn run_process(
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
+    if stdin == Some(true) {
+        cmd.stdin(Stdio::piped());
+    }
     let mut child = cmd.spawn().map_err(|e| format!("could not start {program}: {e}"))?;
+    if let Some(si) = child.stdin.take() {
+        procs.stdins.lock().await.insert(id.clone(), si);
+    }
     let pid = child.id().unwrap_or(0);
     procs.pids.lock().unwrap().insert(id.clone(), pid);
     let keep = keep_lines.unwrap_or(60);
@@ -173,8 +183,41 @@ async fn run_process(
     let stdout = out.await.unwrap_or_default();
     let stderr = err.await.unwrap_or_default();
     procs.pids.lock().unwrap().remove(&id);
+    procs.stdins.lock().await.remove(&id);
     let cancelled = procs.cancelled.lock().unwrap().remove(&id).unwrap_or(false);
     Ok(ProcResult { code: status.code().unwrap_or(-1), cancelled, stdout, stderr })
+}
+
+/// Audio input devices ffmpeg can record from (DirectShow names).
+#[tauri::command]
+async fn list_capture_devices(app: AppHandle) -> Result<Vec<String>, String> {
+    let path = resolve_program(&app, "ffmpeg")?;
+    let mut cmd = base_command(&path);
+    cmd.args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"]);
+    let out = cmd.output().await.map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stderr);
+    let mut devs = Vec::new();
+    for line in text.lines() {
+        // [dshow @ 000001] "Mikrofon (Realtek(R) Audio)" (audio)
+        if line.contains("(audio)") {
+            if let (Some(a), Some(b)) = (line.find('"'), line.rfind('"')) {
+                if b > a {
+                    devs.push(line[a + 1..b].to_string());
+                }
+            }
+        }
+    }
+    Ok(devs)
+}
+
+/// Write to the stdin of a process started with `stdin: true` (e.g. "q" stops an ffmpeg recording cleanly).
+#[tauri::command]
+async fn proc_write(procs: State<'_, Arc<Procs>>, id: String, data: String) -> Result<(), String> {
+    use tokio::io::AsyncWriteExt;
+    let mut map = procs.stdins.lock().await;
+    let si = map.get_mut(&id).ok_or("process is not running")?;
+    si.write_all(data.as_bytes()).await.map_err(|e| e.to_string())?;
+    si.flush().await.map_err(|e| e.to_string())
 }
 
 /// Run a short command and capture all output (used for ffprobe, versions, ...).
@@ -516,6 +559,9 @@ pub fn run() {
             fsops::list_dir,
             fsops::recycle,
             fsops::recycle_bin_enabled,
+            proc_write,
+            printpdf::html_to_pdf,
+            list_capture_devices,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kit");

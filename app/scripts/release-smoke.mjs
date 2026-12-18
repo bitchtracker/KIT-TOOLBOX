@@ -41,13 +41,22 @@ const r = await ev(`(async () => {
   const c = await inv("run_capture", { program: "ffmpeg", args: ["-hide_banner", "-y", "-i", ${JSON.stringify(src)}, "-vn", "-c:a", "libmp3lame", ${JSON.stringify(out)}] });
   const size = await inv("file_size", { path: ${JSON.stringify(out)} });
   const bad = await inv("run_capture", { program: "cmd", args: ["/c", "echo hi"] }).then(() => "ALLOWED", (err) => "rejected: " + err);
+  const sz = await inv("run_capture", { program: "7z", args: ["i"] });
+  const html = ${JSON.stringify(join(ROOT, "test", "out", "release print.html"))};
+  await inv("write_text", { path: html, text: "<meta charset=utf-8><h1>Release Grüße</h1>" });
+  const pdf = ${JSON.stringify(join(ROOT, "test", "out", "release print.pdf"))};
+  const printed = await inv("html_to_pdf", { url: html, out: pdf, opts: { paper: "a4", landscape: false, backgrounds: true, margin: 0.4, wait_ms: 200 } }).then(() => "ok", (e) => "ERR " + e);
+  const pdfBytes = await inv("file_size", { path: pdf });
+  const bin = await inv("recycle_bin_enabled", { path: ${JSON.stringify("C:\\")} });
+  const mics = await inv("list_capture_devices");
   return { bin: e.bin_dir, soffice: e.soffice, ffmpeg: first(f.stdout), qpdf: first(q.stdout), ytdlp: first(y.stdout), ocr: o.map((l) => l.tag),
-    convert: c.code, mp3Bytes: size, tools: document.querySelectorAll(".tool").length, notAllowed: bad };
+    convert: c.code, mp3Bytes: size, tools: document.querySelectorAll(".tool").length, notAllowed: bad,
+    sevenZip: sz.stdout.split("\\n").map((l) => l.trim()).find((l) => l.startsWith("7-Zip")) ?? "", printed, pdfBytes, recycleBinOnC: bin, mics: mics.length };
 })()`);
 console.log(JSON.stringify(r, null, 2));
 await send("Page.captureScreenshot", { format: "png" }).then((s) =>
   import("node:fs").then((fs) => fs.writeFileSync(join(ROOT, "test", "release.png"), Buffer.from(s.data, "base64"))));
 ws.close();
-const ok = r.convert === 0 && r.mp3Bytes > 1000 && r.tools > 40 && /ffmpeg version/.test(r.ffmpeg) && /qpdf/.test(r.qpdf) && r.notAllowed.startsWith("rejected");
+const ok = r.convert === 0 && r.mp3Bytes > 1000 && r.tools > 80 && /ffmpeg version/.test(r.ffmpeg) && /qpdf/.test(r.qpdf) && r.notAllowed.startsWith("rejected") && /7-Zip/.test(r.sevenZip) && r.printed === "ok" && r.pdfBytes > 1000;
 console.log(ok ? "RELEASE SMOKE: PASS" : "RELEASE SMOKE: FAIL");
 process.exit(ok ? 0 : 1);

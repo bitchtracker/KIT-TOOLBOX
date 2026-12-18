@@ -2,7 +2,7 @@
 // Usage: node scripts/ui-test.mjs <screenshot dir>
 import { join, resolve } from "node:path";
 import { mkdirSync } from "node:fs";
-import { connect } from "./cdp.mjs";
+import { connect, restoreSettings, useTestSettings } from "./cdp.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const SHOTS = process.argv[2] ?? join(ROOT, "test", "shots");
@@ -21,7 +21,7 @@ const typeInto = (sel, text) => ev(`(() => { const el = document.querySelector($
 const text = (sel) => ev(`document.querySelector(${JSON.stringify(sel)})?.textContent ?? ""`);
 
 const OUT = join(ROOT, "test", "out");
-const prevRoot = await ev(`(() => { const s = window.__kit.state.settings; const p = s.outputRoot; s.outputRoot = ${JSON.stringify(OUT)}; return p; })()`);
+const prevRoot = await useTestSettings(kit, OUT);
 
 // --- home + search
 await ev(`(() => { const k = window.__kit.state; k.nav.view = "home"; k.nav.cat = "All"; k.nav.query = ""; k.ui.dropped = []; return true; })()`);
@@ -30,14 +30,17 @@ check("home lists all tools", (await text("h1")) === "All tools" && Number(await
 await typeInto('input[aria-label="Search tools"]', "pdf");
 await sleep(150);
 const n = Number(await text(".heading small"));
-check("search filters", (await text("h1")) === "Search results" && n >= 10 && n < 20, `${n} results for "pdf"`);
+// expected = tools whose name/desc/keywords mention "pdf" (same rule as the app's search), minus nothing
+const expectPdf = await ev(`window.__kit.TOOLS.filter((t) => \`${"${t.name} ${t.desc} ${t.keywords ?? ''} ${t.cat}"}\`.toLowerCase().includes("pdf")).length`);
+check("search filters", (await text("h1")) === "Search results" && n >= expectPdf - 2 && n <= expectPdf + 2 && n < (await ev(`window.__kit.TOOLS.length`)), `${n} results for "pdf" (about ${expectPdf} expected)`);
 await kit.screenshot(join(SHOTS, "01-search.png"));
 await typeInto('input[aria-label="Search tools"]', "");
 
 // --- category + favorite
 await clickText("aside button", "Audio");
 await sleep(100);
-check("category filter", (await text("h1")) === "Audio" && Number(await text(".heading small")) === 7);
+const audioCount = await ev(`window.__kit.TOOLS.filter((t) => t.cat === "Audio").length`);
+check("category filter", (await text("h1")) === "Audio" && Number(await text(".heading small")) === audioCount, `${await text(".heading small")} shown, ${audioCount} Audio tools`);
 await ev(`document.querySelector(".tool .star").click(), true`);
 await sleep(100);
 await clickText("aside button", "Favorites");
@@ -134,7 +137,8 @@ check("no horizontal overflow at 960x640", await ev(`document.documentElement.sc
 await kit.screenshot(join(SHOTS, "10-narrow-watermark.png"));
 await kit.send("Emulation.clearDeviceMetricsOverride");
 
-await ev(`(() => { window.__kit.state.settings.outputRoot = ${JSON.stringify(prevRoot)}; window.__kit.state.nav.view = "home"; return true; })()`);
+await ev(`(() => { window.__kit.state.nav.view = "home"; return true; })()`);
+await restoreSettings(kit, prevRoot);
 const failed = results.filter((x) => !x).length;
 console.log(`\n${results.length - failed} passed, ${failed} failed`);
 kit.close();

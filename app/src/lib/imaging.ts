@@ -1,5 +1,5 @@
 // Image editing core for Annotate / Redact Image / Beautify Screenshot: loading, rendering, saving.
-import { extOf, makeOutputDir, readFile, runCapture, tempDir, uniquePath, writeFile } from "./backend";
+import { extOf, makeOutputDir, readFile, removeFile, runCapture, tempDir, uniquePath, writeFile } from "./backend";
 import { settings } from "./state.svelte";
 
 const BROWSER_OK = ["png", "jpg", "jpeg", "jfif", "webp", "gif", "bmp", "avif", "ico", "svg"];
@@ -21,8 +21,12 @@ export async function loadImagePath(path: string): Promise<HTMLImageElement> {
   }
   const tmp = await uniquePath(await tempDir(), "kit-edit.png");
   const r = await runCapture("ffmpeg", ["-hide_banner", "-v", "error", "-y", "-i", path, "-frames:v", "1", "-update", "1", tmp]);
-  if (r.code !== 0) throw new Error("This image could not be opened.");
-  return blobToImage(new Blob([await readFile(tmp)]));
+  try {
+    if (r.code !== 0) throw new Error("This image could not be opened.");
+    return await blobToImage(new Blob([await readFile(tmp)]));
+  } finally {
+    await removeFile(tmp); // don't leave copies of the user's images in %TEMP%
+  }
 }
 
 export async function imageFromClipboardEvent(e: ClipboardEvent): Promise<HTMLImageElement | null> {

@@ -4,7 +4,7 @@ import { createHmac } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
-import { connect } from "./cdp.mjs";
+import { connect, restoreSettings, useTestSettings } from "./cdp.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const WORK = join(ROOT, "test", "out", "p2 files & tests");
@@ -12,7 +12,7 @@ const filter = process.argv[2];
 const k = await connect();
 const ev = k.evaluate;
 const OUT = join(ROOT, "test", "out");
-const prevRoot = await ev(`(() => { const s = window.__kit.state.settings; const p = s.outputRoot; s.outputRoot = ${JSON.stringify(OUT)}; return p; })()`);
+const prevRoot = await useTestSettings(k, OUT);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const J = JSON.stringify;
 
@@ -225,7 +225,8 @@ for (const [name, fn] of Object.entries(tests)) {
     console.log(`FAIL  ${name}\n      ${e.message}`);
   }
 }
-await ev(`(() => { window.__kit.state.nav.view = "home"; window.__kit.state.settings.outputRoot = ${J(prevRoot)}; return true; })()`);
+await ev(`(() => { window.__kit.state.nav.view = "home"; return true; })()`);
+await restoreSettings(k, prevRoot);
 console.log(`\n${pass} passed, ${fail} failed`);
 k.close();
 process.exit(fail ? 1 : 0);

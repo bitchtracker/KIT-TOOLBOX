@@ -37,3 +37,28 @@ export async function connect(port = 9333) {
   };
   return { send, evaluate, screenshot, close: () => ws.close() };
 }
+
+/**
+ * Point the app at a test output folder (and turn off "open when done") for a test run.
+ * Returns the user's real settings so `restoreSettings` can put them back. A previous value that
+ * is not a valid absolute path, or that is itself a test folder, is replaced by the app default,
+ * so one crashed run can't leave the test folder behind as the user's setting.
+ */
+export async function useTestSettings(k, outDir) {
+  return k.evaluate(`(async () => {
+    const s = window.__kit.state.settings;
+    const bad = (p) => !/^[A-Za-z]:[\\\\/]/.test(p ?? "") || /[\\\\/]test[\\\\/]out([\\\\/]|$)/i.test(p);
+    const prev = { outputRoot: bad(s.outputRoot) ? await window.__kit.backend.defaultOutputRoot() : s.outputRoot, openWhenDone: s.openWhenDone };
+    s.outputRoot = ${JSON.stringify(outDir)};
+    s.openWhenDone = false;
+    return prev;
+  })()`);
+}
+
+export async function restoreSettings(k, prev) {
+  await k.evaluate(`(() => {
+    Object.assign(window.__kit.state.settings, ${JSON.stringify(prev)});
+    window.__kit.state.saveSettings();
+    return true;
+  })()`);
+}

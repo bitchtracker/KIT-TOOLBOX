@@ -32,7 +32,7 @@ export const newProcId = (prefix = "p") => `${prefix}-${Date.now().toString(36)}
 export async function runProcess(
   program: string,
   args: string[],
-  opts: { id?: string; onLine?: LineHandler; cwd?: string; keepLines?: number } = {},
+  opts: { id?: string; onLine?: LineHandler; cwd?: string; keepLines?: number; stdin?: boolean } = {},
 ): Promise<ProcResult> {
   await ensureListener();
   const id = opts.id ?? newProcId(program);
@@ -44,6 +44,7 @@ export async function runProcess(
       args,
       cwd: opts.cwd ?? null,
       keepLines: opts.keepLines ?? null,
+      stdin: opts.stdin ?? null,
     });
   } finally {
     handlers.delete(id);
@@ -84,6 +85,12 @@ export const pathExists = (path: string) => invoke<boolean>("path_exists", { pat
 export const listDir = (path: string) => invoke<DirEntry[]>("list_dir", { path });
 export const recycle = (paths: string[]) => invoke<number>("recycle", { paths });
 export const recycleBinEnabled = (path: string) => invoke<boolean>("recycle_bin_enabled", { path });
+
+export const procWrite = (id: string, data: string) => invoke<void>("proc_write", { id, data });
+export const listCaptureDevices = () => invoke<string[]>("list_capture_devices");
+export interface PrintOpts { paper: "a4" | "letter"; landscape: boolean; backgrounds: boolean; margin: number; wait_ms: number }
+/** Print a web page (http/https URL) or a local .html file to PDF with WebView2. */
+export const htmlToPdf = (url: string, out: string, opts: PrintOpts) => invoke<void>("html_to_pdf", { url, out, opts });
 
 export const compressPdfImages = (input: string, output: string, quality: number, maxDim: number) =>
   invoke<{ images: number; recompressed: number; bytes_before: number; bytes_after: number }>("compress_pdf_images", { input, output, quality, maxDim });

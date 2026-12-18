@@ -682,7 +682,7 @@ del.diff-del { text-decoration: line-through; text-decoration-color: color-mix(i
 .pre { white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 13px; line-height: 1.6; background: var(--rail); border-radius: var(--r); padding: var(--l); overflow: auto; }
 
 /* native form controls inside tools: match the app */
-input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width: 15px; height: 15px; }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width: 15px; height: 15px; flex: none; margin: 0; }
 .inline-opts input[type="number"], .inline-opts input[type="text"], .inline-opts select,
 .ttool select, input[type="datetime-local"] {
   height: 30px; padding: 0 8px; color: var(--ink); background: var(--base); border: 1px solid var(--edge);

@@ -1,5 +1,6 @@
 // Phase 2 document + archive tools: Office → PDF, Convert Documents (LibreOffice), Create/Extract Archive (7-Zip).
-import { baseName, dirName, extOf, listDir, makeDir, movePath, removeFile, stemOf, writeText } from "../backend";
+import { marked } from "marked";
+import { baseName, dirName, extOf, htmlToPdf, listDir, makeDir, movePath, readText, removeFile, stemOf, writeText } from "../backend";
 import { lastLines } from "../media";
 import type { InFile, RunCtx, ToolDef } from "../types";
 
@@ -68,7 +69,69 @@ function commonDir(paths: string[]): string {
   return first.slice(0, n).join("\\");
 }
 
+/** Markdown → standalone HTML page (sanitized: no scripts, frames or event handlers). */
+export function markdownToHtml(md: string, title: string, baseDir: string, paper: string) {
+  const raw = marked.parse(md.replace(/^\uFEFF/, ""), { async: false, gfm: true }) as string;
+  const doc = new DOMParser().parseFromString(`<div>${raw}</div>`, "text/html");
+  doc.querySelectorAll("script, iframe, object, embed, link, meta, style, form").forEach((e) => e.remove());
+  doc.querySelectorAll("*").forEach((el) => {
+    for (const a of [...el.attributes]) {
+      if (/^on/i.test(a.name) || (/^(href|src|xlink:href)$/i.test(a.name) && /^\s*javascript:/i.test(a.value))) el.removeAttribute(a.name);
+    }
+  });
+  const body = doc.body.firstElementChild!.innerHTML;
+  const base = "file:///" + encodeURI(baseDir.replace(/\\/g, "/")).replace(/#/g, "%23") + "/";
+  const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+  return `<!doctype html><html><head><meta charset="utf-8"><base href="${base}"><title>${esc(title)}</title><style>
+@page { size: ${paper === "letter" ? "letter" : "A4"}; }
+body { font: 11pt/1.6 "Segoe UI", system-ui, sans-serif; color: #1f2328; margin: 0; }
+h1, h2, h3, h4 { line-height: 1.25; margin: 1.4em 0 .5em; page-break-after: avoid; }
+h1 { font-size: 22pt; border-bottom: 1px solid #d0d7de; padding-bottom: .25em; } h2 { font-size: 16pt; border-bottom: 1px solid #d0d7de; padding-bottom: .2em; } h3 { font-size: 13pt; }
+p, ul, ol, blockquote, table, pre { margin: 0 0 .9em; }
+a { color: #0969da; text-decoration: none; }
+code { font: 9.5pt Consolas, "Cascadia Mono", monospace; background: #f3f4f6; padding: .1em .35em; border-radius: 4px; }
+pre { background: #f6f8fa; padding: 10px 12px; border-radius: 6px; overflow-wrap: anywhere; white-space: pre-wrap; page-break-inside: avoid; }
+pre code { background: none; padding: 0; }
+blockquote { border-left: 4px solid #d0d7de; color: #57606a; padding: 0 1em; margin-left: 0; }
+table { border-collapse: collapse; } th, td { border: 1px solid #d0d7de; padding: 5px 10px; } th { background: #f6f8fa; } tr { page-break-inside: avoid; }
+img { max-width: 100%; } hr { border: 0; border-top: 1px solid #d0d7de; margin: 1.5em 0; }
+li input[type=checkbox] { margin-right: .4em; }
+</style></head><body>${body}</body></html>`;
+}
+
 export const docTools: ToolDef[] = [
+  {
+    id: "markdown-to-pdf",
+    name: "Markdown to PDF",
+    desc: "Turn Markdown files into clean, printable PDFs",
+    cat: "Documents",
+    icon: "PDF",
+    kind: "file",
+    accept: ["md", "markdown", "mdown", "mkd", "txt"],
+    batch: "each",
+    keywords: "markdown md readme notes obsidian convert pdf print",
+    options: [
+      { key: "paper", label: "Paper", type: "seg", default: "a4", choices: [{ value: "a4", label: "A4" }, { value: "letter", label: "Letter" }] },
+      { key: "margin", label: "Margins", type: "seg", default: "0.6", choices: [{ value: "0.4", label: "Narrow" }, { value: "0.6", label: "Normal" }, { value: "1", label: "Wide" }] },
+      { key: "html", label: "Also save as HTML", type: "switch", default: false },
+    ],
+    note: "Images with relative paths (like ![](images/a.png)) are included. Links to the web stay clickable.",
+    async runEach(f, ctx) {
+      const md = await readText(f.path);
+      const html = markdownToHtml(md, stemOf(f.name), dirName(f.path), ctx.opts.paper);
+      const tmp = await ctx.tmp("page.html");
+      await writeText(tmp, html);
+      const out = await ctx.out(`${stemOf(f.name)}.pdf`);
+      ctx.status(`Rendering ${f.name}…`);
+      await htmlToPdf(tmp, out, { paper: ctx.opts.paper, landscape: false, backgrounds: true, margin: Number(ctx.opts.margin), wait_ms: 300 });
+      ctx.addOutput(out);
+      if (ctx.opts.html) {
+        const h = await ctx.out(`${stemOf(f.name)}.html`);
+        await writeText(h, html);
+        ctx.addOutput(h);
+      }
+    },
+  },
   {
     id: "office-to-pdf",
     name: "Office to PDF",

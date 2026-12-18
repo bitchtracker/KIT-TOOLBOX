@@ -3,7 +3,7 @@
 // Needs `tauri dev` with --remote-debugging-port=9333. Usage: node scripts/p2b-test.mjs [filter]
 import { execFileSync } from "node:child_process";
 import { join, resolve } from "node:path";
-import { connect } from "./cdp.mjs";
+import { connect, restoreSettings, useTestSettings } from "./cdp.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const FX = join(ROOT, "test", "fixtures");
@@ -17,7 +17,7 @@ const py = (code) => execFileSync("python", ["-W", "ignore", "-c", code]).toStri
 const pyj = (code) => JSON.parse(py(code).split(/\r?\n/).pop()); // MuPDF may print warnings first
 const assert = (c, m) => { if (!c) throw new Error(m); };
 const near = (a, b, t) => Math.abs(a - b) <= t;
-const prevRoot = await ev(`(() => { const s = window.__kit.state.settings; const p = s.outputRoot; s.outputRoot = ${J(OUT)}; return p; })()`);
+const prevRoot = await useTestSettings(k, OUT);
 
 /** run `body` (async JS using E = editors, I = imaging) in the app and return its result */
 const app = (body) => ev(`(async () => { const E = window.__kit.editors, I = window.__kit.imaging; ${body} })()`);
@@ -136,7 +136,7 @@ for (const [name, fn] of Object.entries(tests)) {
     console.log(`FAIL  ${name}\n      ${String(e.message).slice(0, 900)}`);
   }
 }
-await ev(`(() => { window.__kit.state.settings.outputRoot = ${J(prevRoot)}; return true; })()`);
+await restoreSettings(k, prevRoot);
 console.log(`\n${pass} passed, ${fail} failed`);
 k.close();
 process.exit(fail ? 1 : 0);

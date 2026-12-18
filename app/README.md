@@ -3,24 +3,28 @@
 Free, offline file tools for Windows. It's a clean-room rebuild of the *functionality* of
 "Toolbox for Windows": none of its code, assets or branding are used. See `../PLAN.md` for the roadmap.
 
-## Status: Phase 1 done (47 tools)
+## Status: Phase 1 + Phase 2 done (85 tools)
 
 | Category | Tools |
 |---|---|
-| Video (14) | Compress, Convert, Trim, Resize, Crop, Rotate/Flip, Merge, Mute, Reverse, Change Speed, Video→GIF, Extract Audio, Extract Frames, Download Video |
-| Audio (7) | Convert, Trim, Merge, Clean Up (noise/rumble/hum), Normalize (EBU R128, 2-pass), Change Volume, Change Speed (keep/shift pitch) |
-| Images (8) | Compress, Convert (incl. HEIC/AVIF), Resize, Crop, Rotate, Remove Metadata (lossless), Images→GIF, Text from Images (Windows OCR) |
-| PDF (12) | Merge, Split, Compress (recompresses images), Rotate, Remove Pages, Add/Remove Password, Watermark, Page Numbers, Images→PDF, PDF→Images, Extract Text |
-| Files (2) | Hash Files (MD5/SHA-1/SHA-256/SHA-512/CRC32 + compare), QR Code (make + read, Wi-Fi) |
-| Developer (4) | JSON Formatter, Base64, UUID Generator (v4/v7), URL Encode/Decode |
+| Video (19) | Compress, Convert, Trim, Resize, Crop, Rotate/Flip, Merge, Mute, Reverse, Change Speed, Video→GIF, Extract Audio, Extract Frames, Download Video, **Media Info, Replace Audio, Burn In Subtitles, Watermark Video, Record Screen** |
+| Audio (8) | Convert, Trim, Merge, Clean Up, Normalize, Change Volume, Change Speed, **Record Audio** |
+| Images (14) | Compress, Convert, Resize, Crop, Rotate, Remove Metadata, Images→GIF, Text from Images, **Watermark Images, Annotate Screenshot, Redact Image, Beautify Screenshot, Color Picker, Screenshot** |
+| PDF (17) | Merge, Split, Compress, Rotate, Remove Pages, Add/Remove Password, Watermark, Page Numbers, Images→PDF, PDF→Images, Extract Text, **Organize, Crop, Sign, Fill Form, Redact** |
+| Documents (6) | **Office→PDF, Convert Documents, Markdown→PDF, Web Page→PDF, Word Counter, Case Converter** |
+| Files (7) | Hash Files, QR Code, **Zip Files, Unzip Files, Batch Rename, Find Duplicates, Organize Downloads** |
+| Developer (14) | JSON Formatter, Base64, UUID, URL Encode/Decode, **JWT Decoder, Timestamp, Compare Text, Regex Tester, Clean Links, Unicode Inspector, Lorem Ipsum, Password Generator, CSV⇄JSON, Coordinate Picker** |
 
 Rules every tool follows:
 - **Originals are never modified.** Results go to `Downloads\Kit\YYYY-MM-DD\`, and existing files are never overwritten (`name (2).ext`).
-- **Everything runs locally.** Only Download Video and "Update yt-dlp" go online.
+- **Everything runs locally.** Only Download Video, Web Page→PDF, Coordinate Picker (map + place search) and "Update yt-dlp" go online.
+- **Tools that change files in place** (Batch Rename, Organize Downloads) show a preview first and can be undone. Find Duplicates deletes to the Recycle Bin, or, if the Recycle Bin is turned off for that drive, moves files to `Removed duplicates` for review instead.
+- Redact PDF really removes content: pages with redactions become images with the areas painted black; metadata is dropped.
 - Jobs keep running when you switch tools (Jobs panel), and the PC is kept awake while they run.
 
 ## Stack
-Tauri 2 (Rust) + Svelte 5. The engines are bundled in `src-tauri/bin` (free/open source): FFmpeg 9.1 (GPL build), qpdf 12.4, yt-dlp.
+Tauri 2 (Rust) + Svelte 5. The engines are bundled in `src-tauri/bin` (free/open source): FFmpeg 9.1 (GPL build), qpdf 12.4, yt-dlp, 7-Zip 26.06.
+HTML/Markdown/web pages are printed to PDF with WebView2's own engine (`ICoreWebView2_7::PrintToPdf` in a hidden, permission-less window). Office files use the installed LibreOffice (private profile per run).
 Native Rust handles OCR (`Windows.Media.Ocr`), lossless metadata stripping, PNG optimisation (oxipng), hashing and PDF image recompression (lopdf).
 pdf-lib (watermark, page numbers, images→PDF) and pdf.js (render, text) run in the UI.
 
@@ -33,9 +37,15 @@ WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333 npx tauri dev
 
 ## Test (with `tauri dev` running as above)
 ```bash
-node scripts/e2e.mjs [tool-id-filter]   # 68 checks: every tool on real fixtures, verified with ffprobe/qpdf/PIL/PyMuPDF
+node scripts/e2e.mjs [tool-id-filter]   # 90 checks: every tool on real fixtures, verified with ffprobe/qpdf/PIL/PyMuPDF
 node scripts/ui-test.mjs                # 21 UI checks: search, palette, favorites, file tool flow, jobs, settings, 960×640
 node scripts/download-test.mjs          # real yt-dlp download (needs internet)
+node scripts/p2-tools-test.mjs          # 14 interactive tools (text/dev tools, batch rename, duplicates, organize)
+node scripts/p2b-test.mjs               # PDF/image editors: organize, crop, sign (incl. rotated pages), forms, redact, markup, beautify
+node scripts/p2c-test.mjs [name]        # screenshot, screen/audio recording, web page→PDF, coordinates
+                                        #   (captures your real screen/mic; the files are deleted right after checking)
+node scripts/reveal-test.mjs            # Show in folder with awkward file names
+python scripts/make-fixtures-p2.py && python scripts/make-fixtures-p2b.py   # Phase 2 fixtures
 ```
 Test output goes to `test/out` (git-ignored); your real output-folder setting is restored afterwards.
 
