@@ -1,0 +1,155 @@
+// Persistent user settings + UI state shared across components.
+import { defaultOutputRoot } from "./backend";
+
+const KEY = "kit.settings.v1";
+
+export const ACCENTS: Record<string, string> = {
+  mint: "#a9d4b8",
+  sand: "#dfbd8d",
+  sky: "#9cc8df",
+  rose: "#e3a9a2",
+  lime: "#c5d58b",
+};
+
+interface Settings {
+  outputRoot: string;
+  openWhenDone: boolean;
+  keepAwake: boolean;
+  accent: string;
+  density: "compact" | "comfortable";
+  layout: "grid" | "list";
+  favorites: string[];
+  recent: string[];
+  toolOptions: Record<string, Record<string, any>>;
+}
+
+const defaults: Settings = {
+  outputRoot: "",
+  openWhenDone: false,
+  keepAwake: true,
+  accent: "mint",
+  density: "compact",
+  layout: "grid",
+  favorites: [],
+  recent: [],
+  toolOptions: {},
+};
+
+function load(): Settings {
+  try {
+    return { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+  } catch {
+    return { ...defaults };
+  }
+}
+
+export const settings = $state<Settings>(load());
+
+export function saveSettings() {
+  localStorage.setItem(KEY, JSON.stringify(settings));
+}
+
+export async function initSettings() {
+  if (!settings.outputRoot) {
+    settings.outputRoot = await defaultOutputRoot();
+    saveSettings();
+  }
+  applyAppearance();
+}
+
+export function applyAppearance() {
+  document.documentElement.style.setProperty("--accent", ACCENTS[settings.accent] ?? ACCENTS.mint);
+  document.body.classList.toggle("room", settings.density === "comfortable");
+}
+
+export function toggleFavorite(id: string) {
+  const i = settings.favorites.indexOf(id);
+  if (i >= 0) settings.favorites.splice(i, 1);
+  else settings.favorites.push(id);
+  saveSettings();
+}
+
+export function touchRecent(id: string) {
+  const r = settings.recent.filter((x) => x !== id);
+  r.unshift(id);
+  settings.recent = r.slice(0, 12);
+  saveSettings();
+}
+
+// ---- navigation ----
+export const nav = $state<{ view: "home" | "tool" | "settings"; toolId: string; cat: string; query: string }>({
+  view: "home",
+  toolId: "",
+  cat: "All",
+  query: "",
+});
+
+export const ui = $state<{
+  palette: boolean;
+  jobs: boolean;
+  toast: string;
+  dragging: boolean;
+  dropped: import("./types").InFile[];
+}>({ palette: false, jobs: false, toast: "", dragging: false, dropped: [] });
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+export function toast(msg: string) {
+  ui.toast = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (ui.toast = ""), 2800);
+}
+
+export function openTool(id: string) {
+  nav.view = "tool";
+  nav.toolId = id;
+  touchRecent(id);
+}
+
+// ---- per-tool working state (kept while you switch tools) ----
+import type { InFile, ToolDef } from "./types";
+
+export interface ToolState {
+  files: InFile[];
+  opts: Record<string, any>;
+  jobId: string;
+}
+export const toolStates = $state<Record<string, ToolState>>({});
+
+export function defaultsFor(tool: ToolDef) {
+  const saved = settings.toolOptions[tool.id] ?? {};
+  const o: Record<string, any> = {};
+  for (const opt of tool.options ?? []) {
+    o[opt.key] = opt.type !== "password" && opt.key in saved ? saved[opt.key] : opt.default;
+  }
+  return o;
+}
+
+export function toolState(tool: ToolDef): ToolState {
+  if (!toolStates[tool.id]) toolStates[tool.id] = { files: [], opts: defaultsFor(tool), jobId: "" };
+  return toolStates[tool.id];
+}
+
+export function rememberOptions(tool: ToolDef, opts: Record<string, any>) {
+  const keep: Record<string, any> = {};
+  for (const o of tool.options ?? []) if (o.type !== "password") keep[o.key] = opts[o.key];
+  settings.toolOptions[tool.id] = keep;
+  saveSettings();
+}
+
+const extOfName = (n: string) => (n.includes(".") ? n.split(".").pop()!.toLowerCase() : "");
+
+/** Add files to a tool, skipping duplicates and files it can't handle. Returns how many were rejected. */
+export function addFiles(tool: ToolDef, entries: InFile[]) {
+  const st = toolState(tool);
+  const accept = tool.accept ?? [];
+  let rejected = 0;
+  for (const e of entries) {
+    if (!accept.includes("*") && !accept.includes(extOfName(e.name))) {
+      rejected++;
+      continue;
+    }
+    if (!st.files.some((f) => f.path === e.path)) st.files.push({ path: e.path, name: e.name, size: e.size });
+  }
+  if (rejected) toast(`${rejected} file${rejected > 1 ? "s" : ""} skipped: ${tool.name} can't open ${rejected > 1 ? "them" : "it"}`);
+  return rejected;
+}

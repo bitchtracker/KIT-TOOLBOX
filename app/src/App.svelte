@@ -1,0 +1,81 @@
+<script lang="ts">
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import TitleBar from "./components/TitleBar.svelte";
+  import Sidebar from "./components/Sidebar.svelte";
+  import Home from "./components/Home.svelte";
+  import FileTool from "./components/FileTool.svelte";
+  import Settings from "./components/Settings.svelte";
+  import Palette from "./components/Palette.svelte";
+  import JobsDrawer from "./components/JobsDrawer.svelte";
+  import { expandPaths } from "./lib/backend";
+  import { addFiles, nav, ui } from "./lib/state.svelte";
+  import { toolById } from "./lib/tools";
+
+  const tool = $derived(nav.view === "tool" ? toolById(nav.toolId) : undefined);
+
+  $effect(() => {
+    const un = getCurrentWebview().onDragDropEvent(async (e) => {
+      const p = e.payload;
+      if (p.type === "enter" || p.type === "over") ui.dragging = true;
+      else if (p.type === "leave") ui.dragging = false;
+      else if (p.type === "drop") {
+        ui.dragging = false;
+        if (ui.palette || ui.jobs || !p.paths.length) return;
+        const entries = await expandPaths(p.paths);
+        if (!entries.length) return;
+        const t = nav.view === "tool" ? toolById(nav.toolId) : undefined;
+        if (t?.kind === "file") {
+          addFiles(t, entries);
+        } else {
+          ui.dropped = entries;
+          nav.view = "home";
+          nav.cat = "All";
+          nav.query = "";
+        }
+      }
+    });
+    return () => {
+      un.then((f) => f());
+    };
+  });
+
+  function onKey(e: KeyboardEvent) {
+    if (e.ctrlKey && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      ui.palette = true;
+    } else if (e.key === "Escape" && !ui.palette && !ui.jobs) {
+      const el = document.activeElement as HTMLElement | null;
+      if (el?.tagName === "TEXTAREA") return;
+      if (nav.view !== "home") nav.view = "home";
+      else if (ui.dropped.length) ui.dropped = [];
+    }
+  }
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+<TitleBar />
+<div id="app">
+  <Sidebar />
+  <main>
+    {#if nav.view === "settings"}
+      <Settings />
+    {:else if tool}
+      {#key tool.id}
+        {#if tool.kind === "file"}
+          <FileTool {tool} />
+        {:else if tool.component}
+          <tool.component {tool} />
+        {/if}
+      {/key}
+    {:else}
+      <Home />
+    {/if}
+  </main>
+</div>
+{#if ui.palette}<Palette />{/if}
+{#if ui.jobs}<JobsDrawer />{/if}
+{#if ui.toast}<div id="toast" role="status">{ui.toast}</div>{/if}
+{#if ui.dragging}
+  <div id="drag">{tool?.kind === "file" ? `Drop to add files to ${tool.name}` : "Drop files to find matching tools"}</div>
+{/if}

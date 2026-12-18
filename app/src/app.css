@@ -1,0 +1,52 @@
+/* Additions on top of the prototype styles (styles.css). */
+#root {
+  display: contents;
+}
+html,
+body {
+  height: 100%;
+}
+main {
+  overflow: hidden;
+}
+header .win.close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+#toast {
+  z-index: 50;
+}
+#drag {
+  z-index: 40;
+  background: color-mix(in srgb, var(--base) 85%, transparent);
+}
+.outline {
+  border: 1px solid var(--edge);
+}
+.line > button {
+  font-size: var(--sm);
+  color: var(--muted);
+  height: 30px;
+}
+.line > button.icon {
+  height: 30px;
+  width: 30px;
+}
+.drop {
+  color: var(--muted);
+}
+.drop:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.drop small {
+  font-weight: 400;
+}
+input[type="number"] {
+  font-variant-numeric: tabular-nums;
+}
+input[type="number"]::-webkit-inner-spin-button {
+  opacity: 0.4;
+}
+::selection {
+  background: color-mix(in srgb, var(--accent) 40%, transparent);
+}

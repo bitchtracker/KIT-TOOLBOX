@@ -1,0 +1,1451 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title></title>
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700&display=swap"
+  />
+  <style>
+    :root {
+      color-scheme: dark;
+      --base: #101011;
+      --rail: #141415;
+      --bar: #0e0e0f;
+      --panel: #19191b;
+      --hover: #212123;
+      --active: #29292b;
+      --line: #28282a;
+      --edge: #373739;
+      --ink: #dad9d6;
+      --heading: #c5c3be;
+      --muted: #a19f9c;
+      --quiet: #969594;
+      --accent: #a9d4b8;
+      --sand: #dfbd8d;
+      --sky: #9cc8df;
+      --rose: #e3a9a2;
+      --lime: #c5d58b;
+      --mint: #a9d4b8;
+      --r: 6px;
+      --lg: 10px;
+      --pill: 99px;
+      --xs: 4px;
+      --s: 8px;
+      --m: 12px;
+      --l: 16px;
+      --xl: 24px;
+      --gutter: clamp(22px, 3vw, 48px);
+      --font: "Hanken Grotesk", "Segoe UI", sans-serif;
+      --mono: Consolas, monospace;
+      --micro: 11px;
+      --sm: 13px;
+      --body: 14px;
+      --label: 15px;
+      --title: 25px;
+      --row: 59px;
+      --nav: 36px;
+      --side: clamp(192px, 18vw, 246px);
+      --fast: 140ms;
+      --shadow: 0 12px 42px #0008;
+      --scrim: #0009;
+    }
+    * {
+      box-sizing: border-box;
+      scrollbar-width: thin;
+      scrollbar-color: var(--edge) transparent;
+    }
+    body {
+      margin: 0;
+      background: var(--base);
+      color: var(--ink);
+      font: var(--body)/1.4 var(--font);
+      font-variant-numeric: tabular-nums;
+      overflow: hidden;
+    }
+    body.room {
+      --row: 77px;
+      --nav: 41px;
+    }
+    button,
+    input,
+    textarea,
+    select {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: 0;
+      min-width: 0;
+    }
+    button,
+    select {
+      cursor: pointer;
+    }
+    button,
+    .flex,
+    header,
+    footer,
+    .between,
+    .field,
+    .nav,
+    .tool,
+    .seg,
+    .line {
+      display: flex;
+      align-items: center;
+      gap: var(--s);
+    }
+    button {
+      justify-content: center;
+      white-space: nowrap;
+      padding: 0 var(--m);
+      height: 34px;
+      border-radius: var(--r);
+      transition:
+        background var(--fast),
+        color var(--fast);
+      font-weight: 500;
+    }
+    button:hover:not(:disabled),
+    .tool:hover,
+    .line.selected {
+      background: var(--hover);
+      color: var(--ink);
+    }
+    button:disabled,
+    fieldset:disabled {
+      opacity: 0.48;
+      cursor: default;
+    }
+    button:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible,
+    .field:focus-within {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
+    }
+    input {
+      outline: none;
+      flex: 1;
+    }
+    svg {
+      width: 17px;
+      height: 17px;
+      flex: none;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.65;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    small,
+    .sub,
+    .count,
+    kbd {
+      font: inherit;
+      color: var(--muted);
+      font-size: var(--sm);
+    }
+    .between,
+    footer {
+      justify-content: space-between;
+    }
+    .grow {
+      flex: 1;
+      min-width: 0;
+    }
+    .cut,
+    .sub {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .col,
+    main,
+    aside,
+    section {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+    }
+    .scroll {
+      overflow: auto;
+      min-height: 0;
+      flex: 1;
+    }
+    header {
+      height: 42px;
+      background: var(--bar);
+      border-bottom: 1px solid var(--line);
+      padding-left: var(--l);
+      gap: 0;
+      user-select: none;
+    }
+    header strong {
+      font-size: 16px;
+      letter-spacing: -0.4px;
+      margin-left: var(--s);
+    }
+    header > svg {
+      width: 20px;
+      height: 20px;
+    }
+    header button {
+      color: var(--muted);
+      font-size: var(--sm);
+      height: 30px;
+    }
+    header .win {
+      height: 100%;
+      width: 46px;
+      border-radius: 0;
+    }
+    header .win svg {
+      width: 14px;
+    }
+    .divider {
+      height: 17px;
+      border-right: 1px solid var(--line);
+      margin: 0 var(--s);
+    }
+    #app {
+      display: grid;
+      grid-template-columns: var(--side) 1fr;
+      height: calc(100dvh - 42px);
+    }
+    aside {
+      background: var(--rail);
+      border-right: 1px solid var(--line);
+      padding: var(--l) var(--m) var(--m);
+      overflow: auto;
+    }
+    aside button {
+      width: 100%;
+      height: var(--nav);
+      flex: none;
+      justify-content: start;
+      gap: var(--m);
+      color: var(--muted);
+      margin-bottom: 2px;
+    }
+    aside button.on,
+    .seg button.on,
+    .on {
+      background: var(--active);
+      color: var(--ink);
+    }
+    .count {
+      margin-left: auto;
+      font-size: 12px;
+    }
+    .cap {
+      font-size: var(--micro);
+      text-transform: uppercase;
+      letter-spacing: 1.4px;
+      font-weight: 600;
+      color: var(--quiet);
+    }
+    aside .cap {
+      margin: var(--xl) var(--m) var(--m);
+    }
+    aside .bottom {
+      margin-top: auto;
+      padding-top: var(--s);
+      border-top: 1px solid var(--line);
+    }
+    .pad {
+      padding: var(--xl) var(--gutter);
+    }
+    .top {
+      padding: var(--xl) var(--gutter) var(--m);
+    }
+    .field,
+    select,
+    .outline,
+    kbd,
+    .seg,
+    textarea {
+      border: 1px solid var(--edge);
+      background: var(--panel);
+      border-radius: var(--r);
+    }
+    .field {
+      height: 44px;
+      padding: 0 var(--m);
+      gap: var(--m);
+      color: var(--muted);
+    }
+    input {
+      color: var(--ink);
+    }
+    input::placeholder,
+    textarea::placeholder {
+      color: var(--quiet);
+    }
+    kbd {
+      font-size: 12px;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+    .heading {
+      margin-top: var(--xl);
+    }
+    h1,
+    h2,
+    p {
+      margin: 0;
+    }
+    h1 {
+      color: var(--heading);
+      font-size: var(--title);
+      line-height: 1.25;
+      letter-spacing: -0.65px;
+      font-weight: 600;
+    }
+    h2 {
+      font-size: 16px;
+      font-weight: 600;
+    }
+    .icon {
+      width: 32px;
+      padding: 0;
+      height: 32px;
+      color: var(--muted);
+    }
+    .seg {
+      padding: 3px;
+      gap: 2px;
+      background: var(--bar);
+    }
+    .seg button {
+      height: 28px;
+      flex: 1;
+      font-size: var(--sm);
+      color: var(--muted);
+    }
+    .seg .icon {
+      width: 31px;
+      flex: none;
+    }
+    .catalog {
+      padding: 0 var(--gutter) var(--xl);
+    }
+    .group {
+      padding: var(--l) 0 var(--s);
+      border-bottom: 1px solid var(--edge);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: var(--xl);
+      margin-bottom: var(--l);
+    }
+    .grid.single {
+      grid-template-columns: 1fr;
+    }
+    .tool {
+      height: var(--row);
+      min-width: 0;
+      border-bottom: 1px solid var(--line);
+      gap: 0;
+    }
+    .tool > button:first-child {
+      height: 100%;
+      padding: 0 var(--xs);
+      gap: var(--l);
+      justify-content: flex-start;
+      text-align: left;
+    }
+    .tool svg {
+      color: var(--muted);
+      width: 19px;
+      height: 19px;
+    }
+    .tool b {
+      font-size: var(--label);
+      font-weight: 600;
+    }
+    .sub {
+      display: block;
+      font-weight: 400;
+      margin-top: 2px;
+    }
+    .single .detail {
+      display: grid;
+      grid-template-columns: 32% 1fr;
+      align-items: center;
+    }
+    .tool .star {
+      opacity: 0;
+    }
+    .tool:is(:hover, :focus-within) .star,
+    .star.mark {
+      opacity: 1;
+    }
+    .star.mark svg {
+      fill: currentColor;
+      width: 15px;
+    }
+    .hint {
+      min-height: 38px;
+      border-top: 1px solid var(--line);
+      padding: 0 var(--gutter);
+      color: var(--quiet);
+      font-size: var(--sm);
+    }
+    .primary {
+      background: var(--accent);
+      color: var(--bar);
+      font-weight: 700;
+      min-width: 108px;
+      height: 38px;
+    }
+    .primary:hover:not(:disabled) {
+      background: var(--accent);
+      color: var(--bar);
+      filter: brightness(1.09);
+    }
+    .panel,
+    dialog {
+      background: var(--panel);
+      border-radius: var(--lg);
+      border: 1px solid var(--line);
+      padding: var(--l);
+    }
+    .work {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) clamp(254px, 25vw, 330px);
+      gap: var(--xl);
+      align-items: start;
+    }
+    .stack {
+      display: grid;
+      gap: var(--l);
+      min-width: 0;
+    }
+    .drop {
+      width: 100%;
+      height: clamp(106px, 21vh, 196px);
+      border: 1px dashed var(--edge);
+      background: var(--rail);
+      flex-direction: column;
+    }
+    .drop svg {
+      width: 24px;
+      height: 24px;
+      color: var(--muted);
+    }
+    .drop.short {
+      height: 82px;
+      flex-direction: row;
+    }
+    .line {
+      padding: var(--m) 0;
+      border-bottom: 1px solid var(--line);
+      gap: var(--m);
+    }
+    .line:last-child {
+      border: 0;
+    }
+    .line svg {
+      color: var(--muted);
+    }
+    select {
+      height: 36px;
+      padding: 0 var(--s);
+      background: var(--base);
+      width: 100%;
+    }
+    label,
+    .options {
+      display: grid;
+      gap: var(--s);
+    }
+    .options {
+      gap: 20px;
+    }
+    .options .seg button {
+      padding: 0 var(--s);
+    }
+    .switch {
+      padding: 3px;
+      width: 34px;
+      height: 20px;
+      background: var(--edge);
+      border-radius: var(--pill);
+      justify-content: start;
+    }
+    .switch:before,
+    .dot {
+      content: "";
+      background: var(--ink);
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+    }
+    .switch[aria-checked="true"] {
+      background: var(--accent);
+      justify-content: end;
+    }
+    .switch[aria-checked="true"]:before {
+      background: var(--base);
+    }
+    .switch:hover:not(:disabled) {
+      background: var(--edge);
+      outline: 1px solid var(--muted);
+    }
+    footer {
+      padding: var(--l) var(--gutter);
+      border-top: 1px solid var(--line);
+      background: var(--rail);
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      background: var(--accent);
+    }
+    progress {
+      display: block;
+      width: 100%;
+      height: 5px;
+      margin-top: var(--s);
+      border: none;
+      accent-color: var(--accent);
+    }
+    progress::-webkit-progress-bar {
+      background: var(--edge);
+    }
+    progress::-webkit-progress-value {
+      background: var(--accent);
+      transition: width var(--fast);
+    }
+    .thumb {
+      width: 124px;
+      height: 74px;
+      background: var(--base);
+      display: grid;
+      place-items: center;
+      border-radius: var(--r);
+    }
+    .thumb svg {
+      width: 28px;
+      height: 28px;
+    }
+    .panes {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: var(--l);
+      min-height: 0;
+      flex: 1;
+    }
+    .panes section {
+      gap: var(--m);
+    }
+    textarea {
+      width: 100%;
+      resize: none;
+      flex: 1;
+      padding: var(--l);
+      font: 14px/1.65 var(--mono);
+      background: var(--rail);
+    }
+    .preferences {
+      max-width: 820px;
+    }
+    .preferences h2 {
+      margin-bottom: var(--m);
+    }
+    .swatch {
+      border-radius: 50%;
+      width: 21px;
+      height: 21px;
+      padding: 0;
+      border: 3px solid var(--panel);
+    }
+    .swatch:hover:not(:disabled),
+    .swatch.picked {
+      outline: 1px solid var(--ink);
+    }
+    dialog {
+      width: min(580px, 80vw);
+      color: var(--ink);
+      border-color: var(--edge);
+      box-shadow: var(--shadow);
+      margin: 12vh auto 0;
+      max-height: 76vh;
+    }
+    dialog::backdrop {
+      background: var(--scrim);
+    }
+    dialog.drawer {
+      margin: 46px 12px 0 auto;
+      width: 370px;
+    }
+    dialog.drawer::backdrop {
+      background: transparent;
+    }
+    #results {
+      max-height: 50vh;
+      overflow: auto;
+      margin-top: var(--s);
+    }
+    #results button {
+      width: 100%;
+      height: auto;
+      text-align: left;
+      justify-content: start;
+      padding: var(--s);
+      border-radius: var(--r);
+    }
+    #toast,
+    #drag {
+      position: fixed;
+      inset: auto 50% 70px auto;
+      transform: translateX(50%);
+      background: var(--active);
+      padding: var(--m) var(--l);
+      border-radius: var(--r);
+      box-shadow: var(--shadow);
+      pointer-events: none;
+    }
+    #drag {
+      inset: 48px 6px 6px;
+      transform: none;
+      border: 2px dashed var(--accent);
+      text-align: center;
+      padding-top: 38vh;
+      font-size: var(--title);
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-height: 700px) {
+      :root {
+        --xl: 16px;
+        --nav: 32px;
+      }
+      body.room {
+        --nav: 35px;
+      }
+      .options {
+        gap: var(--m);
+      }
+    }
+    @media (max-width: 1050px) {
+      :root {
+        --gutter: 20px;
+      }
+      .grid,
+      .work {
+        gap: 0 var(--l);
+      }
+      .tool > button:first-child {
+        gap: var(--s);
+      }
+      .options {
+        padding: var(--m);
+      }
+      footer {
+        font-size: var(--sm);
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        transition: none !important;
+      }
+    }
+  </style>
+  <header></header>
+  <div id="app">
+    <aside></aside>
+    <main></main>
+  </div>
+  <dialog></dialog>
+  <div id="toast" role="status" hidden></div>
+  <div id="drag" hidden>Drop files to find compatible tools</div>
+  <input hidden type="file" multiple id="pick" />
+  <script>
+    const brand = "Kit",
+      tools = [
+        ["Compress Video", "Reduce file size with a quality preset", "Video"],
+        ["Convert Video", "Switch container or video codec", "Video"],
+        ["Trim Video", "Keep a selected time range", "Video"],
+        ["Resize Video", "Scale footage to a new resolution", "Video"],
+        ["Crop & Rotate Video", "Reframe a clip or fix its orientation", "Video"],
+        ["Merge Videos", "Join clips into one video", "Video"],
+        ["Mute Video", "Remove the entire audio track", "Video"],
+        ["Reverse Video", "Play a clip backwards", "Video"],
+        ["Change Speed", "Speed up or slow down footage", "Video"],
+        ["Video to GIF", "Turn a short clip into a looping GIF", "Video"],
+        ["Extract Audio", "Save the soundtrack as an audio file", "Video"],
+        ["Extract Frames", "Export stills at regular intervals", "Video"],
+        ["Media Info", "Inspect codecs, bitrate and dimensions", "Video"],
+        ["Replace Audio", "Swap in a different soundtrack", "Video"],
+        ["Burn In Subtitles", "Render captions into the picture", "Video"],
+        ["Watermark Video", "Overlay a logo or text on footage", "Video"],
+        ["Record Screen", "Capture a display or window", "Video"],
+        ["Download Video", "Save video or audio from a URL", "Video"],
+        ["Convert Audio", "Switch between audio formats", "Audio"],
+        ["Trim Audio", "Cut a track to length", "Audio"],
+        ["Merge Audio", "Join tracks end to end", "Audio"],
+        ["Clean Up Audio", "Reduce background noise", "Audio"],
+        ["Normalize Volume", "Match loudness across tracks", "Audio"],
+        ["Change Volume", "Boost or lower the gain", "Audio"],
+        ["Change Audio Speed", "Adjust tempo without shifting pitch", "Audio"],
+        ["Record Audio", "Capture sound from a microphone", "Audio"],
+        ["Compress Images", "Reduce the size of image files", "Images"],
+        ["Convert Images", "Switch between image formats", "Images"],
+        ["Resize Images", "Scale by dimensions or percentage", "Images"],
+        ["Crop Images", "Cut images to a fixed aspect ratio", "Images"],
+        ["Rotate Images", "Turn or mirror a batch of photos", "Images"],
+        ["Remove Metadata", "Strip location and camera information", "Images"],
+        ["Images to GIF", "Animate a sequence of stills", "Images"],
+        ["Extract Text (OCR)", "Read text from a photo or scan", "Images"],
+        ["Watermark Images", "Add a logo or signature", "Images"],
+        ["Redact Image", "Cover sensitive parts of a picture", "Images"],
+        ["Annotate Screenshot", "Mark up a capture with arrows and text", "Images"],
+        ["Beautify Screenshot", "Add padding and a backdrop", "Images"],
+        ["Screenshot", "Capture a window or region", "Images"],
+        ["Color Picker", "Sample a color from the screen", "Images"],
+        ["Merge PDFs", "Combine documents in order", "PDF"],
+        ["Split PDF", "Divide a document by page range", "PDF"],
+        ["Compress PDF", "Reduce embedded image sizes", "PDF"],
+        ["Rotate PDF", "Correct page orientation", "PDF"],
+        ["Delete Pages", "Remove selected pages", "PDF"],
+        ["Extract Pages", "Save selected pages separately", "PDF"],
+        ["Organize PDF", "Reorder pages with thumbnails", "PDF"],
+        ["Crop PDF", "Trim unwanted page margins", "PDF"],
+        ["Add Password", "Require a password to open a PDF", "PDF"],
+        ["Remove Password", "Unlock a PDF with its password", "PDF"],
+        ["Watermark PDF", "Stamp text across pages", "PDF"],
+        ["Page Numbers", "Insert a numbered header or footer", "PDF"],
+        ["Images to PDF", "Combine photos into a document", "PDF"],
+        ["PDF to Images", "Render each page as an image", "PDF"],
+        ["Extract Text from PDF", "Save selectable text as a plain file", "PDF"],
+        ["Sign PDF", "Place a signature on a page", "PDF"],
+        ["Fill & Flatten Forms", "Lock completed fields into the page", "PDF"],
+        ["Redact PDF", "Permanently remove sensitive content", "PDF"],
+        ["Word to PDF", "Export a Word document as PDF", "Documents"],
+        ["PowerPoint to PDF", "Save slides as PDF pages", "Documents"],
+        ["Excel to PDF", "Export worksheets as PDF", "Documents"],
+        ["Convert Documents", "Switch between office file formats", "Documents"],
+        ["Markdown to PDF", "Typeset Markdown as a document", "Documents"],
+        ["Web Page to PDF", "Save a page for offline reading", "Documents"],
+        ["Word Counter", "Count words, lines and characters", "Documents"],
+        ["Case Converter", "Change capitalization in text", "Documents"],
+        ["Batch Rename", "Rename files using a pattern", "Files"],
+        ["Find Duplicates", "Locate files with identical contents", "Files"],
+        ["Zip & Unzip", "Create or extract archives", "Files"],
+        ["Organize Downloads", "Sort downloads into folders by type", "Files"],
+        ["QR Code", "Encode text or a link as a QR image", "Files"],
+        ["Hash Files", "Calculate and compare checksums", "Files"],
+        ["JSON Formatter", "Indent, minify or validate JSON", "Developer"],
+        ["Base64", "Encode or decode Base64 data", "Developer"],
+        ["URL Encode/Decode", "Escape or restore URL characters", "Developer"],
+        ["UUID Generator", "Create unique identifiers", "Developer"],
+        ["JWT Decoder", "Inspect token headers and claims", "Developer"],
+        ["Timestamp Converter", "Translate Unix time to a date", "Developer"],
+        ["Diff Checker", "Compare two texts line by line", "Developer"],
+        ["Regex Tester", "Test a pattern against sample text", "Developer"],
+        ["Clean Links", "Strip tracking parameters from URLs", "Developer"],
+        ["Unicode Inspector", "Inspect characters and code points", "Developer"],
+        ["Lorem Ipsum", "Generate sample paragraphs", "Developer"],
+        ["Password Generator", "Create a random passphrase", "Developer"],
+        ["CSV ↔ JSON", "Convert table rows to JSON and back", "Developer"],
+        ["Coordinate Picker", "Read the pointer position in pixels", "Developer"],
+        ["Keep Awake", "Prevent sleep for a set time", "System"],
+        ["Presentation Mode", "Silence interruptions while presenting", "System"],
+        ["Clean Keyboard", "Temporarily ignore keystrokes", "System"],
+        ["Dead Pixel Test", "Check a display with solid colors", "System"],
+        ["Wi-Fi Passwords", "View saved wireless network keys", "System"],
+        ["Storage Explorer", "Find folders using the most space", "System"],
+        ["Disk Speed Test", "Measure read and write speeds", "System"],
+        ["Network Speed Test", "Check upload and download speed", "System"],
+        ["Clipboard History", "Review recently copied items", "System"],
+        ["Startup Items", "Choose what opens at sign-in", "System"],
+        ["Eject All Drives", "Safely disconnect removable storage", "System"],
+        ["Uninstall App", "Remove an installed program", "System"],
+        ["Unblock Downloaded File", "Clear the downloaded-file warning", "System"],
+        ["Windows Tweaks", "Adjust common desktop preferences", "System"],
+        ["Display Control", "Set brightness and resolution", "System"],
+        ["Mouse Settings", "Adjust pointer and scrolling speed", "System"],
+      ];
+    const $ = (s) => document.querySelector(s),
+      main = $("main"),
+      modal = $("dialog"),
+      esc = (x) =>
+        String(x)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;");
+    document.title = brand;
+    const paths = {
+      logo: "M3 4h5v16H3z M11 11l5-7h6l-6 8 6 8h-6l-5-7z",
+      All: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+      Recent: "M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2",
+      Favorites: "M12 3l2.9 5.9 6.5 1-4.7 4.5 1.1 6.4-5.8-3-5.8 3 1.1-6.4-4.7-4.5 6.5-1z",
+      Video: "M3 6h12v12H3z M15 10l6-3v10l-6-3",
+      Audio: "M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4",
+      Images: "M3 4h18v16H3z M3 17l6-6 5 5 3-3 4 4 M16 8a1 1 0 1 0 .1 0",
+      PDF: "M5 2h10l4 4v16H5z M14 2v5h5 M7 17q6-10 4-9t5 8q-8-3-9 1",
+      Documents: "M5 2h10l4 4v16H5zM9 10h6m-6 4h6m-6 4h4",
+      Files: "M2 6q0-2 2-2h5l2 3h9q2 0 2 2v9q0 2-2 2H4q-2 0-2-2z M2 10h20",
+      Developer: "M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16",
+      System: "M2 4h20v13H2zM12 17v4m-5 0h10",
+      Settings: "M3 7h3m4 0h11M3 17h11m4 0h3M6 5h4v4H6zM14 15h4v4h-4z",
+      search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6",
+      list: "M4 5h16M4 12h16M4 19h16",
+      back: "M20 12H4m7-7-7 7 7 7",
+      x: "M5 5l14 14M19 5 5 19",
+      min: "M4 12h16",
+      max: "M4 4h16v16H4z",
+      jobs: "M3 6l2 2 4-5m3 3h9M3 14l2 2 4-5m3 3h9M12 20h9",
+      up: "M12 16V3L6 9m6-6 6 6M3 15v5h18v-5",
+      down: "M12 3v13l6-6m-6 6-6-6M3 16v5h18v-5",
+      go: "M4 12h16m-6-6 6 6-6 6",
+      play: "M6 3l14 9-14 9z",
+      copy: "M8 8h12v13H8zM15 5V3H4v13h1",
+      check: "M4 13l5 5L20 6",
+      0: "M3 9h6V3M9 9 3 3m18 12h-6v6m0-6 6 6M3 15h6v6m-6 0 6-6m12-6h-6V3m6 0-6 6",
+      1: "M3 7h17l-4-4m4 14H3l4 4",
+      2: "M8 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0M8 18a3 3 0 1 1-6 0 3 3 0 1 1 6 0M7 8l14 13M7 16 21 3",
+      3: "M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6M9 15l6-6",
+      4: "M6 2v16h16M2 6h16v16M13 3q8-1 8 8",
+      5: "M3 5h3q3 0 5 4t5 3h5m-5-5 5 5-5 5M3 19h3q3 0 5-4",
+      6: "M3 9h4l5-5v16l-5-5H3zM16 10l5 5m0-5-5 5",
+      7: "M12 5l-9 7 9 7zM21 5l-9 7 9 7z",
+      8: "M4 18a10 10 0 1 1 16 0zM12 14l5-6",
+      9: "M3 4h18v16H3zM8 4v16m8-16v16M3 9h5m8 0h5M3 15h5m8 0h5",
+      10: "M10 17V5l10-2v12M10 17a3 3 0 1 1-3-3h3m10 1a3 3 0 1 1-3-3h3",
+      11: "M3 15V3h14M7 7h14v14H7zM8 18l5-5 4 4 4-3",
+      12: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v5m0-9v.5",
+      13: "M3 8h12l-3-3M3 14h6m-3 3-3-3m17 3V7l-6 2v10a2 2 0 1 1-2-2h2",
+      14: "M2 5h20v14H2zM6 12h4m3 0h5M6 15h7m3 0h2",
+      15: "M4 21h16M3 17v-4h6q2-1 0-5a3.5 3.5 0 1 1 6 0q-2 4 0 5h6v4z",
+      16: "M2 4h20v16H2zM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0",
+      17: "M12 3v13l6-6m-6 6-6-6M3 16v5h18v-5",
+      72: "M9 3q-4 0-3 5 0 4-3 4 3 0 3 4-1 5 3 5m6-18q4 0 3 5 0 4 3 4-3 0-3 4 1 5-3 5",
+    };
+    const icon = (k) =>
+        `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[k] || paths[tools[k]?.[2]] || paths.Files}"/></svg>`,
+      btn = (k, label, action, cl = "") =>
+        `<button class="${cl}" onclick="${action}">${k !== null ? icon(k) : ""}${label}</button>`,
+      ib = (k, label, action, cl = "") =>
+        `<button class="icon ${cl}" aria-label="${label}" title="${label}" onclick="${action}">${icon(k)}</button>`,
+      seg = (a, v, fn) =>
+        `<div class="seg">${a.map((x, i) => `<button aria-pressed="${i === v}" class="${i === v ? "on" : ""}" onclick="${fn}(${i})">${x}</button>`).join("")}</div>`,
+      select = (a, v, fn) =>
+        `<select onchange="${fn}(this.selectedIndex)">${a.map((x, i) => `<option ${v === i ? "selected" : ""}>${x}</option>`).join("")}</select>`;
+    const ids = tools.map((_, i) => i),
+      cats = [...new Set(tools.map((t) => t[2]))],
+      demos = [0, 17, 72];
+    let page = -1,
+      cat = "All",
+      query = "",
+      single = false,
+      fav = [0, 72, 40],
+      recent = [0, 17, 72],
+      pending = [],
+      matches = [],
+      timer;
+    function toast(msg) {
+      clearTimeout(timer);
+      $("#toast").hidden = false;
+      $("#toast").textContent = msg;
+      timer = setTimeout(() => ($("#toast").hidden = true), 2600);
+    }
+    function chromeBar() {
+      let n = jobs.filter((j) => j.state === "Running").length;
+      $("header").innerHTML =
+        icon("logo") +
+        `<strong>${brand}</strong><span class="grow"></span>` +
+        btn("jobs", "Jobs" + (n ? ` <span class="dot"></span>${n}` : ""), "drawer()") +
+        '<span class="divider"></span>' +
+        ["min", "max", "x"]
+          .map((x, i) =>
+            ib(x, ["Minimize", "Maximize", "Close"][i], `toast('Window controls are simulated')`, "win"),
+          )
+          .join("");
+    }
+    function members(c) {
+      return c === "All"
+        ? ids
+        : c === "Favorites"
+          ? fav
+          : c === "Recent"
+            ? recent
+            : ids.filter((i) => tools[i][2] === c);
+    }
+    function nav() {
+      let item = (c) =>
+        btn(
+          c,
+          c + `<span class="count">${members(c).length}</span>`,
+          `home('${c}')`,
+          page === -1 && cat === c ? "on" : "",
+        );
+      $("aside").innerHTML =
+        ["All", "Recent", "Favorites"].map(item).join("") +
+        '<div class="cap">Categories</div>' +
+        cats.map(item).join("") +
+        `<div class="bottom">${btn("Settings", "Settings", "settings()", page === -2 ? "on" : "")}</div>`;
+    }
+    function star(i) {
+      return ib(
+        "Favorites",
+        fav.includes(i) ? "Remove from Favorites" : "Add to Favorites",
+        `favorite(${i})`,
+        "star " + (fav.includes(i) ? "mark" : ""),
+      );
+    }
+    function favorite(i) {
+      fav = fav.includes(i) ? fav.filter((x) => x !== i) : [i, ...fav];
+      nav();
+      if (page === -1) catalog();
+      else $("#star").innerHTML = star(i);
+    }
+    function find(q, pool = ids) {
+      let s = q.trim().toLowerCase();
+      if (!s) return pool;
+      return pool
+        .map((i) => {
+          let [n, d, c] = tools[i].map((x) => x.toLowerCase()),
+            pos = 0;
+          for (let ch of s.replaceAll(" ", "")) {
+            pos = n.indexOf(ch, pos) + 1;
+            if (!pos) break;
+          }
+          return [
+            i,
+            n.startsWith(s)
+              ? 0
+              : n.includes(s)
+                ? 1
+                : c === s
+                  ? 2
+                  : pos
+                    ? 3 + pos / 100
+                    : d.includes(s)
+                      ? 5
+                      : 9,
+          ];
+        })
+        .filter((x) => x[1] < 9)
+        .sort((a, b) => a[1] - b[1])
+        .map((x) => x[0]);
+    }
+    function home(c = "All", files = []) {
+      modal.close();
+      page = -1;
+      cat = c;
+      pending = files;
+      query = "";
+      nav();
+      main.innerHTML = `<div class="top"><div class="field">${icon("search")}<input id="search" aria-label="Search tools" placeholder="Search tools…" oninput="query=this.value;catalog();$('.catalog').scrollTop=0" onkeydown="if(event.key==='Enter'&&matches.length)openTool(matches[0])"><button onclick="palette()" title="Command palette"><kbd>Ctrl K</kbd></button></div><div class="between heading"><div class="flex"><h1 id="caption"></h1><small id="total"></small></div><div id="views" class="seg"></div></div><div id="pending"></div></div><div class="catalog scroll"></div><div class="hint flex">${icon("Files")} Drop files anywhere to find matching tools<span class="grow"></span>${btn(null, "Browse files", `choose(false)`)}</div>`;
+      catalog();
+    }
+    function compatible(f) {
+      let ext = f.name.split(".").pop().toLowerCase();
+      return /^(mp4|mov|avi|mkv|webm|m4v|wmv|mpeg|flv)$/.test(ext) || f.type.startsWith("video/")
+        ? "Video"
+        : f.type.startsWith("image/") || /^(png|jpg|webp|gif|heic|jpeg)$/.test(ext)
+          ? "Images"
+          : ext === "pdf"
+            ? "PDF"
+            : ext === "json"
+              ? "Developer"
+              : f.type.startsWith("audio/") || /^(mp3|wav|flac|ogg)$/.test(ext)
+                ? "Audio"
+                : /^(docx?|pptx?|xlsx?|md|txt)$/.test(ext)
+                  ? "Documents"
+                  : "Files";
+    }
+    function catalog() {
+      let pool = members(cat);
+      if (pending.length)
+        pool = pool.filter(
+          (i) =>
+            pending.some(
+              (f) => compatible(f) === tools[i][2] && (tools[i][2] !== "Developer" || [72, 84].includes(i)),
+            ) && ![16, 17, 25, 38, 39].includes(i),
+        );
+      matches = find(query, pool);
+      $("#caption").textContent = query
+        ? "Search results"
+        : pending.length
+          ? "Suggested tools"
+          : cat === "All"
+            ? "All tools"
+            : cat;
+      $("#total").textContent = matches.length;
+      $("#views").innerHTML =
+        ib("All", "Two columns", "single=false;catalog()", !single ? "on" : "") +
+        ib("list", "List", "single=true;catalog()", single ? "on" : "");
+      $("#pending").innerHTML = pending.length
+        ? `<div class="line"><span class="grow cut">${esc(pending.map((f) => f.name).join(", "))}</span>${btn(null, "Clear", "home()")}</div>`
+        : "";
+      let grouped = cat === "All" && !query.trim();
+      $(".catalog").innerHTML =
+        (grouped ? cats : [""])
+          .map((c) => {
+            let list = matches.filter((i) => !c || tools[i][2] === c);
+            return !list.length
+              ? ""
+              : (c ? `<div class="group cap">${c}　${list.length}</div>` : "") +
+                  `<div class="grid ${single ? "single" : ""}">${list.map((i) => `<div class="tool"><button class="grow" onclick="openTool(${i})">${icon(i)}<span class="grow detail"><b>${tools[i][0]}</b><span class="sub" title="${tools[i][1]}">${tools[i][1]}</span></span></button>${star(i)}</div>`).join("")}</div>`;
+          })
+          .join("") ||
+        `<p class="pad">${!query && cat === "Favorites" ? "Star a tool to keep it here." : "No matching tools. Try another name."}</p>`;
+    }
+    function show(content, cl = "") {
+      modal.className = cl;
+      modal.innerHTML = content;
+      if (!modal.open) modal.showModal();
+    }
+    modal.onclick = (e) => {
+      if (e.target === modal && !modal.matches(":hover")) modal.close();
+    };
+    modal.addEventListener("pointerdown", (e) => {
+      let r = modal.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
+        modal.close();
+    });
+    function palette() {
+      show(
+        `<div class="field">${icon("search")}<input id="cmd" aria-label="Find a tool" placeholder="Find a tool…"><kbd>Esc</kbd></div><div id="results"></div><div class="hint flex">↑ ↓　Navigate　　 Enter　Open</div>`,
+      );
+      let box = $("#cmd"),
+        res = $("#results"),
+        idx = 0,
+        list;
+      function update() {
+        list = find(box.value, box.value ? ids : [...new Set([...recent, ...ids])]);
+        idx = 0;
+        res.innerHTML =
+          list
+            .map(
+              (i, k) =>
+                `<button class="line ${!k ? "selected" : ""}" onclick="openTool(${i})">${icon(i)}<span class="grow">${tools[i][0]}</span><small>${tools[i][2]}</small></button>`,
+            )
+            .join("") || '<p class="pad">No matches</p>';
+        res.scrollTop = 0;
+      }
+      box.oninput = update;
+      box.onkeydown = (e) => {
+        if (!list.length) return;
+        if (e.key === "Enter") openTool(list[idx]);
+        if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+          e.preventDefault();
+          res.children[idx].classList.remove("selected");
+          idx = (idx + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length;
+          let el = res.children[idx];
+          el.classList.add("selected");
+          res.scrollTop = el.offsetTop - res.offsetTop - res.clientHeight / 2;
+        }
+      };
+      update();
+      box.focus();
+    }
+    window.addEventListener("keydown", (e) => {
+      if (e.ctrlKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        palette();
+      } else if (!modal.open && e.key === "Escape") {
+        if (page !== -1) back();
+        else home(cat);
+      } else if (e.ctrlKey && e.key === "Enter" && !modal.open) $("#start")?.click();
+    });
+    function back() {
+      let q = query;
+      home(cat);
+      $("#search").value = query = q;
+      catalog();
+    }
+    function title() {
+      return `<div class="top flex">${ib("back", "Back", "back()")}<h1>${page === -2 ? "Settings" : tools[page][0]}</h1>${page >= 0 ? `<div id="star">${star(page)}</div>` : ""}</div>`;
+    }
+    function openTool(i) {
+      modal.close();
+      if (!demos.includes(i)) {
+        show(
+          `<div class="stack"><h2>${tools[i][0]}</h2><p>${tools[i][1]}</p><small>Catalog preview only. Try one of the interactive tools:</small>${demos.map((k) => btn(k, tools[k][0], `openTool(${k})`, "outline")).join("")}${btn(null, "Back", "modal.close()")}</div>`,
+        );
+        return;
+      }
+      recent = [i, ...recent.filter((n) => n !== i)];
+      page = i;
+      nav();
+      let files = pending;
+      pending = [];
+      if (i === 72) {
+        jsonView();
+        let f = files.find((f) => f.name.toLowerCase().endsWith(".json"));
+        if (f)
+          f.text().then((x) => {
+            source = x;
+            if (page === 72) {
+              $("#src").value = x;
+              format(0);
+            }
+          });
+      } else if (i === 0 && files.length) add(files);
+      else render();
+    }
+    let folder = "Downloads",
+      auto = false,
+      quality = 1,
+      resolution = 0,
+      mute = false,
+      clips = [],
+      url = "",
+      fetched = false,
+      dq = 0,
+      fmt = 0,
+      localPick = false;
+    const jobs = [],
+      active = {},
+      size = (n) => (n < 1 ? (n * 1024).toFixed(1) + " KB" : n.toFixed(1) + " MB"),
+      sum = () => clips.reduce((n, f) => n + f.mb, 0),
+      estimate = () =>
+        sum() * [0.27, 0.48, 0.74][quality] * [1, 0.9, 0.72, 0.56][resolution] * (mute ? 0.93 : 1),
+      destination = () => `${esc(folder)} › ${brand} › 2026-12-18`;
+    function choose(local) {
+      localPick = local;
+      $("#pick").accept = local ? "video/*,.mkv,.avi" : "";
+      $("#pick").click();
+    }
+    $("#pick").onchange = (e) => {
+      let files = [...e.target.files];
+      e.target.value = "";
+      if (files.length) localPick ? add(files) : home("All", files);
+    };
+    window.ondragover = (e) => {
+      e.preventDefault();
+      if (!modal.open) {
+        $("#drag").hidden = false;
+        $("#drag").textContent = page === 0 ? "Drop to add videos" : "Drop files to find compatible tools";
+      }
+    };
+    window.ondragleave = (e) => {
+      if (!e.relatedTarget) $("#drag").hidden = true;
+    };
+    window.ondrop = (e) => {
+      e.preventDefault();
+      $("#drag").hidden = true;
+      if (modal.open) return;
+      let files = [...e.dataTransfer.files];
+      if (files.length) page === 0 ? add(files) : home("All", files);
+    };
+    function add(files) {
+      if (active[0]) {
+        toast("Finish the current batch first");
+        render();
+        return;
+      }
+      for (let f of files) {
+        if (compatible(f) !== "Video") {
+          toast("Only video files can be added");
+          continue;
+        }
+        let clip = { name: f.name, mb: f.size / 1048576, time: "—" },
+          v = document.createElement("video");
+        clips.push(clip);
+        v.preload = "metadata";
+        v.onloadedmetadata = v.onerror = () => {
+          URL.revokeObjectURL(v.src);
+          if (Number.isFinite(v.duration)) {
+            clip.time = new Date(v.duration * 1000).toISOString().slice(11, 19);
+            if (page === 0 && !active[0]) render();
+          }
+        };
+        v.src = URL.createObjectURL(f);
+      }
+      render();
+    }
+    function sample() {
+      clips.push(
+        { name: "Coast walk.mp4", mb: 184.6, time: "02:16" },
+        { name: "Harbor at dusk.mov", mb: 96.2, time: "01:04" },
+      );
+      render();
+    }
+    const toggle = (v, fn, label) =>
+      `<button role="switch" aria-label="${label}" aria-checked="${v}" class="switch" onclick="${fn}"></button>`;
+    function render() {
+      let j = active[page];
+      if (j) return statusView(j);
+      let video = page === 0;
+      main.innerHTML =
+        title() +
+        `<div class="scroll pad">${video ? compress() : download()}</div><footer><div class="flex grow">${icon("Files")}<span class="cut">${destination()}</span>${btn(null, "Change", "changeFolder()", "outline")}</div><button id="start" class="primary" title="Ctrl + Enter" onclick="start()" ${video ? (!clips.length ? "disabled" : "") : !fetched ? "disabled" : ""}>Start ${icon("go")}</button></footer>`;
+    }
+    function compress() {
+      return `<div class="work"><section class="stack"><button class="drop ${clips.length ? "short" : ""}" onclick="choose(true)">${icon("up")}Drop videos here or click to browse<small>MP4, MOV, MKV, WebM</small></button><div><div class="between"><h2>Files <small>　${clips.length}</small></h2>${clips.length ? btn(null, "Clear all", "clips=[];render()") : btn(null, "Use sample files", "sample()", "outline")}</div>${clips.map((f, i) => `<div class="line">${icon("Video")}<span class="grow cut">${esc(f.name)}</span><small>${size(f.mb)}</small><small>${f.time}</small>${ib("x", "Remove file", `clips.splice(${i},1);render()`)}</div>`).join("") || "<small>No files added</small>"}</div></section><section class="panel options"><h2>Options</h2><div class="stack">Quality preset${seg(["Small", "Balanced", "High"], quality, "setQuality")}</div><label>Max resolution${select(["Original", "1080p", "720p", "480p"], resolution, "setRes")}</label><div class="between">Remove audio ${toggle(mute, "mute=!mute;render()", "Remove audio")}</div><div class="between" style="border-top:1px solid var(--edge);padding-top:var(--l)"><small>Estimated output</small><b>${clips.length ? size(estimate()) : "—"}</b></div></section></div>`;
+    }
+    function setQuality(i) {
+      quality = i;
+      render();
+    }
+    function setRes(i) {
+      resolution = i;
+      render();
+    }
+    function setDQ(i) {
+      dq = i;
+      fmt = 0;
+      render();
+    }
+    function setFmt(i) {
+      fmt = i;
+    }
+    function download() {
+      return `<section class="stack"><label for="url">Video URL</label><div class="flex"><div class="field grow"><input id="url" type="url" placeholder="https://…" value="${esc(url)}" oninput="url=this.value;if(fetched){fetched=false;render();$('#url').focus()}" onkeydown="if(event.key==='Enter')fetchDemo()" onpaste="setTimeout(fetchDemo,50)"></div>${btn(null, "Fetch", "fetchDemo()", "outline")}</div><small id="message">Preview uses sample metadata. No network request is made.</small>${fetched ? `<div class="panel flex"><div class="thumb">${icon("play")}</div><div><h2>Coastal paths of Madeira</h2><small>08:42　·　Sample preview</small></div></div><div class="work"><div class="stack">Quality${seg(["Best", "1080p", "720p", "Audio only"], dq, "setDQ")}</div><label>Format${select(dq === 3 ? ["MP3", "M4A", "Opus"] : ["MP4", "WebM", "MKV"], fmt, "setFmt")}</label></div>` : ""}</section>`;
+    }
+    function fetchDemo() {
+      if (page !== 17 || active[17]) return;
+      try {
+        if (!["http:", "https:"].includes(new URL(url).protocol)) throw Error();
+      } catch {
+        $("#message").textContent = "Enter a complete HTTP or HTTPS URL.";
+        return;
+      }
+      fetched = true;
+      render();
+    }
+    function start() {
+      if (active[page]) return;
+      let j = {
+        id: page,
+        folder: destination(),
+        state: "Running",
+        pct: 0,
+        files:
+          page === 0
+            ? clips.slice()
+            : [
+                {
+                  name:
+                    "Coastal paths of Madeira." +
+                    (dq === 3 ? ["mp3", "m4a", "opus"] : ["mp4", "webm", "mkv"])[fmt],
+                  time: "08:42",
+                },
+              ],
+        saved: size(sum() - estimate()),
+        out: size(estimate()),
+      };
+      jobs.unshift(j);
+      active[page] = j;
+      chromeBar();
+      render();
+      let began = Date.now();
+      j.timer = setInterval(() => {
+        j.pct = Math.min(100, Math.floor((Date.now() - began) / 150));
+        if (j.pct >= 100) {
+          clearInterval(j.timer);
+          j.state = "Finished";
+          chromeBar();
+          if (auto && !modal.open) explorer(j);
+        }
+        if (page === j.id && active[page] === j) {
+          if (j.pct === 100) render();
+          else updateBars(j);
+        }
+        if (modal.open && modal.className === "drawer") refreshJobs(j);
+      }, 150);
+    }
+    function updateBars(j) {
+      $("#overall").value = j.pct;
+      $("#percent").textContent = j.pct + "%";
+      j.files.forEach((f, i) => {
+        let pct = Math.min(100, Math.max(0, j.pct * j.files.length - i * 100));
+        $("#bar" + i).value = pct;
+        $("#pct" + i).textContent = pct + "%";
+      });
+    }
+    function resetJob(cancel) {
+      let j = active[page];
+      if (cancel) {
+        clearInterval(j.timer);
+        jobs.splice(jobs.indexOf(j), 1);
+      } else if (page === 0) clips = [];
+      else {
+        fetched = false;
+        url = "";
+      }
+      delete active[page];
+      chromeBar();
+      render();
+    }
+    function statusView(j) {
+      let done = j.state === "Finished";
+      main.innerHTML =
+        title() +
+        `<div class="pad scroll"><div class="panel"><div class="between"><h2>${done ? "Finished" : page === 0 ? "Compressing videos…" : "Downloading…"}</h2>${done ? (page === 0 ? `<b>${j.saved} saved</b>` : icon("check")) : '<span id="percent"></span>'}</div>${done ? (page === 0 ? `<small>Output size: ${j.out}</small>` : "") : '<progress id="overall" max="100"></progress>'}</div>${j.files.map((f, i) => `<div class="line">${icon("Video")}<div class="grow cut">${esc(f.name)}${done ? "" : `<progress id="bar${i}" max="100"></progress>`}</div><small>${f.mb ? size(f.mb) + "　" : ""}${f.time}</small>${done ? btn(null, "Show in Explorer", `explorer(active[page],${i})`) : `<small id="pct${i}"></small>`}</div>`).join("")}</div><footer><span class="cut">${j.folder}</span><div class="flex">${done ? btn(null, "New job", "resetJob(false)") + btn("Files", "Open folder", "explorer(active[page])", "primary") : btn(null, "Cancel", "resetJob(true)", "outline")}</div></footer>`;
+      if (!done) updateBars(j);
+    }
+    function explorer(j, i) {
+      show(
+        `<div class="between"><h2>Explorer preview</h2>${ib("x", "Close", "modal.close()")}</div><p class="line">${j.folder}</p>${j.files.map((f, k) => `<div class="line ${i === k ? "selected" : ""}">${icon("Documents")}${esc(f.name)}</div>`).join("")}<small>Simulation only. No files written.</small>`,
+      );
+    }
+    function refreshJobs(j) {
+      if (j.pct === 100) return drawJobs();
+      let row = modal.querySelectorAll(".line")[jobs.indexOf(j)];
+      if (row) {
+        row.querySelector("progress").value = j.pct;
+        let label = row.querySelector(".sub");
+        label.textContent = label.textContent.replace(/\d+%$/, j.pct + "%");
+      }
+    }
+    function drawer() {
+      show("", "drawer");
+      drawJobs();
+    }
+    function drawJobs() {
+      modal.innerHTML =
+        `<div class="between"><h2>Jobs</h2>${ib("x", "Close", "modal.close()")}</div>` +
+        (jobs
+          .map(
+            (j, i) =>
+              `<div class="line"><div class="grow"><b>${tools[j.id][0]}</b><span class="sub">${j.state} · ${j.files.length} file${j.files.length === 1 ? "" : "s"} ${j.pct < 100 ? "· " + j.pct + "%" : ""}</span>${j.pct < 100 ? `<progress max="100" value="${j.pct}"></progress>` : ""}</div>${ib(j.pct < 100 ? "go" : "Files", "Open job", j.pct < 100 ? `openTool(${j.id})` : `explorer(jobs[${i}])`)}</div>`,
+          )
+          .join("") || '<p class="line">No jobs yet</p>');
+    }
+    let source = '{"clip":"Coast walk","duration":136,"audio":true}',
+      output = "",
+      message = "";
+    function jsonView() {
+      main.innerHTML =
+        title() +
+        `<div class="col pad grow stack" style="display:flex"><div class="panes"><section><div class="between"><h2>Input</h2>${btn(null, "Clear", `source=output=message='';jsonView()`)}</div><textarea id="src" spellcheck="false" aria-label="JSON input" placeholder="Paste JSON here" oninput="source=this.value;output=message=$('#out').value=$('#msg').textContent=''">${esc(source)}</textarea></section><section><div class="between"><h2>Output</h2>${btn("copy", "Copy", "copyText()", "outline")}</div><textarea readonly id="out" aria-label="JSON output" placeholder="Formatted JSON">${esc(output)}</textarea></section></div><small role="status" id="msg">${esc(message)}</small><div class="flex">${["Pretty", "Minify", "Validate"].map((x, i) => btn(null, x, `format(${i})`, i ? "outline" : "primary")).join("")}</div></div>`;
+    }
+    // Chromium omits the offset for some unexpected tokens.
+    function locate(s) {
+      let p = 0;
+      function ws() {
+        while (/[ \r\n\t]/.test(s[p])) p++;
+      }
+      function need(ch) {
+        ws();
+        if (s[p] !== ch) throw p;
+        p++;
+      }
+      function str() {
+        need('"');
+        while (p < s.length) {
+          if (s[p] === '"') {
+            p++;
+            return;
+          }
+          if (s[p] === "\\") {
+            p++;
+            if (s[p] === "u") {
+              p++;
+              for (let k = 0; k < 4; k++) {
+                if (!/[a-f0-9]/i.test(s[p] || "")) throw p;
+                p++;
+              }
+              continue;
+            }
+            if (!'"\\/bfnrt'.includes(s[p])) throw p;
+          } else if (s.charCodeAt(p) < 32) throw p;
+          p++;
+        }
+        throw p;
+      }
+      function value() {
+        ws();
+        let ch = s[p];
+        if (ch === '"') return str();
+        if (ch === "[" || ch === "{") {
+          p++;
+          let end = ch === "[" ? "]" : "}";
+          ws();
+          if (s[p] !== end)
+            while (true) {
+              if (ch === "{") {
+                str();
+                need(":");
+              }
+              value();
+              ws();
+              if (s[p] !== ",") break;
+              p++;
+            }
+          need(end);
+          return;
+        }
+        let word = { t: "true", f: "false", n: "null" }[ch];
+        if (word) {
+          for (let c of word) {
+            if (s[p] !== c) throw p;
+            p++;
+          }
+          return;
+        }
+        let m = s.slice(p).match(/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/);
+        if (!m) throw p;
+        p += m[0].length;
+      }
+      try {
+        value();
+        ws();
+      } catch {}
+      return p;
+    }
+    function format(i) {
+      try {
+        let v = JSON.parse(source);
+        output = i === 2 ? source : JSON.stringify(v, null, i === 0 ? 2 : 0);
+        message = "Valid JSON";
+      } catch (e) {
+        let pos = Number(e.message.match(/position (\d+)/)?.[1] ?? locate(source)),
+          a = source.slice(0, pos).split("\n");
+        message = `Line ${a.length}, column ${a.at(-1).length + 1} · ${e.message.split(" at position")[0].split(", ")[0]}`;
+        output = "";
+      }
+      $("#msg").textContent = message;
+      $("#out").value = output;
+    }
+    async function copyText() {
+      if (!output) return toast("Format or validate JSON first");
+      try {
+        await navigator.clipboard.writeText(output);
+        toast("Copied");
+      } catch {
+        $("#out").select();
+        toast("Press Ctrl+C to copy");
+      }
+    }
+    let color = "mint",
+      room = 0,
+      updated = false;
+    function changeFolder() {
+      show(
+        `<form class="stack" onsubmit="event.preventDefault();folder=$('#path').value.trim()||'Downloads';modal.close();if(page===-2)settings();else render()"><h2>Output folder</h2><label>Parent folder<div class="field"><input id="path" value="${esc(folder)}" required></div></label><small>${brand} adds a dated subfolder here. This preview does not access the file system.</small><div class="flex"><button type="button" onclick="modal.close()">Cancel</button><button class="primary">Save</button></div></form>`,
+      );
+    }
+    function density(i) {
+      room = i;
+      document.body.classList.toggle("room", !!i);
+      settings();
+    }
+    function accent(c) {
+      color = c;
+      document.documentElement.style.setProperty("--accent", `var(--${c})`);
+      settings();
+    }
+    function settings() {
+      let y = page === -2 ? $(".preferences").scrollTop : 0;
+      page = -2;
+      nav();
+      main.innerHTML =
+        title() +
+        `<div class="scroll pad preferences"><h2>General</h2><div class="panel"><div class="line"><div class="grow">Output folder<span class="sub">${destination()}</span></div>${btn(null, "Change", "changeFolder()", "outline")}</div><div class="between line">Open folder when done${toggle(auto, "auto=!auto;settings()", "Open folder when done")}</div><small class="line">${icon("check")} Originals are always kept. Results are saved as new files.</small></div><br><h2>Appearance</h2><div class="panel"><div class="between line">Accent color<div class="flex">${["mint", "sand", "sky", "rose", "lime"].map((c) => `<button title="${c}" aria-label="${c}" aria-pressed="${color === c}" style="background:var(--${c})" class="swatch ${color === c ? "picked" : ""}" onclick="accent('${c}')"></button>`).join("")}</div></div><div class="between line">Density${seg(["Compact", "Comfortable"], room, "density")}</div></div><br><h2>Tools</h2><div class="panel"><small>Bundled · Preview versions</small><div class="line">ffmpeg <small>7.1.1</small></div><div class="line">yt-dlp <small class="grow">${updated ? "2025.06.30" : "2025.05.22"}</small><button class="outline" ${updated ? "disabled" : ""} onclick="updated=true;settings()">${updated ? "Updated (preview)" : "Update yt-dlp"}</button></div><div class="line">qpdf <small>12.2.0</small></div><div class="line">LibreOffice <small>Detected at C:\\Program Files\\LibreOffice</small></div></div><br><fieldset disabled class="panel between"><h2>AI tools</h2><small>Coming later</small></fieldset></div>`;
+      $(".preferences").scrollTop = y;
+    }
+    chromeBar();
+    home();
+  </script>
+</html>

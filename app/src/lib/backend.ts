@@ -1,0 +1,106 @@
+// Thin typed wrappers around the Rust commands in src-tauri/src/lib.rs.
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+export interface ProcResult {
+  code: number;
+  cancelled: boolean;
+  stdout: string;
+  stderr: string;
+}
+export interface FileEntry {
+  path: string;
+  name: string;
+  size: number;
+}
+
+type LineHandler = (line: string, stream: "out" | "err") => void;
+const handlers = new Map<string, LineHandler>();
+let listening: Promise<unknown> | null = null;
+
+function ensureListener() {
+  listening ??= listen<{ id: string; stream: "out" | "err"; line: string }>("proc-line", (e) => {
+    handlers.get(e.payload.id)?.(e.payload.line, e.payload.stream);
+  });
+  return listening;
+}
+
+let seq = 0;
+export const newProcId = (prefix = "p") => `${prefix}-${Date.now().toString(36)}-${(seq++).toString(36)}`;
+
+/** Run an engine (ffmpeg, ffprobe, yt-dlp, qpdf, soffice) and stream its output lines. */
+export async function runProcess(
+  program: string,
+  args: string[],
+  opts: { id?: string; onLine?: LineHandler; cwd?: string; keepLines?: number } = {},
+): Promise<ProcResult> {
+  await ensureListener();
+  const id = opts.id ?? newProcId(program);
+  if (opts.onLine) handlers.set(id, opts.onLine);
+  try {
+    return await invoke<ProcResult>("run_process", {
+      id,
+      program,
+      args,
+      cwd: opts.cwd ?? null,
+      keepLines: opts.keepLines ?? null,
+    });
+  } finally {
+    handlers.delete(id);
+  }
+}
+
+export const runCapture = (program: string, args: string[]) =>
+  invoke<ProcResult>("run_capture", { program, args });
+export const cancelProcess = (id: string) => invoke<void>("cancel_process", { id });
+export const expandPaths = (paths: string[]) => invoke<FileEntry[]>("expand_paths", { paths });
+export const readText = (path: string) => invoke<string>("read_text", { path });
+export const writeText = (path: string, text: string) => invoke<void>("write_text", { path, text });
+export const fileSize = (path: string) => invoke<number>("file_size", { path });
+export const makeDir = (path: string) => invoke<void>("make_dir", { path });
+export const removeFile = (path: string) => invoke<void>("remove_file", { path });
+export const tempDir = () => invoke<string>("temp_dir");
+export const defaultOutputRoot = () => invoke<string>("default_output_root");
+export const makeOutputDir = (root: string) => invoke<string>("make_output_dir", { root });
+export const uniquePath = (dir: string, name: string) => invoke<string>("unique_path", { dir, name });
+export const reveal = (path: string) => invoke<void>("reveal", { path });
+export const openPath = (path: string) => invoke<void>("open_path", { path });
+export const keepAwake = (on: boolean) => invoke<void>("keep_awake", { on });
+export const engines = () => invoke<{ bin_dir: string; soffice: string | null }>("engines");
+export const ocrImage = (path: string, lang?: string) =>
+  invoke<{ text: string; language: string; lines: number }>("ocr_image", { path, lang: lang ?? null });
+export const ocrLanguages = () => invoke<{ tag: string; name: string }[]>("ocr_languages");
+export const ocrMaxDimension = () => invoke<number>("ocr_max_dimension");
+export const stripMetadata = (input: string, output: string) =>
+  invoke<string>("strip_metadata", { input, output });
+export const optimizePng = (input: string, output: string, level: number, strip: boolean) =>
+  invoke<void>("optimize_png", { input, output, level, strip });
+export const hashFile = (id: string, path: string, algos: string[]) =>
+  invoke<Record<string, string>>("hash_file", { id, path, algos });
+
+export const compressPdfImages = (input: string, output: string, quality: number, maxDim: number) =>
+  invoke<{ images: number; recompressed: number; bytes_before: number; bytes_after: number }>("compress_pdf_images", { input, output, quality, maxDim });
+
+export async function readFile(path: string): Promise<Uint8Array<ArrayBuffer>> {
+  const buf = await invoke<ArrayBuffer>("read_file", { path });
+  return new Uint8Array(buf);
+}
+
+export async function writeFile(path: string, data: Uint8Array): Promise<void> {
+  await invoke("write_file", data, { headers: { path: encodeURIComponent(path) } });
+}
+
+// ---- path helpers (Windows paths) ----
+export const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+export const dirName = (p: string) => p.replace(/[\\/][^\\/]*$/, "");
+export const extOf = (p: string) => {
+  const b = baseName(p);
+  const i = b.lastIndexOf(".");
+  return i > 0 ? b.slice(i + 1).toLowerCase() : "";
+};
+export const stemOf = (p: string) => {
+  const b = baseName(p);
+  const i = b.lastIndexOf(".");
+  return i > 0 ? b.slice(0, i) : b;
+};
+export const joinPath = (...parts: string[]) => parts.join("\\").replace(/\\{2,}/g, "\\");

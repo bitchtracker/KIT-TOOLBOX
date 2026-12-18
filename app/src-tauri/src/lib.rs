@@ -1,0 +1,497 @@
+//! Kit backend: spawns the bundled open-source engines (ffmpeg, ffprobe, yt-dlp, qpdf),
+//! exposes file I/O for the web UI, and implements a few native operations
+//! (OCR via Windows.Media.Ocr, lossless metadata stripping, PNG optimisation, hashing).
+
+mod native;
+mod pdfimg;
+
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::io::{AsyncRead, BufReader};
+use tokio::process::Command;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Programs the UI is allowed to launch. Everything else is rejected.
+const ALLOWED: &[&str] = &["ffmpeg", "ffprobe", "yt-dlp", "qpdf", "soffice"];
+
+#[derive(Default)]
+struct Procs {
+    pids: Mutex<HashMap<String, u32>>,
+    cancelled: Mutex<HashMap<String, bool>>,
+}
+
+struct Awake(Arc<AtomicBool>);
+
+#[derive(Serialize, Clone)]
+struct ProcLine {
+    id: String,
+    stream: &'static str,
+    line: String,
+}
+
+#[derive(Serialize)]
+struct ProcResult {
+    code: i32,
+    cancelled: bool,
+    stdout: String,
+    stderr: String,
+}
+
+fn bin_dir(app: &AppHandle) -> PathBuf {
+    if let Ok(res) = app.path().resource_dir() {
+        let p = res.join("bin");
+        if p.join("ffmpeg.exe").exists() {
+            return p;
+        }
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bin")
+}
+
+fn soffice_path() -> Option<PathBuf> {
+    for base in [r"C:\Program Files\LibreOffice", r"C:\Program Files (x86)\LibreOffice"] {
+        let p = Path::new(base).join("program").join("soffice.exe");
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn resolve_program(app: &AppHandle, program: &str) -> Result<PathBuf, String> {
+    if !ALLOWED.contains(&program) {
+        return Err(format!("program not allowed: {program}"));
+    }
+    if program == "soffice" {
+        return soffice_path().ok_or_else(|| "LibreOffice was not found".into());
+    }
+    let p = bin_dir(app).join(format!("{program}.exe"));
+    if p.exists() {
+        Ok(p)
+    } else {
+        Err(format!("{program} is missing from {}", p.display()))
+    }
+}
+
+fn base_command(path: &Path) -> Command {
+    let mut cmd = Command::new(path);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd.env("PYTHONIOENCODING", "utf-8");
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.kill_on_drop(true);
+    cmd
+}
+
+async fn pump<R: AsyncRead + Unpin>(
+    reader: R,
+    app: AppHandle,
+    id: String,
+    stream: &'static str,
+    keep: usize,
+) -> String {
+    // Lines are split on \n and \r so carriage-return progress output arrives live.
+    let mut buf = BufReader::new(reader);
+    let mut kept: Vec<String> = Vec::new();
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        let mut byte = [0u8; 1];
+        let mut got_any = false;
+        loop {
+            match tokio::io::AsyncReadExt::read(&mut buf, &mut byte).await {
+                Ok(0) => break,
+                Ok(_) => {
+                    got_any = true;
+                    if byte[0] == b'\n' || byte[0] == b'\r' {
+                        break;
+                    }
+                    raw.push(byte[0]);
+                }
+                Err(_) => break,
+            }
+        }
+        if !got_any {
+            break;
+        }
+        if raw.is_empty() {
+            continue;
+        }
+        let line = String::from_utf8_lossy(&raw).to_string();
+        let _ = app.emit("proc-line", ProcLine { id: id.clone(), stream, line: line.clone() });
+        kept.push(line);
+        if kept.len() > keep {
+            kept.remove(0);
+        }
+    }
+    kept.join("\n")
+}
+
+/// Run an allowed program, streaming every output line to the UI as `proc-line` events.
+#[tauri::command]
+async fn run_process(
+    app: AppHandle,
+    procs: State<'_, Arc<Procs>>,
+    id: String,
+    program: String,
+    args: Vec<String>,
+    cwd: Option<String>,
+    keep_lines: Option<usize>,
+) -> Result<ProcResult, String> {
+    let path = resolve_program(&app, &program)?;
+    let mut cmd = base_command(&path);
+    cmd.args(&args);
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("could not start {program}: {e}"))?;
+    let pid = child.id().unwrap_or(0);
+    procs.pids.lock().unwrap().insert(id.clone(), pid);
+    let keep = keep_lines.unwrap_or(60);
+    let out = tokio::spawn(pump(child.stdout.take().unwrap(), app.clone(), id.clone(), "out", keep));
+    let err = tokio::spawn(pump(child.stderr.take().unwrap(), app.clone(), id.clone(), "err", keep));
+    let status = child.wait().await.map_err(|e| e.to_string())?;
+    let stdout = out.await.unwrap_or_default();
+    let stderr = err.await.unwrap_or_default();
+    procs.pids.lock().unwrap().remove(&id);
+    let cancelled = procs.cancelled.lock().unwrap().remove(&id).unwrap_or(false);
+    Ok(ProcResult { code: status.code().unwrap_or(-1), cancelled, stdout, stderr })
+}
+
+/// Run a short command and capture all output (used for ffprobe, versions, ...).
+#[tauri::command]
+async fn run_capture(app: AppHandle, program: String, args: Vec<String>) -> Result<ProcResult, String> {
+    let path = resolve_program(&app, &program)?;
+    let mut cmd = base_command(&path);
+    cmd.args(&args);
+    let out = cmd.output().await.map_err(|e| format!("could not start {program}: {e}"))?;
+    Ok(ProcResult {
+        code: out.status.code().unwrap_or(-1),
+        cancelled: false,
+        stdout: String::from_utf8_lossy(&out.stdout).to_string(),
+        stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+    })
+}
+
+/// Kill a running process and its children (yt-dlp spawns ffmpeg).
+#[tauri::command]
+async fn cancel_process(procs: State<'_, Arc<Procs>>, id: String) -> Result<(), String> {
+    let pid = procs.pids.lock().unwrap().get(&id).copied();
+    if let Some(pid) = pid {
+        procs.cancelled.lock().unwrap().insert(id, true);
+        let mut cmd = std::process::Command::new("taskkill");
+        cmd.args(["/T", "/F", "/PID", &pid.to_string()]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let _ = cmd.output();
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+struct FileEntry {
+    path: String,
+    name: String,
+    size: u64,
+}
+
+fn walk(p: &Path, out: &mut Vec<FileEntry>, depth: usize) {
+    if p.is_dir() {
+        if depth > 8 {
+            return;
+        }
+        if let Ok(rd) = std::fs::read_dir(p) {
+            let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+            entries.sort();
+            for e in entries {
+                walk(&e, out, depth + 1);
+            }
+        }
+    } else if let Ok(meta) = std::fs::metadata(p) {
+        out.push(FileEntry {
+            path: p.to_string_lossy().to_string(),
+            name: p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+            size: meta.len(),
+        });
+    }
+}
+
+/// Stat dropped/picked paths; folders are expanded recursively.
+#[tauri::command]
+fn expand_paths(paths: Vec<String>) -> Vec<FileEntry> {
+    let mut out = Vec::new();
+    for p in paths {
+        walk(Path::new(&p), &mut out, 0);
+    }
+    out
+}
+
+#[tauri::command]
+fn read_file(path: String) -> Result<tauri::ipc::Response, String> {
+    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| format!("{path}: {e}"))
+}
+
+#[tauri::command]
+fn read_text(path: String) -> Result<String, String> {
+    std::fs::read(&path)
+        .map(|b| String::from_utf8_lossy(&b).to_string())
+        .map_err(|e| format!("{path}: {e}"))
+}
+
+/// Raw-body write: the bytes are the request body, the target path is the `path` header (URI-encoded).
+#[tauri::command]
+fn write_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let path = request
+        .headers()
+        .get("path")
+        .and_then(|v| v.to_str().ok())
+        .ok_or("missing path header")?;
+    let path = percent_decode(path);
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected raw body".into());
+    };
+    if let Some(parent) = Path::new(&path).parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&path, bytes).map_err(|e| format!("{path}: {e}"))
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+#[tauri::command]
+fn write_text(path: String, text: String) -> Result<(), String> {
+    if let Some(parent) = Path::new(&path).parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))
+}
+
+#[tauri::command]
+fn make_dir(path: String) -> Result<(), String> {
+    std::fs::create_dir_all(&path).map_err(|e| format!("{path}: {e}"))
+}
+
+#[tauri::command]
+fn file_size(path: String) -> u64 {
+    let p = Path::new(&path);
+    if p.is_dir() {
+        let mut v = Vec::new();
+        walk(p, &mut v, 0);
+        return v.iter().map(|e| e.size).sum();
+    }
+    std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+}
+
+#[tauri::command]
+fn remove_file(path: String) -> Result<(), String> {
+    // Only used for our own temp files.
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+#[tauri::command]
+fn temp_dir() -> Result<String, String> {
+    let d = std::env::temp_dir().join("kit-tools");
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    Ok(d.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn default_output_root() -> String {
+    dirs::download_dir()
+        .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join("Downloads"))
+        .join("Kit")
+        .to_string_lossy()
+        .to_string()
+}
+
+/// Create (if needed) today's dated output folder below `root`.
+#[tauri::command]
+fn make_output_dir(root: String) -> Result<String, String> {
+    let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let d = Path::new(&root).join(day);
+    std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+    Ok(d.to_string_lossy().to_string())
+}
+
+/// Return a path inside `dir` named `name` that does not exist yet ("name (2).ext", ...).
+#[tauri::command]
+fn unique_path(dir: String, name: String) -> String {
+    let dir = Path::new(&dir);
+    let candidate = dir.join(&name);
+    if !candidate.exists() {
+        return candidate.to_string_lossy().to_string();
+    }
+    let p = Path::new(&name);
+    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    for i in 2..10000 {
+        let c = dir.join(format!("{stem} ({i}){ext}"));
+        if !c.exists() {
+            return c.to_string_lossy().to_string();
+        }
+    }
+    candidate.to_string_lossy().to_string()
+}
+
+#[tauri::command]
+fn reveal(path: String) -> Result<(), String> {
+    let p = Path::new(&path);
+    let mut cmd = std::process::Command::new("explorer.exe");
+    if p.is_dir() {
+        cmd.arg(p);
+    } else {
+        cmd.arg(format!("/select,{}", p.display()));
+    }
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_path(path: String) -> Result<(), String> {
+    let mut cmd = std::process::Command::new("cmd");
+    cmd.args(["/C", "start", "", &path]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn keep_awake(state: State<'_, Awake>, on: bool) {
+    state.0.store(on, Ordering::SeqCst);
+}
+
+#[derive(Serialize)]
+struct Engines {
+    bin_dir: String,
+    soffice: Option<String>,
+}
+
+#[tauri::command]
+fn engines(app: AppHandle) -> Engines {
+    Engines {
+        bin_dir: bin_dir(&app).to_string_lossy().to_string(),
+        soffice: soffice_path().map(|p| p.to_string_lossy().to_string()),
+    }
+}
+
+#[tauri::command]
+async fn ocr_image(path: String, lang: Option<String>) -> Result<native::OcrResult, String> {
+    tokio::task::spawn_blocking(move || native::ocr(&path, lang.as_deref()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn ocr_languages() -> Vec<native::OcrLang> {
+    native::ocr_languages()
+}
+
+#[tauri::command]
+fn ocr_max_dimension() -> u32 {
+    native::ocr_max_dimension()
+}
+
+#[tauri::command]
+async fn strip_metadata(input: String, output: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || native::strip_metadata(&input, &output))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn optimize_png(input: String, output: String, level: u8, strip: bool) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || native::optimize_png(&input, &output, level, strip))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn hash_file(app: AppHandle, id: String, path: String, algos: Vec<String>) -> Result<HashMap<String, String>, String> {
+    tokio::task::spawn_blocking(move || native::hash_file(&app, &id, &path, &algos))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn compress_pdf_images(input: String, output: String, quality: u8, max_dim: u32) -> Result<pdfimg::PdfImageStats, String> {
+    tokio::task::spawn_blocking(move || pdfimg::compress_pdf_images(&input, &output, quality, max_dim))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+pub fn run() {
+    let awake = Arc::new(AtomicBool::new(false));
+    {
+        // Keep-awake ticker: while a job runs, tell Windows the system is in use.
+        let flag = awake.clone();
+        std::thread::spawn(move || loop {
+            if flag.load(Ordering::SeqCst) {
+                native::poke_awake();
+            }
+            std::thread::sleep(std::time::Duration::from_secs(20));
+        });
+    }
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Arc::new(Procs::default()))
+        .manage(Awake(awake))
+        .invoke_handler(tauri::generate_handler![
+            run_process,
+            run_capture,
+            cancel_process,
+            expand_paths,
+            read_file,
+            read_text,
+            write_file,
+            write_text,
+            file_size,
+            make_dir,
+            remove_file,
+            temp_dir,
+            default_output_root,
+            make_output_dir,
+            unique_path,
+            reveal,
+            open_path,
+            keep_awake,
+            engines,
+            ocr_image,
+            ocr_languages,
+            ocr_max_dimension,
+            strip_metadata,
+            optimize_png,
+            hash_file,
+            compress_pdf_images,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Kit");
+}

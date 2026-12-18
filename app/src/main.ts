@@ -1,0 +1,28 @@
+import "@fontsource/hanken-grotesk/400.css";
+import "@fontsource/hanken-grotesk/500.css";
+import "@fontsource/hanken-grotesk/600.css";
+import "@fontsource/hanken-grotesk/700.css";
+import "./styles.css";
+import "./app.css";
+import { mount } from "svelte";
+import App from "./App.svelte";
+import { initSettings } from "./lib/state.svelte";
+import { initTools } from "./lib/tools";
+
+// Block the webview's own context menu and file-open-on-drop; keep text fields usable.
+window.addEventListener("contextmenu", (e) => {
+  const t = e.target as HTMLElement;
+  if (!t.closest("input, textarea, pre")) e.preventDefault();
+});
+
+await initSettings();
+await initTools();
+mount(App, { target: document.getElementById("root")! });
+
+// Dev-only hook used by scripts/e2e.mjs to drive tools through the real backend.
+if (import.meta.env.DEV) {
+  const [{ TOOLS, toolById }, jobsMod, state, backend] = await Promise.all([
+    import("./lib/tools"), import("./lib/jobs.svelte"), import("./lib/state.svelte"), import("./lib/backend"),
+  ]);
+  (window as any).__kit = { TOOLS, toolById, jobs: jobsMod.jobs, startJob: jobsMod.startJob, state, backend };
+}
