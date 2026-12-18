@@ -44,9 +44,21 @@ struct ProcResult {
     stderr: String,
 }
 
+/// Strip the Windows verbatim prefix (`\\?\C:\…`) that resource paths carry in release builds;
+/// some tools (yt-dlp's --ffmpeg-location, cmd) don't accept it.
+fn plain_path(p: PathBuf) -> PathBuf {
+    let s = p.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        if !rest.starts_with("UNC\\") {
+            return PathBuf::from(rest);
+        }
+    }
+    p
+}
+
 fn bin_dir(app: &AppHandle) -> PathBuf {
     if let Ok(res) = app.path().resource_dir() {
-        let p = res.join("bin");
+        let p = plain_path(res.join("bin"));
         if p.join("ffmpeg.exe").exists() {
             return p;
         }

@@ -1,0 +1,53 @@
+// Smoke test for a RELEASE build (no dev hooks): checks the bundled engines resolve and one real
+// conversion works through the Rust backend. Start the release exe with
+// WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 first.
+import { join, resolve } from "node:path";
+import { connect } from "./cdp.mjs";
+
+const ROOT = resolve(import.meta.dirname, "..");
+const port = Number(process.argv[2] ?? 9334);
+const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+const page = targets.find((t) => t.type === "page");
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((r) => (ws.onopen = r));
+let id = 0;
+const send = (method, params) =>
+  new Promise((res) => {
+    const i = ++id;
+    const h = (e) => {
+      const d = JSON.parse(e.data);
+      if (d.id === i) (ws.removeEventListener("message", h), res(d.result));
+    };
+    ws.addEventListener("message", h);
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+const ev = async (x) => {
+  const r = await send("Runtime.evaluate", { expression: x, awaitPromise: true, returnByValue: true });
+  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description);
+  return r.result.value;
+};
+
+const src = join(ROOT, "test", "fixtures", "video2.mp4");
+const out = join(ROOT, "test", "out", "release-smoke.mp3");
+const r = await ev(`(async () => {
+  const inv = window.__TAURI_INTERNALS__.invoke;
+  const first = (s) => s.split("\\n")[0].trim();
+  const e = await inv("engines");
+  const f = await inv("run_capture", { program: "ffmpeg", args: ["-hide_banner", "-version"] });
+  const q = await inv("run_capture", { program: "qpdf", args: ["--version"] });
+  const y = await inv("run_capture", { program: "yt-dlp", args: ["--version"] });
+  const o = await inv("ocr_languages");
+  await inv("make_dir", { path: ${JSON.stringify(join(ROOT, "test", "out"))} });
+  const c = await inv("run_capture", { program: "ffmpeg", args: ["-hide_banner", "-y", "-i", ${JSON.stringify(src)}, "-vn", "-c:a", "libmp3lame", ${JSON.stringify(out)}] });
+  const size = await inv("file_size", { path: ${JSON.stringify(out)} });
+  const bad = await inv("run_capture", { program: "cmd", args: ["/c", "echo hi"] }).then(() => "ALLOWED", (err) => "rejected: " + err);
+  return { bin: e.bin_dir, soffice: e.soffice, ffmpeg: first(f.stdout), qpdf: first(q.stdout), ytdlp: first(y.stdout), ocr: o.map((l) => l.tag),
+    convert: c.code, mp3Bytes: size, tools: document.querySelectorAll(".tool").length, notAllowed: bad };
+})()`);
+console.log(JSON.stringify(r, null, 2));
+await send("Page.captureScreenshot", { format: "png" }).then((s) =>
+  import("node:fs").then((fs) => fs.writeFileSync(join(ROOT, "test", "release.png"), Buffer.from(s.data, "base64"))));
+ws.close();
+const ok = r.convert === 0 && r.mp3Bytes > 1000 && r.tools > 40 && /ffmpeg version/.test(r.ffmpeg) && /qpdf/.test(r.qpdf) && r.notAllowed.startsWith("rejected");
+console.log(ok ? "RELEASE SMOKE: PASS" : "RELEASE SMOKE: FAIL");
+process.exit(ok ? 0 : 1);
