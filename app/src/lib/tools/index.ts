@@ -19,6 +19,14 @@ import CsvJsonTool from "../../components/tools/CsvJsonTool.svelte";
 import BatchRenameTool from "../../components/tools/BatchRenameTool.svelte";
 import DuplicatesTool from "../../components/tools/DuplicatesTool.svelte";
 import OrganizeTool from "../../components/tools/OrganizeTool.svelte";
+import PdfOrganizeTool from "../../components/tools/PdfOrganizeTool.svelte";
+import PdfCropTool from "../../components/tools/PdfCropTool.svelte";
+import PdfSignTool from "../../components/tools/PdfSignTool.svelte";
+import PdfFormTool from "../../components/tools/PdfFormTool.svelte";
+import PdfRedactTool from "../../components/tools/PdfRedactTool.svelte";
+import ImageMarkupTool from "../../components/tools/ImageMarkupTool.svelte";
+import BeautifyTool from "../../components/tools/BeautifyTool.svelte";
+import ColorPickerTool from "../../components/tools/ColorPickerTool.svelte";
 import DownloadTool from "../../components/tools/DownloadTool.svelte";
 import JsonTool from "../../components/tools/JsonTool.svelte";
 import Base64Tool from "../../components/tools/Base64Tool.svelte";
@@ -49,6 +57,16 @@ const customTools: ToolDef[] = [
   { id: "batch-rename", name: "Batch Rename", desc: "Rename many files at once with find/replace, numbering and case", cat: "Files", icon: "rename", kind: "custom", component: BatchRenameTool, keywords: "rename files bulk mass numbering replace extension" , acceptsDrop: true },
   { id: "find-duplicates", name: "Find Duplicates", desc: "Find identical files and free up space safely", cat: "Files", icon: "duplicate", kind: "custom", component: DuplicatesTool, keywords: "duplicate files same identical clean space dedupe" , acceptsDrop: true },
   { id: "organize-downloads", name: "Organize Downloads", desc: "Sort a messy folder by type, website or month", cat: "Files", icon: "sort", kind: "custom", component: OrganizeTool, keywords: "organize sort tidy downloads folder clean website source" , acceptsDrop: true },
+  // Phase 2B: visual editors
+  { id: "organize-pdf", name: "Organize PDF", desc: "Reorder, rotate, delete, duplicate and extract pages visually", cat: "PDF", icon: "pages", kind: "custom", component: PdfOrganizeTool, acceptsDrop: true, keywords: "reorder pages sort rearrange extract move delete combine thumbnails" },
+  { id: "crop-pdf", name: "Crop PDF", desc: "Trim margins or cut pages down to an area", cat: "PDF", icon: "crop", kind: "custom", component: PdfCropTool, acceptsDrop: true, keywords: "crop trim margins whitespace cut area cropbox" },
+  { id: "sign-pdf", name: "Sign PDF", desc: "Draw, type or import a signature and place it on the page", cat: "PDF", icon: "rename", kind: "custom", component: PdfSignTool, acceptsDrop: true, keywords: "sign signature autograph initials date stamp contract" },
+  { id: "fill-pdf-form", name: "Fill PDF Form", desc: "Fill in form fields and lock the answers", cat: "PDF", icon: "list", kind: "custom", component: PdfFormTool, acceptsDrop: true, keywords: "form fields fill flatten acroform checkbox" },
+  { id: "redact-pdf", name: "Redact PDF", desc: "Black out text and areas so they're truly removed", cat: "PDF", icon: "shield", kind: "custom", component: PdfRedactTool, acceptsDrop: true, keywords: "redact black out censor remove hide private gdpr dsgvo anonymize" },
+  { id: "annotate-image", name: "Annotate Screenshot", desc: "Arrows, boxes, text, highlights and numbered steps", cat: "Images", icon: "rename", kind: "custom", component: ImageMarkupTool, acceptsDrop: true, keywords: "annotate markup draw arrow screenshot highlight text callout steps" },
+  { id: "redact-image", name: "Redact Image", desc: "Black out, pixelate or blur private details", cat: "Images", icon: "shield", kind: "custom", component: ImageMarkupTool, acceptsDrop: true, keywords: "redact blur pixelate censor hide face license plate private" },
+  { id: "beautify-screenshot", name: "Beautify Screenshot", desc: "Add a background, padding, rounded corners and shadow", cat: "Images", icon: "Images", kind: "custom", component: BeautifyTool, acceptsDrop: true, keywords: "screenshot pretty background frame shadow mockup social share" },
+  { id: "color-picker", name: "Color Picker", desc: "Pick colors from the screen, convert and check contrast", cat: "Images", icon: "globe", kind: "custom", component: ColorPickerTool, keywords: "color picker eyedropper hex rgb hsl oklch contrast wcag palette" },
 ];
 
 export const TOOLS: ToolDef[] = [...videoTools, ...mediaTools2.filter((t) => t.cat === "Video"), ...audioTools, ...imageTools, ...mediaTools2.filter((t) => t.cat !== "Video"), ...pdfTools, ...docTools, ...fileTools, ...customTools];

@@ -54,7 +54,7 @@ async function pageCount(ctx: RunCtx, path: string) {
   return Number(r.stdout.trim());
 }
 
-async function loadPdfLib(path: string) {
+export async function loadPdfLib(path: string) {
   const bytes = await readFile(path);
   try {
     return await PDFDocument.load(bytes, { updateMetadata: false });
@@ -67,7 +67,7 @@ async function loadPdfLib(path: string) {
 /** Replace characters that the built-in Helvetica (WinAnsi) can't draw. */
 const winAnsi = (s: string) => s.replace(/[^\x20-\x7e\xa0-\xff€–—‘’“”•…™]/g, "?");
 
-async function loadPdfJs(path: string) {
+export async function loadPdfJs(path: string) {
   const data = await readFile(path);
   try {
     return await pdfjs.getDocument({ data, isEvalSupported: false }).promise;
