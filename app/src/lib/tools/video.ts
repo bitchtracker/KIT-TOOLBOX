@@ -3,11 +3,11 @@ import { outName } from "../jobs.svelte";
 import { probe, parseTime, atempoChain, fmtTime, VIDEO_EXT } from "../media";
 import type { InFile, RunCtx, ToolDef } from "../types";
 
-const x264 = (crf: number, preset = "medium") => [
+export const x264 = (crf: number, preset = "medium") => [
   "-c:v", "libx264", "-preset", preset, "-crf", String(crf), "-pix_fmt", "yuv420p",
 ];
-const aac = (b = "160k") => ["-c:a", "aac", "-b:a", b];
-const faststart = ["-movflags", "+faststart"];
+export const aac = (b = "160k") => ["-c:a", "aac", "-b:a", b];
+export const faststart = ["-movflags", "+faststart"];
 /** Containers we keep when re-encoding to H.264/AAC; everything else becomes MP4. */
 const keepExt = (f: InFile) => (["mp4", "mov", "mkv", "m4v"].includes(extOf(f.name)) ? extOf(f.name) : "mp4");
 

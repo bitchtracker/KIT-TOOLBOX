@@ -177,7 +177,86 @@ print(tot/3)`));
   }],
   ["create-archive", ["phase2 & more/Bericht Q4 (final).docx"], { format: "7z", password: "geheim", hideNames: true }, ([o]) => { assert(o.endsWith(".7z") && sevenZip(["l", "-p", o]).status !== 0, "names visible without password"); }],
   ["extract-archive", ["phase2 & more/Fotos & Dokumente.zip"], {}, ([o]) => { assert(existsSync(join(o, "Urlaub 2026", "sub dir", "data.csv")) && existsSync(join(o, "Urlaub 2026", "notiz ä.txt")), readdirSync(o).join()); }],
+  // ---------- Phase 2b: video ----------
+  ["compress-to-size", ["p2b media/Wackel Video (shaky).mp4"], { target: "custom", custom: 0.3 }, ([o]) => { const s = statSync(o).size, p = ffprobe(o); assert(s <= 300_000 && s > 150_000 && p.vcodec === "h264" && near(p.dur, 6, 0.3), `${s} bytes ${JSON.stringify(p)}`); }],
+  ["split-video", ["video1.mp4"], { mode: "parts", parts: 2, exact: true }, ([o]) => { const fs = readdirSync(o).sort(); assert(fs.length === 2, fs.join()); const d = fs.map((f) => ffprobe(join(o, f)).dur); assert(near(d[0], 2.5, 0.15) && near(d[1], 2.5, 0.15), d.join()); }],
+  ["split-video", ["video1.mp4"], { mode: "times", times: "1, 0:03", exact: false }, ([o]) => { const fs = readdirSync(o); assert(fs.length >= 2 && fs.length <= 3 && fs.every((f) => /video1-part\d{3}\.mp4$/.test(f)), fs.join()); }],
+  ["stabilize-video", ["p2b media/Wackel Video (shaky).mp4"], { strength: "medium" }, ([o]) => {
+    const p = ffprobe(o); assert(p.w === 640 && near(p.dur, 6, 0.2) && p.hasA, JSON.stringify(p));
+    // motion between consecutive frames must drop: compare mean frame-to-frame difference
+    const motion = (f) => Number(execFileSync(join(BIN, "ffmpeg.exe"), ["-v", "error", "-i", f, "-vf", "tblend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-", "-an", "-f", "null", "-"]).toString().match(/YAVG=([\d.]+)/g).map((m) => Number(m.slice(5))).reduce((a, b, _i, arr) => a + b / arr.length, 0));
+    const before = motion(P2B("Wackel Video (shaky).mp4")), after = motion(o);
+    assert(after < before * 0.8, `motion before ${before.toFixed(2)} after ${after.toFixed(2)}`);
+  }],
+  ["loop-video", ["video2.mp4"], { mode: "times", times: 3 }, ([o]) => { const p = ffprobe(o); assert(near(p.dur, 9, 0.3) && p.hasA, JSON.stringify(p)); }],
+  ["loop-video", ["video2.mp4"], { mode: "boomerang", times: 2 }, ([o]) => { const p = ffprobe(o); assert(near(p.dur, 12, 0.3) && !p.hasA, JSON.stringify(p)); }],
+  ["loop-video", ["p2b media/Animation – Test.gif"], { mode: "length", length: "0:05" }, ([o]) => { const p = ffprobe(o); assert(p.vcodec === "h264" && near(p.dur, 5, 0.2), JSON.stringify(p)); }],
+  ["gif-to-video", ["p2b media/Animation – Test.gif"], { repeat: 2 }, ([o]) => { const p = ffprobe(o); assert(p.vcodec === "h264" && p.w === 320 && near(p.dur, 4, 0.3) && statSync(o).size < statSync(P2B("Animation – Test.gif")).size, JSON.stringify(p)); }],
+  ["gif-to-video", ["p2b media/Animation – Test.gif"], { format: "webm" }, ([o]) => { assert(ffprobe(o).vcodec === "vp9", o); }],
+  ["add-text-video", ["video2.mp4"], { text: "Grüße: 100% \\n zweite Zeile", pos: "top", size: "l", style: "box", start: "0.5", end: "2" }, ([o]) => {
+    const on = frameDiff(fx("video2.mp4"), o, 1, [0, 0, 1, 0.4]), off = frameDiff(fx("video2.mp4"), o, 2.6, [0, 0, 1, 0.4]);
+    assert(on > 3 && off < on / 4, `text region diff at 1 s ${on.toFixed(2)}, at 2.6 s ${off.toFixed(2)}`);
+  }],
+  ["photos-to-slideshow", ["photo-rotated.jpg", "pic.webp", "logo-alpha.png"], { seconds: 2, transition: "fade", size: "1280x720", music: fx("audio1.mp3") }, ([o]) => { const p = ffprobe(o); assert(p.w === 1280 && p.h === 720 && near(p.dur, 6.67, 0.4) && p.hasA, JSON.stringify(p)); }],
+  ["photos-to-slideshow", ["photo-rotated.jpg", "photo.heic"], { seconds: 1.5, transition: "none", size: "1080x1920", fit: "fill" }, ([o]) => { const p = ffprobe(o); assert(p.w === 1080 && p.h === 1920 && near(p.dur, 3, 0.2) && !p.hasA, JSON.stringify(p)); }],
+  ["subtitle-tools", ["p2b media/Film (1999) [de].srt"], { to: "vtt", shift: 1.5 }, ([o]) => { const t = readFileSync(o, "utf8"); assert(t.startsWith("WEBVTT") && /00:00:02\.500 --> 00:00:04\.000\nGrüße aus Köln!/.test(t), t); }],
+  ["subtitle-tools", ["p2b media/Anime Folge 1.ass"], { shift: -1, fps: "25>23.976" }, ([o]) => { const t = readFileSync(o, "utf8"); assert(/Dialogue: 0,0:00:00\.04,0:00:01\.61,Default/.test(t) && /\[V4\+ Styles\]/.test(t), t.slice(-300)); }],
+  ["subtitle-tools", ["p2b media/talk.en.vtt"], { to: "ass" }, ([o]) => { const t = readFileSync(o, "utf8"); assert(/Dialogue: .*Hello there/.test(t), t); }],
+  // ---------- Phase 2b: audio ----------
+  ["change-pitch", ["audio2.wav"], { semitones: 12 }, ([o]) => {
+    const freq = (f) => Number(py(`import numpy as np,subprocess\nb=subprocess.run([r'''${join(BIN, "ffmpeg.exe")}''','-v','error','-i',r'''${f}''','-ac','1','-ar','16000','-f','s16le','-'],capture_output=True).stdout\na=np.frombuffer(b,dtype=np.int16)[4000:20000].astype(float)\nsp=np.abs(np.fft.rfft(a));print(np.argmax(sp)*16000/len(a))`));
+    const a = freq(fx("audio2.wav")), b = freq(o); assert(near(b / a, 2, 0.08) && near(ffprobe(o).dur, ffprobe(fx("audio2.wav")).dur, 0.1), `${a} Hz → ${b} Hz`);
+  }],
+  ["reverse-audio", ["audio1.mp3"], {}, ([o]) => { assert(near(ffprobe(o).dur, 4, 0.15), o); }],
+  ["fade-audio", ["audio2.wav"], { fin: 1, fout: 1 }, ([o]) => {
+    const rms = Number(py(`import numpy as np,subprocess\nb=subprocess.run([r'''${join(BIN, "ffmpeg.exe")}''','-v','error','-i',r'''${o}''','-ac','1','-ar','8000','-f','s16le','-'],capture_output=True).stdout\na=np.frombuffer(b,dtype=np.int16).astype(float)\nprint(np.sqrt((a[:200]**2).mean())/max(1,np.sqrt((a[8000:10000]**2).mean())))`));
+    assert(rms < 0.1, `start/middle loudness ratio ${rms}`);
+  }],
+  ["make-ringtone", ["audio1.mp3"], { start: "0:01", length: 2, phone: "both" }, ([m4r, mp3]) => { const a = ffprobe(m4r), b = ffprobe(mp3); assert(m4r.endsWith(".m4r") && a.acodec === "aac" && near(a.dur, 2, 0.15) && b.acodec === "mp3", JSON.stringify([a, b])); }],
+  ["clean-up-audio", ["audio1.mp3"], { method: "smart", strength: "strong" }, ([o]) => { const p = ffprobe(o); assert(p.acodec === "mp3" && near(p.dur, 4, 0.2), JSON.stringify(p)); }],
+  // ---------- Phase 2b: images ----------
+  ["gif-tools", ["p2b media/Animation – Test.gif"], { action: "compress", colors: "32", fps: "10", width: 200 }, ([o], job) => { const p = ffprobe(o); assert(p.w === 200 && statSync(o).size < statSync(P2B("Animation – Test.gif")).size && job.notes.length, JSON.stringify(p)); }],
+  ["gif-tools", ["p2b media/Animation – Test.gif"], { action: "speed", speed: "2" }, ([o]) => { assert(near(ffprobe(o).dur, 1, 0.2), String(ffprobe(o).dur)); }],
+  ["gif-tools", ["p2b media/Animation – Test.gif"], { action: "frames" }, ([o]) => { const n = readdirSync(o).length; assert(n >= 23 && n <= 25, `${n} frames`); }],
+  ["collage", ["photo-rotated.jpg", "pic.webp", "logo-alpha.png", "photo.heic"], { layout: "grid", cols: 2, gap: 10, format: "png" }, ([o]) => { const e = exifInfo(o); assert(e.w > 400 && e.h > 400, JSON.stringify(e)); }],
+  ["collage", ["photo-rotated.jpg", "logo-alpha.png"], { layout: "h", gap: 0 }, ([o]) => {
+    // side by side at the smaller height (600): 450 + 800 wide; the rotated photo must be upright (portrait)
+    const e = exifInfo(o); assert(e.h === 600 && e.w === 1250, JSON.stringify(e));
+  }],
+  ["split-image", ["logo-alpha.png"], { preset: "3x3" }, ([o]) => { const fs = readdirSync(o).sort(); assert(fs.length === 9 && fs[0] === "logo-alpha-01.png", fs.join()); const e = exifInfo(join(o, fs[8])); assert(e.w === 266 && e.h === 200, JSON.stringify(e)); }],
+  ["adjust-image", ["photo-rotated.jpg"], { look: "gray", contrast: 20, border: 20 }, ([o]) => {
+    const r = JSON.parse(py(`from PIL import Image;import json\nim=Image.open(r'''${o}''').convert('RGB');px=im.getpixel((im.width//2,im.height//2))\nprint(json.dumps({'w':im.width,'h':im.height,'px':px,'edge':im.getpixel((5,5))}))`));
+    assert(r.w === 1240 && r.h === 1640 && Math.abs(r.px[0] - r.px[1]) < 4 && Math.abs(r.px[1] - r.px[2]) < 4 && r.edge.every((v) => v > 245), JSON.stringify(r));
+  }],
+  ["adjust-image", ["photo-rotated.jpg"], { radius: 20 }, ([o]) => { const a = py(`from PIL import Image\nim=Image.open(r'''${o}''');print(im.mode, im.getpixel((2,2))[3], im.getpixel((im.width//2,im.height//2))[3])`); assert(o.endsWith(".png") && /RGBA 0 255/.test(a), a); }],
+  ["icon-maker", ["p2b media/flat logo.png"], { kind: "ico" }, ([o]) => { const s = py(`from PIL import Image\nprint(sorted(Image.open(r'''${o}''').info['sizes']))`); assert(/\(16, 16\).*\(256, 256\)/.test(s), s); }],
+  ["icon-maker", ["p2b media/Logo – Grüße.svg"], { kind: "favicon", bg: "#000000" }, ([o]) => {
+    for (const f of ["favicon.ico", "apple-touch-icon.png", "android-chrome-512x512.png", "site.webmanifest", "add-to-your-html.txt"]) assert(existsSync(join(o, f)), `missing ${f}`);
+    const a = py(`from PIL import Image\nim=Image.open(r'''${join(o, "apple-touch-icon.png")}''');print(im.mode, im.size)`); assert(/RGB \(180, 180\)/.test(a), a);
+  }],
+  ["svg-to-png", ["p2b media/Logo – Grüße.svg"], { width: 800 }, ([o]) => { const r = py(`from PIL import Image\nim=Image.open(r'''${o}''');print(im.size, im.getpixel((0,0))[3], im.getpixel((100,200)))`); assert(/^\(800, 400\) 0 \(255, 255, 255, 255\)/.test(r), r); }],
+  ["image-to-svg", ["p2b media/flat logo.png"], { colors: "8" }, ([o]) => { const t = readFileSync(o, "utf8"); assert(/^<svg[^>]*viewBox="0 0 \d+ \d+"/.test(t) && (t.match(/<path/g) ?? []).length >= 4, t.slice(0, 200)); }],
+  // ---------- Phase 2b: pdf ----------
+  ["repair-pdf", ["p2b media/kaputt (damaged).pdf"], {}, ([o], job) => { assert(qpdf(["--check", o]).status === 0 && pages(o) === pages(fx("doc.pdf")) && /fixed/.test(job.notes.join()), job.notes.join()); }],
+  ["optimize-pdf-web", ["doc3.pdf"], {}, ([o]) => { assert(/is linearized/.test(qpdf(["--check-linearization", o]).stdout), "not linearized"); }],
+  ["remove-pdf-metadata", ["p2b media/Bilder & Metadaten.pdf"], {}, ([o]) => { const m = py(`import fitz;d=fitz.open(r'''${o}''');print(d.metadata.get('author'), d.metadata.get('title'), d.get_xml_metadata()=='')`); assert(/^(None|) (None|) True$/.test(m.trim().split(/\r?\n/).pop()), m); }],
+  ["extract-pdf-images", ["p2b media/Bilder & Metadaten.pdf"], { min: 32 }, ([o], job) => {
+    const fs = readdirSync(o).sort(); assert(fs.length === 3 && fs.some((f) => f.endsWith(".jpg")) && fs[0].startsWith("page001"), fs.join() + " " + job.notes.join());
+    const jpg = join(o, fs.find((f) => f.endsWith(".jpg"))); const e = exifInfo(jpg); assert(e.w === 1600 || e.w === 1200, JSON.stringify(e));
+  }],
+  // ---------- Phase 2b: files ----------
+  ["file-type", ["p2b media/really a png.jpg", "p2b media/mystery file.bin"], { fix: true }, (outs, job) => { assert(job.texts.length === 2 && /really a \.png/.test(job.texts[0].text) && outs.some((o) => o.endsWith("mystery file.docx")), JSON.stringify(job.texts)); }],
+  ["split-file", ["p2b media/big file (3.5 MB).bin"], { size: "custom", custom: 1 }, ([o]) => { const fs = readdirSync(o).sort(); assert(fs.length === 4 && fs[0] === "big file (3.5 MB).bin.001" && statSync(join(o, fs[0])).size === 1048576, fs.join()); }],
+  ["convert-archive", ["phase2 & more/Fotos & Dokumente.zip"], { to: "7z" }, ([o]) => { const l = sevenZip(["l", o]).stdout; assert(o.endsWith(".7z") && /notiz ä\.txt/.test(l) && /data\.csv/.test(l), l.slice(-500)); }],
+  ["convert-archive", ["phase2 & more/Fotos & Dokumente.zip"], { to: "tgz" }, ([o]) => { assert(o.endsWith(".tar.gz") && /\.tar/.test(sevenZip(["l", o]).stdout), o); }],
+  ["encrypt-file", ["p2b media/kontakte.json"], { mode: "encrypt", password: "Sehr geheim 1!", confirm: "Sehr geheim 1!" }, ([o]) => { assert(o.endsWith("kontakte.json.7z") && sevenZip(["l", "-pwrong", o]).status !== 0 && sevenZip(["t", "-pSehr geheim 1!", o]).status === 0, o); }],
+  // ---------- Phase 2b: spreadsheets ----------
+  ["spreadsheet-convert", ["p2b media/Einkauf 2 Blätter.xlsx"], { to: "csv", sheets: true }, (outs) => { assert(outs.length === 2, outs.join()); const all = outs.map((o) => readFileSync(o, "utf8")).join("\n"); assert(/Äpfel,3,1.5/.test(all) && /Möhren,1.2/.test(all), all); }],
+  ["spreadsheet-convert", ["p2b media/Einkauf 2 Blätter.xlsx"], { to: "json", sheets: true }, ([o]) => { const j = JSON.parse(readFileSync(o, "utf8")); assert(j.Obst?.[0]?.Name === "Äpfel" && j.Obst[0].Preis === 1.5 && j["Gemüse"]?.length === 2, JSON.stringify(j)); }],
+  ["spreadsheet-convert", ["p2b media/kontakte.json"], { to: "xlsx" }, ([o]) => { const r = py(`import openpyxl;ws=openpyxl.load_workbook(r'''${o}''').active;print([c.value for c in ws[1]], ws['A2'].value, ws['B2'].value)`); assert(/'address\.city'/.test(r) && /Anna Müller 31/.test(r), r); }],
 ];
+
+const P2B = (n) => join(FX, "p2b media", n);
 
 const kit = await connect();
 await kit.evaluate(`(async () => { for (let i = 0; i < 100 && !window.__kit; i++) await new Promise(r => setTimeout(r, 100)); return !!window.__kit; })()`);
@@ -249,6 +328,30 @@ if (!filter || "extract-archive".includes(filter)) {
   const ok = none.status === "failed" && /password/i.test(none.error ?? "") && good.status === "done" && existsSync(join(good.outputs[0], "Zahlen & Daten.xlsx"));
   ok ? pass++ : (fail++, failures.push(`7z password round trip: none=${none.status}/${none.error} good=${good.status}/${good.error}`));
   console.log(`${ok ? "PASS" : "FAIL"}         7z password round trip (missing password explained, right one extracts)`);
+}
+
+// split → join from just the .001 part must give back the identical file
+if (!filter || "join-files".includes(filter)) {
+  const src = P2B("big file (3.5 MB).bin");
+  const split = await runTool("split-file", [src], { size: "custom", custom: 1 });
+  const first = join(split.outputs[0], "big file (3.5 MB).bin.001");
+  const joined = await runTool("join-files", [first], {});
+  const sha = (f) => createHash("sha256").update(readFileSync(f)).digest("hex");
+  const ok = joined.status === "done" && sha(joined.outputs[0]) === sha(src) && /4 parts/.test(joined.notes.join());
+  ok ? pass++ : (fail++, failures.push(`split/join round trip: ${JSON.stringify({ s: joined.status, e: joined.error, n: joined.notes })}`));
+  console.log(`${ok ? "PASS" : "FAIL"}         split → join round trip (identical SHA-256, parts found from .001)`);
+}
+// encrypt → decrypt: wrong password refused, right one restores the original bytes
+if (!filter || "encrypt-file".includes(filter)) {
+  const src = P2B("kontakte.json");
+  const enc = await runTool("encrypt-file", [src], { mode: "encrypt", password: "Pässwort 123", confirm: "Pässwort 123" });
+  const bad = await runTool("encrypt-file", [enc.outputs[0]], { mode: "decrypt", password: "falsch!!" });
+  const good = await runTool("encrypt-file", [enc.outputs[0]], { mode: "decrypt", password: "Pässwort 123" });
+  const mismatch = await runTool("encrypt-file", [src], { mode: "encrypt", password: "abcdefgh", confirm: "abcdefgX" });
+  const ok = bad.status === "failed" && /Wrong password/.test(bad.error ?? bad.files?.[0]?.error ?? "") && good.status === "done"
+    && readFileSync(good.outputs[0], "utf8") === readFileSync(src, "utf8") && mismatch.status === "invalid";
+  ok ? pass++ : (fail++, failures.push(`encrypt/decrypt round trip: bad=${bad.status}/${bad.error} good=${good.status}/${good.error} mismatch=${mismatch.status}`));
+  console.log(`${ok ? "PASS" : "FAIL"}         encrypt → decrypt round trip (wrong password refused, mismatched confirmation refused)`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed in ${((Date.now() - t0) / 1000).toFixed(0)} s`);

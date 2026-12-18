@@ -19,6 +19,8 @@ curl -sSL -o 7zr.exe https://www.7-zip.org/a/7zr.exe
 curl -sSL -o 7z-inst.exe "$SEVEN_URL"
 rm -rf 7zx && ./7zr.exe x -y -o7zx 7z-inst.exe >/dev/null
 cp 7zx/7z.exe 7zx/7z.dll "$BIN"/ && cp 7zx/License.txt "$BIN/7-Zip-License.txt"
+# RNNoise model for Clean Up Audio (speech recordings; the models are declared not copyrightable)
+curl -sSL -o "$BIN/rnnoise-speech.rnnn" https://raw.githubusercontent.com/GregorR/rnnoise-models/master/somnolent-hogwash-2018-09-01/sh.rnnn
 "$BIN/ffmpeg.exe" -hide_banner -version | head -1
 "$BIN/qpdf.exe" --version | head -1
 echo "yt-dlp $("$BIN/yt-dlp.exe" --version)"

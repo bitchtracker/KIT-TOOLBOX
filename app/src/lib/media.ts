@@ -133,3 +133,6 @@ export function atempoChain(speed: number) {
 export const VIDEO_EXT = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "wmv", "flv", "mpg", "mpeg", "ts", "mts", "m2ts", "3gp", "ogv", "vob"];
 export const AUDIO_EXT = ["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "wma", "aiff", "aif", "alac", "amr", "ac3", "mka", "m4b"];
 export const IMAGE_EXT = ["jpg", "jpeg", "jfif", "png", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif", "gif"];
+
+/** Escape a Windows path for use inside an ffmpeg filter option value ('C\\:/dir/file'). */
+export const filterPath = (p: string) => `'${p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'")}'`;

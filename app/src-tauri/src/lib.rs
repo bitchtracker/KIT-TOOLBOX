@@ -5,6 +5,7 @@
 mod fsops;
 mod printpdf;
 mod native;
+mod extra;
 mod pdfimg;
 
 use serde::Serialize;
@@ -510,6 +511,13 @@ async fn compress_pdf_images(input: String, output: String, quality: u8, max_dim
         .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+async fn extract_pdf_images(input: String, out_dir: String, min_size: u32) -> Result<pdfimg::ExtractStats, String> {
+    tokio::task::spawn_blocking(move || pdfimg::extract_pdf_images(&input, &out_dir, min_size))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 pub fn run() {
     let awake = Arc::new(AtomicBool::new(false));
     {
@@ -562,6 +570,10 @@ pub fn run() {
             proc_write,
             printpdf::html_to_pdf,
             list_capture_devices,
+            extract_pdf_images,
+            extra::read_head,
+            extra::split_file,
+            extra::join_files,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kit");

@@ -94,6 +94,14 @@ export const htmlToPdf = (url: string, out: string, opts: PrintOpts) => invoke<v
 
 export const compressPdfImages = (input: string, output: string, quality: number, maxDim: number) =>
   invoke<{ images: number; recompressed: number; bytes_before: number; bytes_after: number }>("compress_pdf_images", { input, output, quality, maxDim });
+export const extractPdfImages = (input: string, outDir: string, minSize: number) =>
+  invoke<{ found: number; saved: string[]; skipped: number }>("extract_pdf_images", { input, outDir, minSize });
+/** First `len` bytes of a file (max 1 MB). */
+export async function readHead(path: string, len: number): Promise<Uint8Array<ArrayBuffer>> {
+  return new Uint8Array(await invoke<ArrayBuffer>("read_head", { path, len }));
+}
+export const splitFile = (path: string, outDir: string, partSize: number) => invoke<string[]>("split_file", { path, outDir, partSize });
+export const joinFiles = (parts: string[], out: string) => invoke<number>("join_files", { parts, out });
 
 export async function readFile(path: string): Promise<Uint8Array<ArrayBuffer>> {
   const buf = await invoke<ArrayBuffer>("read_file", { path });

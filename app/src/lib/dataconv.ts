@@ -1,0 +1,348 @@
+// Data Converter: JSON ⇄ YAML ⇄ XML ⇄ TOML (pure logic, importable by node).
+import YAML from "yaml";
+import { parse as tomlParse, stringify as tomlStringify } from "smol-toml";
+import { XMLBuilder, XMLParser, XMLValidator } from "fast-xml-parser";
+
+export type DataFormat = "json" | "yaml" | "xml" | "toml";
+export const FORMATS: DataFormat[] = ["json", "yaml", "xml", "toml"];
+export const FORMAT_LABEL: Record<DataFormat, string> = { json: "JSON", yaml: "YAML", xml: "XML", toml: "TOML" };
+export const FORMAT_EXT: Record<DataFormat, string> = { json: "json", yaml: "yaml", xml: "xml", toml: "toml" };
+
+export interface ConvOptions {
+  /** 0 = minified (JSON only; YAML/XML fall back to 2) */
+  indent: 0 | 2 | 4;
+  sortKeys: boolean;
+  /** read XML attributes as "@_name" keys (and write "@_name" keys back as attributes) */
+  xmlAttributes: boolean;
+  /** root element used when the data needs wrapping for XML */
+  rootName: string;
+  xmlDeclaration: boolean;
+}
+
+export const DEFAULT_OPTIONS: ConvOptions = { indent: 2, sortKeys: false, xmlAttributes: true, rootName: "root", xmlDeclaration: true };
+
+/** Error with an optional source position (1-based). */
+export class DataError extends Error {
+  line?: number;
+  column?: number;
+  constructor(message: string, line?: number, column?: number) {
+    super(line ? `Line ${line}${column ? `, column ${column}` : ""}: ${message}` : message);
+    this.name = "DataError";
+    this.line = line;
+    this.column = column;
+  }
+}
+
+export function formatFromPath(path: string): DataFormat | null {
+  const m = /\.([a-z0-9]+)$/i.exec(path);
+  const ext = m?.[1].toLowerCase();
+  if (ext === "json" || ext === "geojson" || ext === "jsonc") return "json";
+  if (ext === "yaml" || ext === "yml") return "yaml";
+  if (ext === "xml" || ext === "svg" || ext === "plist") return "xml";
+  if (ext === "toml") return "toml";
+  return null;
+}
+
+const TOML_LINE = /^\s*(\[\[?\s*[\w"'.\- ]+\s*\]\]?|[A-Za-z0-9_\-"'.]+\s*=\s*\S)/;
+
+/** Guess the format of a text. */
+export function detectFormat(text: string): DataFormat {
+  const t = text.replace(/^\uFEFF/, "").trim();
+  if (!t) return "json";
+  if (t[0] === "{" || t[0] === "[") {
+    try {
+      JSON.parse(t);
+      return "json";
+    } catch {
+      /* may be a TOML table header or YAML flow */
+    }
+  }
+  if (t[0] === "<") return "xml";
+  const first = t.split(/\r?\n/).find((l) => l.trim() && !/^\s*#/.test(l)) ?? "";
+  if (TOML_LINE.test(first)) {
+    try {
+      tomlParse(t);
+      return "toml";
+    } catch {
+      /* fall through */
+    }
+  }
+  if (t[0] === "{" || t[0] === "[") return /^\[[\w.\-" ]+\]\s*$/m.test(t) ? "toml" : "json";
+  return "yaml";
+}
+
+/** Offset of the first JSON syntax error (fallback when the engine gives no position). */
+export function jsonErrorOffset(s: string): number {
+  let i = 0;
+  const ws = () => {
+    while (i < s.length && " \t\n\r".includes(s[i])) i++;
+  };
+  const fail = (): never => {
+    throw i;
+  };
+  const lit = (w: string) => {
+    if (s.startsWith(w, i)) i += w.length;
+    else fail();
+  };
+  const str = () => {
+    i++;
+    while (i < s.length && s[i] !== '"') {
+      if (s.charCodeAt(i) < 0x20) fail();
+      if (s[i] === "\\") {
+        i++;
+        if (s[i] === "u") {
+          if (!/^[0-9a-fA-F]{4}$/.test(s.slice(i + 1, i + 5))) fail();
+          i += 4;
+        } else if (!'"\\/bfnrt'.includes(s[i] ?? "")) fail();
+      }
+      i++;
+    }
+    if (i >= s.length) fail();
+    i++;
+  };
+  const val = (): void => {
+    ws();
+    const c = s[i];
+    if (c === "{") {
+      i++;
+      ws();
+      if (s[i] === "}") return void i++;
+      for (;;) {
+        ws();
+        if (s[i] !== '"') fail();
+        str();
+        ws();
+        if (s[i] !== ":") fail();
+        i++;
+        val();
+        ws();
+        if (s[i] === ",") i++;
+        else if (s[i] === "}") return void i++;
+        else fail();
+      }
+    }
+    if (c === "[") {
+      i++;
+      ws();
+      if (s[i] === "]") return void i++;
+      for (;;) {
+        val();
+        ws();
+        if (s[i] === ",") i++;
+        else if (s[i] === "]") return void i++;
+        else fail();
+      }
+    }
+    if (c === '"') return str();
+    if (c === "t") return lit("true");
+    if (c === "f") return lit("false");
+    if (c === "n") return lit("null");
+    const m = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/.exec(s.slice(i, i + 400));
+    if (!m) fail();
+    i += m![0].length;
+  };
+  try {
+    val();
+    ws();
+    return i < s.length ? i : -1;
+  } catch (pos) {
+    return typeof pos === "number" ? pos : -1;
+  }
+}
+
+function lineColFromPos(text: string, pos: number): [number, number] {
+  const before = text.slice(0, pos);
+  const line = before.split("\n").length;
+  const column = pos - before.lastIndexOf("\n");
+  return [line, column];
+}
+
+/** TOML dates → ISO strings, Date → ISO; leaves everything else intact. */
+function normalize(v: unknown): unknown {
+  if (v instanceof Date) {
+    const iso = (v as Date & { toISOString(): string }).toISOString();
+    return iso;
+  }
+  if (Array.isArray(v)) return v.map(normalize);
+  if (v && typeof v === "object") {
+    const o: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) o[k] = normalize(x);
+    return o;
+  }
+  if (typeof v === "bigint") return Number.isSafeInteger(Number(v)) ? Number(v) : v.toString();
+  return v;
+}
+
+export function sortKeysDeep(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(sortKeysDeep);
+  if (v && typeof v === "object") {
+    const o: Record<string, unknown> = {};
+    for (const k of Object.keys(v).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) o[k] = sortKeysDeep((v as Record<string, unknown>)[k]);
+    return o;
+  }
+  return v;
+}
+
+function xmlParser(opts: ConvOptions) {
+  return new XMLParser({
+    ignoreAttributes: !opts.xmlAttributes,
+    attributeNamePrefix: "@_",
+    textNodeName: "#text",
+    parseTagValue: true,
+    parseAttributeValue: true,
+    trimValues: true,
+    ignoreDeclaration: true,
+    ignorePiTags: true,
+    numberParseOptions: { hex: false, leadingZeros: false, eNotation: true },
+  });
+}
+
+/** Parse text in the given format. Throws DataError with position when available. */
+export function parseData(text: string, fmt: DataFormat, opts: ConvOptions = DEFAULT_OPTIONS): unknown {
+  const src = text.replace(/^\uFEFF/, "");
+  if (fmt === "json") {
+    try {
+      return JSON.parse(src);
+    } catch (e) {
+      const msg = String((e as Error).message ?? e);
+      const lc = /line (\d+) column (\d+)/.exec(msg);
+      const pos = /position (\d+)/.exec(msg);
+      const clean = msg.replace(/\s*\(line \d+ column \d+\)/, "").replace(/ in JSON at position \d+/, "").replace(/ at position \d+$/, "");
+      if (lc) throw new DataError(clean, +lc[1], +lc[2]);
+      if (pos) {
+        const [l, c] = lineColFromPos(src, +pos[1]);
+        throw new DataError(clean, l, c);
+      }
+      const off = jsonErrorOffset(src);
+      if (off >= 0) {
+        const [l, c] = lineColFromPos(src, off);
+        throw new DataError(clean.replace(/, ".*" is not valid JSON$/s, ""), l, c);
+      }
+      throw new DataError(clean);
+    }
+  }
+  if (fmt === "yaml") {
+    try {
+      return normalize(YAML.parse(src));
+    } catch (e) {
+      const err = e as { message?: string; linePos?: { line: number; col: number }[] };
+      const msg = String(err.message ?? e).split("\n")[0].replace(/ at line \d+, column \d+:?$/, "");
+      const p = err.linePos?.[0];
+      throw new DataError(msg, p?.line, p?.col);
+    }
+  }
+  if (fmt === "toml") {
+    try {
+      return normalize(tomlParse(src));
+    } catch (e) {
+      const err = e as { message?: string; line?: number; column?: number };
+      const msg = String(err.message ?? e).split("\n")[0].replace(/^Invalid TOML document:\s*/, "");
+      throw new DataError(msg, err.line, err.column);
+    }
+  }
+  // xml
+  const v = XMLValidator.validate(src);
+  if (v !== true) throw new DataError(v.err.msg, v.err.line, v.err.col);
+  try {
+    return xmlParser(opts).parse(src);
+  } catch (e) {
+    throw new DataError(String((e as Error).message ?? e));
+  }
+}
+
+function findNull(v: unknown, path: string): string | null {
+  if (v === null || v === undefined) return path || "(top level)";
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) {
+      const r = findNull(v[i], `${path}[${i}]`);
+      if (r) return r;
+    }
+  } else if (typeof v === "object") {
+    for (const [k, x] of Object.entries(v as object)) {
+      const r = findNull(x, path ? `${path}.${k}` : k);
+      if (r) return r;
+    }
+  }
+  return null;
+}
+
+const XML_NAME = /^[A-Za-z_][\w.\-]*$/;
+function xmlSafeKeys(v: unknown): unknown {
+  if (v === null || v === undefined) return ""; // empty element
+  if (Array.isArray(v)) return v.map(xmlSafeKeys);
+  if (v && typeof v === "object") {
+    const o: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) {
+      let key = k;
+      if (!k.startsWith("@_") && k !== "#text" && !XML_NAME.test(k)) {
+        key = k.replace(/[^\w.\-]/g, "_");
+        if (!/^[A-Za-z_]/.test(key)) key = "_" + key;
+      }
+      o[key] = xmlSafeKeys(x);
+    }
+    return o;
+  }
+  return v;
+}
+
+/** Serialize data into the given format. Throws DataError on unrepresentable data. */
+export function serializeData(data: unknown, fmt: DataFormat, opts: ConvOptions = DEFAULT_OPTIONS): string {
+  let d = opts.sortKeys ? sortKeysDeep(data) : data;
+  const ind = opts.indent || 2;
+  if (fmt === "json") return JSON.stringify(d, null, opts.indent || undefined) ?? "null";
+  if (fmt === "yaml") return YAML.stringify(d, { indent: ind, lineWidth: 0 });
+  if (fmt === "toml") {
+    if (d === null || typeof d !== "object") throw new DataError("TOML needs a table (key = value pairs) at the top level. Wrap the value in a key, e.g. { \"value\": … }.");
+    if (Array.isArray(d)) throw new DataError("TOML can't have an array at the top level. Wrap it in a key, e.g. { \"items\": [ … ] }.");
+    const n = findNull(d, "");
+    if (n) throw new DataError(`TOML has no null value (at "${n}"). Remove the key or use an empty string instead.`);
+    try {
+      return tomlStringify(d);
+    } catch (e) {
+      throw new DataError(String((e as Error).message ?? e));
+    }
+  }
+  // xml
+  d = xmlSafeKeys(d);
+  const root = XML_NAME.test(opts.rootName.trim()) ? opts.rootName.trim() : "root";
+  let doc: Record<string, unknown>;
+  if (d && typeof d === "object" && !Array.isArray(d)) {
+    const keys = Object.keys(d).filter((k) => !k.startsWith("@_"));
+    const only = keys.length === 1 ? (d as Record<string, unknown>)[keys[0]] : undefined;
+    if (keys.length === 1 && Object.keys(d).length === 1 && !Array.isArray(only)) doc = d as Record<string, unknown>;
+    else doc = { [root]: d };
+  } else if (Array.isArray(d)) doc = { [root]: { item: d } };
+  else doc = { [root]: d };
+  const builder = new XMLBuilder({
+    ignoreAttributes: false,
+    attributeNamePrefix: "@_",
+    textNodeName: "#text",
+    format: true,
+    indentBy: " ".repeat(ind),
+    suppressEmptyNode: true,
+    suppressBooleanAttributes: false,
+  });
+  const body = String(builder.build(doc)).replace(/\n$/, "");
+  return (opts.xmlDeclaration ? '<?xml version="1.0" encoding="UTF-8"?>\n' : "") + body + "\n";
+}
+
+export interface ConvResult {
+  out: string;
+  error: string;
+  detected: DataFormat | null;
+  line?: number;
+  column?: number;
+}
+
+/** Full conversion; never throws. */
+export function convertData(text: string, from: DataFormat | "auto", to: DataFormat, opts: ConvOptions = DEFAULT_OPTIONS): ConvResult {
+  if (!text.trim()) return { out: "", error: "", detected: null };
+  const src = from === "auto" ? detectFormat(text) : from;
+  try {
+    const data = parseData(text, src, opts);
+    return { out: serializeData(data, to, opts), error: "", detected: src };
+  } catch (e) {
+    const err = e as DataError;
+    return { out: "", error: String(err?.message ?? e), detected: src, line: err?.line, column: err?.column };
+  }
+}

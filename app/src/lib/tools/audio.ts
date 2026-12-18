@@ -1,10 +1,10 @@
-import { stemOf, extOf } from "../backend";
+import { stemOf, extOf, engines } from "../backend";
 import { outName } from "../jobs.svelte";
-import { probe, parseTime, atempoChain, fmtTime, AUDIO_EXT, VIDEO_EXT } from "../media";
+import { probe, parseTime, atempoChain, fmtTime, filterPath, AUDIO_EXT, VIDEO_EXT } from "../media";
 import type { InFile, RunCtx, ToolDef } from "../types";
 
 /** Encoder settings that keep a file's own format. Returns [ext, args]. */
-function keepFormat(f: InFile): [string, string[]] {
+export function keepFormat(f: InFile): [string, string[]] {
   const ext = extOf(f.name);
   switch (ext) {
     case "mp3": return ["mp3", ["-c:a", "libmp3lame", "-q:a", "2"]];
@@ -27,7 +27,7 @@ const isVideoFile = (f: InFile) => VIDEO_EXT.includes(extOf(f.name));
 /** Map args: keep video (if any) + first audio track; keep cover art for audio files. */
 const mapFor = (f: InFile) => (isVideoFile(f) ? ["-map", "0:v:0?", "-map", "0:a:0"] : ["-map", "0:a:0"]);
 
-async function filterAudio(f: InFile, ctx: RunCtx, af: string, suffix: string) {
+export async function filterAudio(f: InFile, ctx: RunCtx, af: string, suffix: string) {
   const p = await probe(f.path);
   if (!p.hasAudio) throw new Error("No audio found in this file.");
   const [ext, enc] = keepFormat(f);
@@ -170,6 +170,9 @@ export const audioTools: ToolDef[] = [
     batch: "each",
     keywords: "noise reduction denoise hiss hum voice podcast",
     options: [
+      { key: "method", label: "Method", type: "seg", default: "smart", choices: [
+        { value: "smart", label: "Smart (best for speech)" }, { value: "classic", label: "Classic (music, any sound)" }],
+        help: "Smart uses RNNoise, a small built-in noise model that works offline. Classic is a spectral filter." },
       { key: "strength", label: "Noise reduction", type: "seg", default: "medium", choices: [
         { value: "light", label: "Light" }, { value: "medium", label: "Medium" }, { value: "strong", label: "Strong" }] },
       { key: "voice", label: "Voice recording", type: "switch", default: true, help: "Removes low rumble and high hiss outside the voice range." },
@@ -184,7 +187,11 @@ export const audioTools: ToolDef[] = [
         const b = Number(ctx.opts.hum);
         for (const k of [1, 2, 3, 4]) chain.push(`bandreject=f=${b * k}:width_type=q:w=30`);
       }
-      chain.push(`afftdn=nr=${nr}:nf=-40:tn=1`);
+      if (ctx.opts.method === "smart") {
+        const model = `${(await engines()).bin_dir}\\rnnoise-speech.rnnn`;
+        const mix = ({ light: 0.65, medium: 0.85, strong: 1 } as Record<string, number>)[ctx.opts.strength as string] ?? 0.85;
+        chain.push(`arnndn=m=${filterPath(model)}:mix=${mix}`);
+      } else chain.push(`afftdn=nr=${nr}:nf=-40:tn=1`);
       await filterAudio(f, ctx, chain.join(","), "-cleaned");
     },
   },

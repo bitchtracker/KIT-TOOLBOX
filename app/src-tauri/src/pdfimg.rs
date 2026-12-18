@@ -144,3 +144,113 @@ pub fn compress_pdf_images(input: &str, output: &str, quality: u8, max_dim: u32)
     doc.save(output).map_err(|e| format!("Could not write the PDF: {e}"))?;
     Ok(stats)
 }
+
+
+#[derive(Serialize)]
+pub struct ExtractStats {
+    pub found: usize,
+    pub saved: Vec<String>,
+    pub skipped: usize,
+}
+
+/// Save every image in a PDF. JPEG (DCT) and JPEG 2000 streams are written byte for byte (no quality
+/// loss); 8-bit gray/RGB images are written as PNG. Soft masks and tiny images are skipped.
+pub fn extract_pdf_images(input: &str, out_dir: &str, min_size: u32) -> Result<ExtractStats, String> {
+    use std::collections::{BTreeMap, HashSet};
+    let doc = Document::load(input).map_err(|e| format!("Could not open the PDF: {e}"))?;
+    if doc.is_encrypted() {
+        return Err("This PDF is password-protected. Remove the password first.".into());
+    }
+    std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
+    // first page each image appears on (for file names)
+    let mut page_of: BTreeMap<lopdf::ObjectId, u32> = BTreeMap::new();
+    for (num, pid) in doc.get_pages() {
+        if let Ok(imgs) = doc.get_page_images(pid) {
+            for im in imgs {
+                page_of.entry(im.id).or_insert(num);
+            }
+        }
+    }
+    // images used only as transparency masks of other images
+    let mut masks: HashSet<lopdf::ObjectId> = HashSet::new();
+    for obj in doc.objects.values() {
+        if let Object::Stream(st) = obj {
+            for key in [&b"SMask"[..], &b"Mask"[..]] {
+                if let Ok(Object::Reference(r)) = st.dict.get(key) {
+                    masks.insert(*r);
+                }
+            }
+        }
+    }
+    let mut ids: Vec<_> = doc
+        .objects
+        .iter()
+        .filter(|(id, o)| {
+            !masks.contains(id)
+                && matches!(o, Object::Stream(st) if st.dict.get(b"Subtype").ok().and_then(name_of) == Some(b"Image"))
+        })
+        .map(|(id, _)| *id)
+        .collect();
+    ids.sort_by_key(|id| (page_of.get(id).copied().unwrap_or(u32::MAX), *id));
+    let mut stats = ExtractStats { found: ids.len(), saved: vec![], skipped: 0 };
+    let mut counter: BTreeMap<u32, u32> = BTreeMap::new();
+    for id in ids {
+        let Ok(Object::Stream(st)) = doc.get_object(id) else { continue };
+        let w = st.dict.get(b"Width").and_then(|o| o.as_i64()).unwrap_or(0) as u32;
+        let h = st.dict.get(b"Height").and_then(|o| o.as_i64()).unwrap_or(0) as u32;
+        if w < min_size || h < min_size {
+            stats.skipped += 1;
+            continue;
+        }
+        let page = page_of.get(&id).copied().unwrap_or(0);
+        let n = counter.entry(page).or_insert(0);
+        *n += 1;
+        let stem = if page > 0 { format!("page{page:03}-image{:02}", *n) } else { format!("image-{}", id.0) };
+        let f = filters(st);
+        let last = f.last().map(|v| v.as_slice());
+        let (ext, bytes): (&str, Option<Vec<u8>>) = if last == Some(b"DCTDecode") || last == Some(b"JPXDecode") {
+            let ext = if last == Some(b"DCTDecode") { "jpg" } else { "jp2" };
+            // DCT/JPX may be wrapped in Flate etc.: undo only the outer filters
+            let data = if f.len() == 1 {
+                Some(st.content.clone())
+            } else {
+                let mut tmp = st.clone();
+                tmp.dict.set("Filter", Object::Array(f[..f.len() - 1].iter().map(|n| Object::Name(n.clone())).collect()));
+                tmp.decompressed_content().ok()
+            };
+            (ext, data)
+        } else {
+            let bpc = st.dict.get(b"BitsPerComponent").and_then(|o| o.as_i64()).unwrap_or(8);
+            let raw = if f.is_empty() { Some(st.content.clone()) } else { st.decompressed_content().ok() };
+            let png = match (components(&doc, st), raw, bpc) {
+                (Some(c), Some(raw), 8) => {
+                    let need = (w as usize) * (h as usize) * c as usize;
+                    if raw.len() < need {
+                        None
+                    } else {
+                        let img = if c == 1 {
+                            image::GrayImage::from_raw(w, h, raw[..need].to_vec()).map(DynamicImage::ImageLuma8)
+                        } else {
+                            image::RgbImage::from_raw(w, h, raw[..need].to_vec()).map(DynamicImage::ImageRgb8)
+                        };
+                        img.and_then(|i| {
+                            let mut out = std::io::Cursor::new(Vec::new());
+                            i.write_to(&mut out, image::ImageFormat::Png).ok().map(|_| out.into_inner())
+                        })
+                    }
+                }
+                _ => None,
+            };
+            ("png", png)
+        };
+        match bytes {
+            Some(b) if !b.is_empty() => {
+                let path = std::path::Path::new(out_dir).join(format!("{stem}.{ext}"));
+                std::fs::write(&path, b).map_err(|e| e.to_string())?;
+                stats.saved.push(path.to_string_lossy().to_string());
+            }
+            _ => stats.skipped += 1,
+        }
+    }
+    Ok(stats)
+}

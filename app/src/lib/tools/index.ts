@@ -5,6 +5,8 @@ import { pdfTools } from "./pdf";
 import { fileTools } from "./files";
 import { mediaTools2 } from "./media2";
 import { docTools } from "./docs";
+import { p2bTools } from "./p2b";
+import TagEditorTool from "../../components/tools/TagEditorTool.svelte";
 import WordCounterTool from "../../components/tools/WordCounterTool.svelte";
 import CaseTool from "../../components/tools/CaseTool.svelte";
 import JwtTool from "../../components/tools/JwtTool.svelte";
@@ -37,7 +39,7 @@ import Base64Tool from "../../components/tools/Base64Tool.svelte";
 import UrlTool from "../../components/tools/UrlTool.svelte";
 import UuidTool from "../../components/tools/UuidTool.svelte";
 import QrTool from "../../components/tools/QrTool.svelte";
-import type { ToolDef } from "../types";
+import { CATEGORIES, type ToolDef } from "../types";
 
 const customTools: ToolDef[] = [
   { id: "download-video", name: "Download Video", desc: "Save videos from YouTube, X, TikTok, Instagram and more", cat: "Video", icon: "Download", kind: "custom", component: DownloadTool, keywords: "youtube yt-dlp save link url tiktok twitter instagram vimeo mp3" },
@@ -76,10 +78,18 @@ const customTools: ToolDef[] = [
   { id: "record-screen", name: "Record Screen", desc: "Record your screen to MP4, with microphone if you like", cat: "Video", icon: "Video", kind: "custom", component: RecordTool, keywords: "screen recording capture video tutorial screencast obs" },
   { id: "record-audio", name: "Record Audio", desc: "Record from your microphone to MP3, M4A, WAV or FLAC", cat: "Audio", icon: "Audio", kind: "custom", component: RecordTool, keywords: "record microphone voice memo dictaphone audio" },
   { id: "webpage-to-pdf", name: "Web Page to PDF", desc: "Save any web page or HTML file as a PDF", cat: "Documents", icon: "globe", kind: "custom", component: WebPdfTool, keywords: "web page website url html print pdf save article" },
+  // Phase 2b
+  { id: "youtube-subtitles", name: "YouTube Subtitles", desc: "Save subtitles or a clean transcript of YouTube (and other) videos", cat: "Video", icon: "text", kind: "custom", component: DownloadTool, keywords: "youtube subtitles captions transcript srt vtt text download auto-generated" },
+  { id: "youtube-thumbnail", name: "YouTube Thumbnail", desc: "Save a video's thumbnail picture in full size", cat: "Video", icon: "Images", kind: "custom", component: DownloadTool, keywords: "youtube thumbnail cover picture image download maxres" },
+  { id: "tag-editor", name: "Tag Editor", desc: "Edit song titles, artists, albums and cover art", cat: "Audio", icon: "music", kind: "custom", component: TagEditorTool, acceptsDrop: true, keywords: "tags id3 metadata mp3 artist album title cover art genre year flac m4a mp3tag" },
   { id: "coordinate-picker", name: "Coordinate Picker", desc: "Click a map to get coordinates, or look up a place (online)", cat: "Developer", icon: "globe", kind: "custom", component: CoordinateTool, keywords: "gps coordinates latitude longitude map location openstreetmap geocode address" },
 ];
 
-export const TOOLS: ToolDef[] = [...videoTools, ...mediaTools2.filter((t) => t.cat === "Video"), ...audioTools, ...imageTools, ...mediaTools2.filter((t) => t.cat !== "Video"), ...pdfTools, ...docTools, ...fileTools, ...customTools];
+const ALL: ToolDef[] = [...videoTools, ...mediaTools2.filter((t) => t.cat === "Video"), ...audioTools, ...imageTools, ...mediaTools2.filter((t) => t.cat !== "Video"), ...pdfTools, ...docTools, ...fileTools, ...p2bTools, ...customTools];
+// group by category (stable: keeps the order inside each category)
+export const TOOLS: ToolDef[] = ALL.map((t, i) => [t, i] as const)
+  .sort((a, b) => CATEGORIES.indexOf(a[0].cat) - CATEGORIES.indexOf(b[0].cat) || a[1] - b[1])
+  .map(([t]) => t);
 export const toolById = (id: string) => TOOLS.find((t) => t.id === id);
 
 /** Tools that accept at least one of the given file extensions. */

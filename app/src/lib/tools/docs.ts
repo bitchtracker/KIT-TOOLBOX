@@ -5,10 +5,10 @@ import { lastLines } from "../media";
 import type { InFile, RunCtx, ToolDef } from "../types";
 
 const WRITER = ["doc", "docx", "docm", "odt", "rtf", "txt", "wpd", "pages", "dot", "dotx", "fodt", "htm", "html", "xml", "wps"];
-const CALC = ["xls", "xlsx", "xlsm", "ods", "csv", "fods", "numbers", "xlsb"];
+export const CALC = ["xls", "xlsx", "xlsm", "ods", "csv", "fods", "numbers", "xlsb"];
 const IMPRESS = ["ppt", "pptx", "pps", "ppsx", "odp", "key", "fodp"];
 const OFFICE = [...WRITER, ...CALC, ...IMPRESS];
-const ARCHIVES = ["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "iso", "cab", "arj", "lzh", "wim", "jar", "apk", "cpio"];
+export const ARCHIVES = ["zip", "7z", "rar", "tar", "gz", "tgz", "bz2", "tbz2", "xz", "txz", "zst", "iso", "cab", "arj", "lzh", "wim", "jar", "apk", "cpio"];
 
 const kindOf = (f: InFile) => (CALC.includes(extOf(f.name)) ? "calc" : IMPRESS.includes(extOf(f.name)) ? "impress" : "writer");
 
@@ -16,7 +16,7 @@ const kindOf = (f: InFile) => (CALC.includes(extOf(f.name)) ? "calc" : IMPRESS.i
  * Convert one file with headless LibreOffice into `filter` (e.g. "pdf", "docx", "csv:Text - txt - csv (StarCalc):44,34,76").
  * Uses a private profile so it works even while LibreOffice is open, then moves the result to `outPath`.
  */
-async function soffice(f: InFile, ctx: RunCtx, filter: string, outExt: string, outPath: string, locale = "") {
+export async function soffice(f: InFile, ctx: RunCtx, filter: string, outExt: string, outPath: string, locale = "", infilter = "") {
   const tmpDir = await ctx.tmp("lo-out");
   await makeDir(tmpDir);
   const profileDir = await ctx.tmp("lo-profile");
@@ -28,7 +28,7 @@ async function soffice(f: InFile, ctx: RunCtx, filter: string, outExt: string, o
   const profile = profileDir.replace(/\\/g, "/");
   const profileUrl = "file:///" + encodeURI(profile).replace(/#/g, "%23");
   ctx.status(`Converting ${f.name} with LibreOffice…`);
-  const r = await ctx.exec("soffice", [`-env:UserInstallation=${profileUrl}`, "--headless", "--norestore", "--nolockcheck", "--convert-to", filter, "--outdir", tmpDir, f.path]);
+  const r = await ctx.exec("soffice", [`-env:UserInstallation=${profileUrl}`, "--headless", "--norestore", "--nolockcheck", ...(infilter ? [`--infilter=${infilter}`] : []), "--convert-to", filter, "--outdir", tmpDir, f.path]);
   const made = (await listDir(tmpDir)).find((e) => !e.is_dir && extOf(e.name) === outExt);
   if (!made) throw new Error(lastLines(r.stderr) || lastLines(r.stdout) || "LibreOffice could not convert this file.");
   await movePath(made.path, outPath);
@@ -52,7 +52,7 @@ const TARGETS: Record<string, { label: string; ext: string; filter: string; kind
 };
 
 /** Parse 7-Zip -bsp1 progress lines like " 45% 12 + file". */
-const sevenProgress = (ctx: RunCtx) => (line: string) => {
+export const sevenProgress = (ctx: RunCtx) => (line: string) => {
   const m = /^\s*(\d{1,3})%/.exec(line);
   if (m) ctx.progress(Number(m[1]) / 100);
 };
