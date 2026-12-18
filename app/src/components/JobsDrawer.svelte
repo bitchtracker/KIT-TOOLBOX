@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { toast } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
   import { cancelJob, clearFinished, jobs } from "../lib/jobs.svelte";
   import { reveal } from "../lib/backend";
@@ -43,7 +44,7 @@
       {#if j.status === "running"}
         <button onclick={() => cancelJob(j.id)}>Cancel</button>
       {:else if j.outputs.length}
-        <button class="icon" aria-label="Show in folder" title="Show in folder" onclick={() => reveal(j.outputs[0])}><Icon name="folder" /></button>
+        <button class="icon" aria-label="Show in folder" title="Show in folder" onclick={() => reveal(j.outputs[0]).catch((e) => toast(String(e)))}><Icon name="folder" /></button>
       {/if}
     </div>
   {:else}

@@ -85,6 +85,59 @@ pub fn ocr_max_dimension() -> u32 {
 }
 
 #[cfg(windows)]
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Open Explorer with `path` selected (folders are opened directly).
+#[cfg(windows)]
+pub fn reveal_in_explorer(path: &std::path::Path) -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{ILFree, SHOpenFolderAndSelectItems, SHParseDisplayName};
+
+    if path.is_dir() {
+        return shell_open(&path.to_string_lossy());
+    }
+    let w = wide(&path.to_string_lossy());
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let mut pidl = std::ptr::null_mut();
+        let r = SHParseDisplayName(PCWSTR(w.as_ptr()), None, &mut pidl, 0, None)
+            .and_then(|_| SHOpenFolderAndSelectItems(pidl, None, 0));
+        if !pidl.is_null() {
+            ILFree(Some(pidl));
+        }
+        CoUninitialize();
+        r.map_err(|e| e.message().to_string())
+    }
+}
+
+/// ShellExecute "open": the default program for a file, or Explorer for a folder.
+#[cfg(windows)]
+pub fn shell_open(path: &str) -> Result<(), String> {
+    use windows::core::{w, PCWSTR};
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let p = wide(path);
+    let h = unsafe { ShellExecuteW(None, w!("open"), PCWSTR(p.as_ptr()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    if h.0 as isize > 32 {
+        Ok(())
+    } else {
+        Err(format!("Windows could not open {path} (code {})", h.0 as isize))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn reveal_in_explorer(_: &std::path::Path) -> Result<(), String> {
+    Err("not supported".into())
+}
+#[cfg(not(windows))]
+pub fn shell_open(_: &str) -> Result<(), String> {
+    Err("not supported".into())
+}
+
+#[cfg(windows)]
 pub fn poke_awake() {
     use windows::Win32::System::Power::{SetThreadExecutionState, ES_SYSTEM_REQUIRED};
     unsafe {

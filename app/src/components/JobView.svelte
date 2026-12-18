@@ -73,8 +73,8 @@
           <div class="line">
             <Icon name="file" />
             <span class="grow cut" title={o}>{baseName(o)}</span>
-            <button onclick={() => openPath(o)}>Open</button>
-            <button onclick={() => reveal(o)}>Show in folder</button>
+            <button onclick={() => openPath(o).catch((e) => toast(String(e)))}>Open</button>
+            <button onclick={() => reveal(o).catch((e) => toast(String(e)))}>Show in folder</button>
           </div>
         {/each}
       </div>
@@ -98,7 +98,7 @@
     {:else}
       <button onclick={onNew}>New job</button>
       {#if job.outDir && job.outputs.length}
-        <button class="primary" onclick={() => reveal(job.outputs[0])}><Icon name="folder" />Open folder</button>
+        <button class="primary" onclick={() => reveal(job.outputs[0]).catch((e) => toast(String(e)))}><Icon name="folder" />Open folder</button>
       {/if}
     {/if}
   </div>

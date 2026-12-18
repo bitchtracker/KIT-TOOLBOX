@@ -371,28 +371,26 @@ fn unique_path(dir: String, name: String) -> String {
     candidate.to_string_lossy().to_string()
 }
 
+/// Show a file selected in Explorer (or open a folder). Uses the shell API directly so names with
+/// spaces, commas, brackets or `&` work; `explorer /select,<path>` breaks on those.
 #[tauri::command]
 fn reveal(path: String) -> Result<(), String> {
-    let p = Path::new(&path);
-    let mut cmd = std::process::Command::new("explorer.exe");
-    if p.is_dir() {
-        cmd.arg(p);
-    } else {
-        cmd.arg(format!("/select,{}", p.display()));
+    let p = PathBuf::from(&path);
+    if !p.exists() {
+        return Err(format!("{path} no longer exists"));
     }
-    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+    std::thread::spawn(move || native::reveal_in_explorer(&p))
+        .join()
+        .map_err(|_| "Explorer could not be opened".to_string())?
 }
 
+/// Open a file or folder with its default program (ShellExecute, no cmd.exe quoting issues).
 #[tauri::command]
 fn open_path(path: String) -> Result<(), String> {
-    let mut cmd = std::process::Command::new("cmd");
-    cmd.args(["/C", "start", "", &path]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+    if !Path::new(&path).exists() {
+        return Err(format!("{path} no longer exists"));
     }
-    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+    native::shell_open(&path)
 }
 
 #[tauri::command]

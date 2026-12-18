@@ -65,7 +65,7 @@
       <div class="between">
         <div class="grow">Save results to<br /><small class="cut block">{settings.outputRoot} › date</small></div>
         <div class="flex">
-          <button class="outline" onclick={() => reveal(settings.outputRoot)}>Open</button>
+          <button class="outline" onclick={() => reveal(settings.outputRoot).catch((e) => toast(String(e)))}>Open</button>
           <button class="outline" onclick={changeFolder}>Change</button>
           <button onclick={resetFolder}>Reset</button>
         </div>
