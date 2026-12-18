@@ -13,7 +13,10 @@
     "@fontsource/hanken-grotesk": "^5.1.0",
     "@tauri-apps/api": "^2.0.0",
     "@tauri-apps/plugin-dialog": "^2.0.0",
+    "diff": "^9.0.0",
     "jsqr": "^1.4.0",
+    "marked": "^18.4.2",
+    "papaparse": "^5.7.2",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^4.10.38",
     "qrcode": "^1.5.4"
@@ -22,6 +25,7 @@
     "@sveltejs/vite-plugin-svelte": "^5.0.0",
     "@tauri-apps/cli": "^2.0.0",
     "@tsconfig/svelte": "^5.0.4",
+    "@types/papaparse": "^5.5.3",
     "@types/qrcode": "^1.5.5",
     "svelte": "^5.0.0",
     "svelte-check": "^4.0.0",

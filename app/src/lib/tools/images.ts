@@ -9,7 +9,7 @@ const one = ["-frames:v", "1", "-update", "1"];
 const WRITABLE = ["jpg", "png", "webp", "avif", "bmp", "tiff", "gif"];
 const normExt = (e: string) => (e === "jpeg" || e === "jfif" ? "jpg" : e === "tif" ? "tiff" : e);
 /** Output format when "keep format" is requested. */
-const sameFmt = (f: InFile) => {
+export const sameFmt = (f: InFile) => {
   const e = normExt(extOf(f.name));
   return WRITABLE.includes(e) && e !== "gif" ? e : "jpg";
 };
@@ -18,7 +18,7 @@ const jpegQ = (quality: number) =>
   quality >= 95 ? 2 : quality >= 90 ? 3 : quality >= 85 ? 4 : quality >= 80 ? 5 : quality >= 75 ? 6 : quality >= 70 ? 7 : quality >= 60 ? 9 : 12;
 
 /** Filters + encoder args for writing a still image in `fmt`. */
-function encodeImage(fmt: string, quality: number): { pre: string[]; args: string[] } {
+export function encodeImage(fmt: string, quality: number): { pre: string[]; args: string[] } {
   switch (fmt) {
     case "jpg":
       // flatten transparency onto white, then encode
@@ -43,7 +43,7 @@ async function imageOp(f: InFile, ctx: RunCtx, vf: string[], fmt: string, qualit
   await ctx.ffmpeg(["-i", f.path, ...(chain ? ["-filter_complex", `[0:v:0]${chain}`] : ["-map", "0:v:0"]), ...enc.args, ...one, "-map_metadata", "-1", out]);
 }
 
-const QUALITY = { small: 60, balanced: 78, high: 90 } as Record<string, number>;
+export const QUALITY = { small: 60, balanced: 78, high: 90 } as Record<string, number>;
 
 const ocrChoices: Choice[] = [{ value: "", label: "Automatic (your Windows languages)" }];
 export async function loadOcrLanguages() {

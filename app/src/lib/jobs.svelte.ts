@@ -129,11 +129,11 @@ async function run(job: Job, tool: ToolDef, files: InFile[], opts: Record<string
       if (res.code !== 0) throw new Error(friendlyFfmpegError(res.stderr));
       c.progress(r1);
     },
-    async exec(program, args, onLine) {
+    async exec(program, args, onLine, cwd) {
       if (isCancelled()) throw new Cancelled();
       const procId = newProcId(program);
       currentProc.set(job.id, procId);
-      const res = await runProcess(program, args, { id: procId, onLine });
+      const res = await runProcess(program, args, { id: procId, onLine, cwd });
       currentProc.delete(job.id);
       if (res.cancelled || isCancelled()) throw new Cancelled();
       return res;

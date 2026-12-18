@@ -647,3 +647,46 @@ dialog.drawer::backdrop {
     transition: none !important;
   }
 }
+
+/* ---- shared layout for interactive tools (Phase 2) ---- */
+.ttool { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--m); padding-top: 0; overflow: auto; }
+.ttool .bar { display: flex; flex-wrap: wrap; gap: var(--s); align-items: center; justify-content: space-between; }
+.ttool .bar > .flex { flex-wrap: wrap; }
+.ttool .panes { min-height: 220px; }
+.ttool textarea.short { flex: none; height: 120px; }
+.err { color: var(--rose); font-size: 13px; }
+.good { color: var(--accent); }
+.warn { color: var(--sand); }
+.mono { font-family: var(--mono); font-size: 13px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--s); }
+.stat { background: var(--panel); border: 1px solid var(--edge); border-radius: var(--r); padding: var(--m); display: grid; gap: 2px; }
+.stat b { font-size: 22px; font-weight: 600; color: var(--heading); font-variant-numeric: tabular-nums; }
+.stat small { color: var(--muted); }
+table.data { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.data th { text-align: left; font-weight: 500; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--edge); position: sticky; top: 0; background: var(--base); }
+table.data td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.data td.mono, table.data td .mono { word-break: break-all; }
+table.data tr.bad td { color: var(--rose); }
+.field input, .field select { width: 100%; }
+.inline-opts { display: flex; flex-wrap: wrap; gap: var(--m); align-items: center; color: var(--muted); font-size: var(--sm); }
+.inline-opts label { display: flex; gap: 6px; align-items: center; }
+.inline-opts input[type="number"] { width: 72px; }
+.inline-opts input[type="text"] { width: 160px; }
+mark.hit { background: color-mix(in srgb, var(--accent) 35%, transparent); color: var(--heading); border-radius: 2px; }
+mark.hit.alt { background: color-mix(in srgb, var(--sky) 35%, transparent); }
+.diff-add { background: color-mix(in srgb, var(--mint) 18%, transparent); }
+.diff-del { background: color-mix(in srgb, var(--rose) 18%, transparent); }
+ins.diff-add { text-decoration: none; }
+del.diff-del { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--rose) 60%, transparent); }
+.pre { white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 13px; line-height: 1.6; background: var(--rail); border-radius: var(--r); padding: var(--l); overflow: auto; }
+
+/* native form controls inside tools: match the app */
+input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width: 15px; height: 15px; }
+.inline-opts input[type="number"], .inline-opts input[type="text"], .inline-opts select,
+.ttool select, input[type="datetime-local"] {
+  height: 30px; padding: 0 8px; color: var(--ink); background: var(--base); border: 1px solid var(--edge);
+  border-radius: 6px; font: inherit; font-size: var(--sm); color-scheme: dark;
+}
+.inline-opts input:focus-visible, .inline-opts select:focus-visible, input[type="datetime-local"]:focus-visible { outline: none; border-color: var(--accent); }
+input[type="number"]::-webkit-inner-spin-button { opacity: 0.35; }
+details summary { cursor: pointer; color: var(--muted); }

@@ -2,6 +2,7 @@
 //! exposes file I/O for the web UI, and implements a few native operations
 //! (OCR via Windows.Media.Ocr, lossless metadata stripping, PNG optimisation, hashing).
 
+mod fsops;
 mod native;
 mod pdfimg;
 
@@ -19,7 +20,7 @@ use tokio::process::Command;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Programs the UI is allowed to launch. Everything else is rejected.
-const ALLOWED: &[&str] = &["ffmpeg", "ffprobe", "yt-dlp", "qpdf", "soffice"];
+const ALLOWED: &[&str] = &["ffmpeg", "ffprobe", "yt-dlp", "qpdf", "soffice", "7z"];
 
 #[derive(Default)]
 struct Procs {
@@ -321,8 +322,17 @@ fn file_size(path: String) -> u64 {
 
 #[tauri::command]
 fn remove_file(path: String) -> Result<(), String> {
-    // Only used for our own temp files.
-    let _ = std::fs::remove_file(path);
+    // Files: our own temp files and intermediate results. Folders: only inside our temp folder
+    // (LibreOffice profiles, scratch dirs), never anywhere else.
+    let p = Path::new(&path);
+    if p.is_dir() {
+        let tmp = std::env::temp_dir().join("kit-tools");
+        if p.starts_with(&tmp) && p != tmp {
+            let _ = std::fs::remove_dir_all(p);
+        }
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(p);
     Ok(())
 }
 
@@ -501,6 +511,11 @@ pub fn run() {
             optimize_png,
             hash_file,
             compress_pdf_images,
+            fsops::move_path,
+            fsops::path_exists,
+            fsops::list_dir,
+            fsops::recycle,
+            fsops::recycle_bin_enabled,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kit");

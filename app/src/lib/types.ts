@@ -28,7 +28,10 @@ export type Opt =
   | (OptBase & { type: "number"; default: number; min?: number; max?: number; step?: number; suffix?: string })
   | (OptBase & { type: "text"; default: string; placeholder?: string })
   | (OptBase & { type: "password"; default: string; placeholder?: string })
-  | (OptBase & { type: "time"; default: string; placeholder?: string });
+  | (OptBase & { type: "time"; default: string; placeholder?: string })
+  | (OptBase & { type: "color"; default: string })
+  /** pick one extra file (subtitle, watermark image, audio track); value is the path or "" */
+  | (OptBase & { type: "file"; default: string; accept: string[]; placeholder?: string });
 
 export interface RunCtx {
   opts: Record<string, any>;
@@ -41,7 +44,7 @@ export interface RunCtx {
   /** temporary file path (deleted after the job) */
   tmp(name: string): Promise<string>;
   ffmpeg(args: string[], durationSec?: number, range?: [number, number]): Promise<void>;
-  exec(program: string, args: string[], onLine?: (l: string, s: "out" | "err") => void): Promise<import("./backend").ProcResult>;
+  exec(program: string, args: string[], onLine?: (l: string, s: "out" | "err") => void, cwd?: string): Promise<import("./backend").ProcResult>;
   addOutput(path: string): void;
   addText(title: string, text: string): void;
   note(msg: string): void;
@@ -68,6 +71,8 @@ export interface ToolDef {
   runEach?(f: InFile, ctx: RunCtx): Promise<void>;
   runAll?(files: InFile[], ctx: RunCtx): Promise<void>;
   component?: Component<any>;
+  /** custom tools that take dropped files/folders (delivered as a "kit-drop" window event) */
+  acceptsDrop?: boolean;
   /** short hint shown under the options */
   note?: string;
 }

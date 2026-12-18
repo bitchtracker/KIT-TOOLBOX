@@ -78,6 +78,13 @@ export const optimizePng = (input: string, output: string, level: number, strip:
 export const hashFile = (id: string, path: string, algos: string[]) =>
   invoke<Record<string, string>>("hash_file", { id, path, algos });
 
+export interface DirEntry { path: string; name: string; size: number; modified: number; is_dir: boolean }
+export const movePath = (from: string, to: string) => invoke<void>("move_path", { from, to });
+export const pathExists = (path: string) => invoke<boolean>("path_exists", { path });
+export const listDir = (path: string) => invoke<DirEntry[]>("list_dir", { path });
+export const recycle = (paths: string[]) => invoke<number>("recycle", { paths });
+export const recycleBinEnabled = (path: string) => invoke<boolean>("recycle_bin_enabled", { path });
+
 export const compressPdfImages = (input: string, output: string, quality: number, maxDim: number) =>
   invoke<{ images: number; recompressed: number; bytes_before: number; bytes_after: number }>("compress_pdf_images", { input, output, quality, maxDim });
 

@@ -31,6 +31,23 @@ from PIL import Image; import json
 im=Image.open(r'''${p}'''); ex=im.getexif()
 print(json.dumps({'w':im.width,'h':im.height,'orient':ex.get(0x0112),'make':ex.get(0x010F),'gps':0x8825 in ex,'n':len(ex)}))`));
 
+
+const P2 = (n) => join(FX, "phase2 & more", n);
+const streamTypes = (p) => execFileSync(join(BIN, "ffprobe.exe"), ["-v", "error", "-show_entries", "stream=codec_type,codec_name", "-of", "csv=p=0", p]).toString().trim().split(/\r?\n/);
+const sevenZip = (args) => spawnSync(join(BIN, "7z.exe"), [...args.slice(0, 1), "-sccUTF-8", ...args.slice(1)], { encoding: "utf8" });
+const pdfText = (p) => py(`import fitz; d=fitz.open(r'''${p}'''); print(" ".join(pg.get_text() for pg in d).replace("\\n"," "))`);
+/** Mean absolute pixel difference between frame t of two videos/images, optionally in a region (fractions x0,y0,x1,y1). */
+function frameDiff(a, b, t = 1, region = [0, 0, 1, 1]) {
+  const grab = (src, out) => execFileSync(join(BIN, "ffmpeg.exe"), ["-v", "error", "-y", ...(t >= 0 ? ["-ss", String(t)] : []), "-i", src, "-frames:v", "1", "-update", "1", out]);
+  const tmp = join(ROOT, "test", "out");
+  grab(a, join(tmp, "_fa.png")); grab(b, join(tmp, "_fb.png"));
+  return Number(py(`
+from PIL import Image, ImageChops
+a=Image.open(r'''${join(tmp, "_fa.png")}''').convert("RGB"); b=Image.open(r'''${join(tmp, "_fb.png")}''').convert("RGB").resize(a.size)
+w,h=a.size; box=(int(${region[0]}*w),int(${region[1]}*h),int(${region[2]}*w),int(${region[3]}*h))
+d=ImageChops.difference(a.crop(box),b.crop(box)).convert("L"); px=list(d.getdata()); print(sum(px)/len(px))`));
+}
+
 function assert(cond, msg) {
   if (!cond) throw new Error(msg);
 }
@@ -124,6 +141,37 @@ print(tot/3)`));
     const sha = createHash("sha256").update(readFileSync(fx("doc.txt"))).digest("hex");
     assert(job.texts[0].text.includes(sha), job.texts[0].text);
   }],
+  // ---------- Phase 2: media ----------
+  ["media-info", ["video1.mp4"], {}, (_o, job) => { const t = job.texts[0].text; assert(/Video #0/.test(t) && /640×360/.test(t) && /Audio #1/.test(t), t); }],
+  ["media-info", ["audio1.mp3"], { json: true }, ([o], job) => { const j = JSON.parse(readFileSync(o, "utf8")); assert(j.streams[0].codec_name === "mp3" && /Audio/.test(job.texts[0].text), o); }],
+  ["replace-audio", ["video1.mp4"], { audio: fx("audio2.wav") }, ([o]) => { const p = ffprobe(o); assert(p.vcodec === "h264" && p.acodec === "aac" && near(p.dur, 5, 0.2), JSON.stringify(p)); }],
+  ["replace-audio", ["video1.mp4"], { audio: fx("audio1.mp3"), mode: "mix", loop: true, newVol: 50 }, ([o]) => { const p = ffprobe(o); assert(p.hasA && near(p.dur, 5, 0.2), JSON.stringify(p)); }],
+  ["burn-subtitles", ["video1.mp4"], { subs: P2("Untertitel – Grüße [de].srt") }, ([o]) => {
+    const p = ffprobe(o); assert(p.vcodec === "h264" && p.hasA && near(p.dur, 5, 0.2), JSON.stringify(p));
+    const d = frameDiff(fx("video1.mp4"), o, 1.2, [0, 0.7, 1, 1]); assert(d > 2, `subtitle not visible in the bottom of frame 1.2 s (diff ${d.toFixed(2)})`);
+  }],
+  ["burn-subtitles", ["video1.mp4"], { subs: P2("Untertitel – Grüße [de].srt"), mode: "soft" }, ([o]) => { const st = streamTypes(o); assert(o.endsWith(".mkv") && st.some((x) => /subrip,subtitle|srt/.test(x)), st.join(" ")); }],
+  ["watermark-video", ["video2.mp4"], { kind: "text", text: "© Kit Grüße & Co: 100%", pos: "br", size: "l", opacity: 100 }, ([o]) => {
+    const d = frameDiff(fx("video2.mp4"), o, 1, [0.5, 0.75, 1, 1]); const top = frameDiff(fx("video2.mp4"), o, 1, [0, 0, 0.4, 0.4]);
+    assert(d > 2 && d > top * 3, `bottom-right diff ${d.toFixed(2)}, top-left ${top.toFixed(2)}`);
+  }],
+  ["watermark-video", ["video2.mp4"], { kind: "image", image: fx("logo-alpha.png"), pos: "tl", opacity: 80 }, ([o]) => { const d = frameDiff(fx("video2.mp4"), o, 1, [0, 0, 0.3, 0.3]); assert(d > 2 && ffprobe(o).hasA, `logo diff ${d.toFixed(2)}`); }],
+  ["watermark-image", ["photo-rotated.jpg"], { kind: "text", text: "© Example", pos: "c", size: "l", opacity: 90 }, ([o]) => { const e = exifInfo(o); const d = frameDiff(fx("photo-rotated.jpg"), o, -1, [0.3, 0.4, 0.7, 0.6]); assert(o.endsWith(".jpg") && e.w === 1200 && e.h === 1600 && d > 2, `${JSON.stringify(e)} diff ${d.toFixed(2)}`); }],
+  ["watermark-image", ["pic.webp"], { kind: "image", image: fx("logo-alpha.png"), pos: "br" }, ([o]) => { assert(o.endsWith(".webp") && ffprobe(o).hasV, o); }],
+  // ---------- Phase 2: documents ----------
+  ["office-to-pdf", ["phase2 & more/Bericht Q4 (final).docx"], {}, ([o]) => { assert(/Bericht Q4 \(final\)( \(\d+\))?\.pdf$/.test(o) && pages(o) === 1 && /Kit Office conversion test/.test(pdfText(o)), o); }],
+  ["office-to-pdf", ["phase2 & more/Zahlen & Daten.xlsx", "phase2 & more/Präsentation 2026.pptx"], {}, ([a, b]) => { assert(pages(a) >= 1 && /Äpfel/.test(pdfText(a)) && pages(b) === 2, `${pages(a)} ${pages(b)}`); }],
+  ["convert-documents", ["phase2 & more/Bericht Q4 (final).docx"], { to: "odt" }, ([o]) => { assert(o.endsWith(".odt") && statSync(o).size > 1000, o); }],
+  ["convert-documents", ["phase2 & more/Zahlen & Daten.xlsx"], { to: "csv" }, ([o]) => { const t = readFileSync(o, "utf8"); assert(/Äpfel,3,1.5/.test(t), t); }],
+  ["convert-documents", ["phase2 & more/Zahlen & Daten.xlsx"], { to: "csvde" }, ([o]) => { const t = readFileSync(o, "utf8"); assert(/Äpfel;3;1,5/.test(t), t); }],
+  ["convert-documents", ["phase2 & more/Präsentation 2026.pptx"], { to: "odp" }, ([o]) => { assert(o.endsWith(".odp"), o); }],
+  // ---------- Phase 2: archives ----------
+  ["create-archive", ["phase2 & more/Bericht Q4 (final).docx", "phase2 & more/Zahlen & Daten.xlsx", "phase2 & more/Untertitel – Grüße [de].srt"], { name: "Test & Archiv", format: "zip", password: "geheim" }, ([o]) => {
+    const l = sevenZip(["l", "-slt", o]).stdout; assert(/Untertitel – Grüße \[de\]\.srt/.test(l) && /AES-256/.test(l), l.slice(-400));
+    assert(sevenZip(["t", "-pwrong", o]).status !== 0, "wrong password accepted"); assert(sevenZip(["t", "-pgeheim", o]).status === 0, "right password rejected");
+  }],
+  ["create-archive", ["phase2 & more/Bericht Q4 (final).docx"], { format: "7z", password: "geheim", hideNames: true }, ([o]) => { assert(o.endsWith(".7z") && sevenZip(["l", "-p", o]).status !== 0, "names visible without password"); }],
+  ["extract-archive", ["phase2 & more/Fotos & Dokumente.zip"], {}, ([o]) => { assert(existsSync(join(o, "Urlaub 2026", "sub dir", "data.csv")) && existsSync(join(o, "Urlaub 2026", "notiz ä.txt")), readdirSync(o).join()); }],
 ];
 
 const kit = await connect();
@@ -180,6 +228,22 @@ if (!filter || "remove-password".includes(filter)) {
   const ok = wrong.status === "failed" && /password/i.test(wrong.error ?? "") && right.status === "done" && qpdf(["--is-encrypted", right.outputs[0]]).status === 2;
   ok ? pass++ : (fail++, failures.push(`remove-password round trip: wrong=${wrong.status}/${wrong.error} right=${right.status}`));
   console.log(`${ok ? "PASS" : "FAIL"}         remove-password round trip (wrong password rejected, right one unlocks)`);
+}
+
+// invalid combination is refused before running; password-protected 7z round trip
+if (!filter || "convert-documents".includes(filter)) {
+  const r = await runTool("convert-documents", [P2("Präsentation 2026.pptx")], { to: "docx" });
+  const ok = r.status === "invalid" && /PPTX|ODP|PDF/.test(r.error);
+  ok ? pass++ : (fail++, failures.push(`convert-documents pptx->docx should be refused: ${JSON.stringify(r)}`));
+  console.log(`${ok ? "PASS" : "FAIL"}         convert-documents refuses PowerPoint → Word (${r.error})`);
+}
+if (!filter || "extract-archive".includes(filter)) {
+  const made = await runTool("create-archive", [P2("Zahlen & Daten.xlsx")], { name: "pw test", format: "7z", password: "äöü pass" });
+  const none = await runTool("extract-archive", [made.outputs[0]], { password: "" });
+  const good = await runTool("extract-archive", [made.outputs[0]], { password: "äöü pass" });
+  const ok = none.status === "failed" && /password/i.test(none.error ?? "") && good.status === "done" && existsSync(join(good.outputs[0], "Zahlen & Daten.xlsx"));
+  ok ? pass++ : (fail++, failures.push(`7z password round trip: none=${none.status}/${none.error} good=${good.status}/${good.error}`));
+  console.log(`${ok ? "PASS" : "FAIL"}         7z password round trip (missing password explained, right one extracts)`);
 }
 
 console.log(`\n${pass} passed, ${fail} failed in ${((Date.now() - t0) / 1000).toFixed(0)} s`);

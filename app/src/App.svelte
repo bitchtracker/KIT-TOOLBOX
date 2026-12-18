@@ -21,6 +21,11 @@
       else if (p.type === "drop") {
         ui.dragging = false;
         if (ui.palette || ui.jobs || !p.paths.length) return;
+        const cur = nav.view === "tool" ? toolById(nav.toolId) : undefined;
+        if (cur?.kind === "custom" && cur.acceptsDrop) {
+          window.dispatchEvent(new CustomEvent("kit-drop", { detail: { paths: p.paths } }));
+          return;
+        }
         const entries = await expandPaths(p.paths);
         if (!entries.length) return;
         const t = nav.view === "tool" ? toolById(nav.toolId) : undefined;
@@ -77,5 +82,5 @@
 {#if ui.jobs}<JobsDrawer />{/if}
 {#if ui.toast}<div id="toast" role="status">{ui.toast}</div>{/if}
 {#if ui.dragging}
-  <div id="drag">{tool?.kind === "file" ? `Drop to add files to ${tool.name}` : "Drop files to find matching tools"}</div>
+  <div id="drag">{tool?.kind === "file" || tool?.acceptsDrop ? `Drop to add to ${tool.name}` : "Drop files to find matching tools"}</div>
 {/if}
