@@ -125,7 +125,7 @@ await ev(`document.querySelector('button.swatch[aria-label=mint]').click(), true
 await ev(`(async () => { const k = window.__kit; k.state.ui.dropped = await k.backend.expandPaths([${JSON.stringify(join(ROOT, "test", "fixtures", "doc.pdf"))}]); k.state.nav.view = "home"; k.state.nav.cat = "All"; return true; })()`);
 await sleep(200);
 const sugg = Number(await text(".heading small"));
-check("dropped PDF suggests PDF tools only", (await text("h1")) === "Suggested tools" && sugg >= 11 && sugg <= 14, `${sugg} tools`);
+check("dropped PDF suggests PDF tools only", (await text("h1")) === "Suggested tools" && sugg >= 15 && sugg <= 24, `${sugg} tools`);
 await kit.screenshot(join(SHOTS, "09-drop-suggest.png"));
 await ev(`window.__kit.state.ui.dropped = [], true`);
 

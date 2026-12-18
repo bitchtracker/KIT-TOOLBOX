@@ -414,8 +414,13 @@ fn unique_path(dir: String, name: String) -> String {
         return candidate.to_string_lossy().to_string();
     }
     let p = Path::new(&name);
-    let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let mut stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let mut ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    // keep double extensions together: "x.tar.gz" -> "x (2).tar.gz"
+    if stem.to_lowercase().ends_with(".tar") {
+        ext = format!(".tar{ext}");
+        stem.truncate(stem.len() - 4);
+    }
     for i in 2..10000 {
         let c = dir.join(format!("{stem} ({i}){ext}"));
         if !c.exists() {

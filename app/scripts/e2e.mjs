@@ -180,7 +180,7 @@ print(tot/3)`));
   // ---------- Phase 2b: video ----------
   ["compress-to-size", ["p2b media/Wackel Video (shaky).mp4"], { target: "custom", custom: 0.3 }, ([o]) => { const s = statSync(o).size, p = ffprobe(o); assert(s <= 300_000 && s > 150_000 && p.vcodec === "h264" && near(p.dur, 6, 0.3), `${s} bytes ${JSON.stringify(p)}`); }],
   ["split-video", ["video1.mp4"], { mode: "parts", parts: 2, exact: true }, ([o]) => { const fs = readdirSync(o).sort(); assert(fs.length === 2, fs.join()); const d = fs.map((f) => ffprobe(join(o, f)).dur); assert(near(d[0], 2.5, 0.15) && near(d[1], 2.5, 0.15), d.join()); }],
-  ["split-video", ["video1.mp4"], { mode: "times", times: "1, 0:03", exact: false }, ([o]) => { const fs = readdirSync(o); assert(fs.length >= 2 && fs.length <= 3 && fs.every((f) => /video1-part\d{3}\.mp4$/.test(f)), fs.join()); }],
+  ["split-video", ["video1.mp4"], { mode: "times", times: "1, 0:03", exact: false }, ([o]) => { const fs = readdirSync(o); assert(fs.length === 3 && fs.every((f) => /video1-part\d{3}\.mp4$/.test(f)), fs.join()); }],
   ["stabilize-video", ["p2b media/Wackel Video (shaky).mp4"], { strength: "medium" }, ([o]) => {
     const p = ffprobe(o); assert(p.w === 640 && near(p.dur, 6, 0.2) && p.hasA, JSON.stringify(p));
     // motion between consecutive frames must drop: compare mean frame-to-frame difference
@@ -238,18 +238,18 @@ print(tot/3)`));
   ["image-to-svg", ["p2b media/flat logo.png"], { colors: "8" }, ([o]) => { const t = readFileSync(o, "utf8"); assert(/^<svg[^>]*viewBox="0 0 \d+ \d+"/.test(t) && (t.match(/<path/g) ?? []).length >= 4, t.slice(0, 200)); }],
   // ---------- Phase 2b: pdf ----------
   ["repair-pdf", ["p2b media/kaputt (damaged).pdf"], {}, ([o], job) => { assert(qpdf(["--check", o]).status === 0 && pages(o) === pages(fx("doc.pdf")) && /fixed/.test(job.notes.join()), job.notes.join()); }],
-  ["optimize-pdf-web", ["doc3.pdf"], {}, ([o]) => { assert(/is linearized/.test(qpdf(["--check-linearization", o]).stdout), "not linearized"); }],
-  ["remove-pdf-metadata", ["p2b media/Bilder & Metadaten.pdf"], {}, ([o]) => { const m = py(`import fitz;d=fitz.open(r'''${o}''');print(d.metadata.get('author'), d.metadata.get('title'), d.get_xml_metadata()=='')`); assert(/^(None|) (None|) True$/.test(m.trim().split(/\r?\n/).pop()), m); }],
+  ["optimize-pdf-web", ["doc3.pdf"], {}, ([o]) => { assert(/no linearization errors/.test(qpdf(["--check-linearization", o]).stdout), "not linearized"); }],
+  ["remove-pdf-metadata", ["p2b media/Bilder & Metadaten.pdf"], {}, ([o]) => { const m = JSON.parse(py(`import fitz,json;d=fitz.open(r'''${o}''');print(json.dumps([d.metadata.get('author') or '', d.metadata.get('title') or '', d.get_xml_metadata()]))`).split(/\r?\n/).pop()); assert(m.every((x) => !x), JSON.stringify(m)); }],
   ["extract-pdf-images", ["p2b media/Bilder & Metadaten.pdf"], { min: 32 }, ([o], job) => {
     const fs = readdirSync(o).sort(); assert(fs.length === 3 && fs.some((f) => f.endsWith(".jpg")) && fs[0].startsWith("page001"), fs.join() + " " + job.notes.join());
     const jpg = join(o, fs.find((f) => f.endsWith(".jpg"))); const e = exifInfo(jpg); assert(e.w === 1600 || e.w === 1200, JSON.stringify(e));
   }],
   // ---------- Phase 2b: files ----------
-  ["file-type", ["p2b media/really a png.jpg", "p2b media/mystery file.bin"], { fix: true }, (outs, job) => { assert(job.texts.length === 2 && /really a \.png/.test(job.texts[0].text) && outs.some((o) => o.endsWith("mystery file.docx")), JSON.stringify(job.texts)); }],
+  ["file-type", ["p2b media/really a png.jpg", "p2b media/mystery file.bin"], { fix: true }, (outs, job) => { assert(job.texts.length === 2 && /really a \.png/.test(job.texts[0].text) && outs.some((o) => /mystery file( \(\d+\))?\.docx$/.test(o)), JSON.stringify(job.texts)); }],
   ["split-file", ["p2b media/big file (3.5 MB).bin"], { size: "custom", custom: 1 }, ([o]) => { const fs = readdirSync(o).sort(); assert(fs.length === 4 && fs[0] === "big file (3.5 MB).bin.001" && statSync(join(o, fs[0])).size === 1048576, fs.join()); }],
   ["convert-archive", ["phase2 & more/Fotos & Dokumente.zip"], { to: "7z" }, ([o]) => { const l = sevenZip(["l", o]).stdout; assert(o.endsWith(".7z") && /notiz ä\.txt/.test(l) && /data\.csv/.test(l), l.slice(-500)); }],
-  ["convert-archive", ["phase2 & more/Fotos & Dokumente.zip"], { to: "tgz" }, ([o]) => { assert(o.endsWith(".tar.gz") && /\.tar/.test(sevenZip(["l", o]).stdout), o); }],
-  ["encrypt-file", ["p2b media/kontakte.json"], { mode: "encrypt", password: "Sehr geheim 1!", confirm: "Sehr geheim 1!" }, ([o]) => { assert(o.endsWith("kontakte.json.7z") && sevenZip(["l", "-pwrong", o]).status !== 0 && sevenZip(["t", "-pSehr geheim 1!", o]).status === 0, o); }],
+  ["convert-archive", ["phase2 & more/Fotos & Dokumente.zip"], { to: "tgz" }, ([o]) => { assert(/\.tar\.gz$/.test(o) && /\.tar/.test(sevenZip(["l", o]).stdout), o); }],
+  ["encrypt-file", ["p2b media/kontakte.json"], { mode: "encrypt", password: "Sehr geheim 1!", confirm: "Sehr geheim 1!" }, ([o]) => { assert(/kontakte\.json( \(\d+\))?\.7z$/.test(o) && sevenZip(["l", "-pwrong", o]).status !== 0 && sevenZip(["t", "-pSehr geheim 1!", o]).status === 0, o); }],
   // ---------- Phase 2b: spreadsheets ----------
   ["spreadsheet-convert", ["p2b media/Einkauf 2 Blätter.xlsx"], { to: "csv", sheets: true }, (outs) => { assert(outs.length === 2, outs.join()); const all = outs.map((o) => readFileSync(o, "utf8")).join("\n"); assert(/Äpfel,3,1.5/.test(all) && /Möhren,1.2/.test(all), all); }],
   ["spreadsheet-convert", ["p2b media/Einkauf 2 Blätter.xlsx"], { to: "json", sheets: true }, ([o]) => { const j = JSON.parse(readFileSync(o, "utf8")); assert(j.Obst?.[0]?.Name === "Äpfel" && j.Obst[0].Preis === 1.5 && j["Gemüse"]?.length === 2, JSON.stringify(j)); }],

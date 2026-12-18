@@ -141,13 +141,16 @@ const videoTools: ToolDef[] = [
       if (!cuts.length) throw new Error("Nothing to split: the video is shorter than one part.");
       const ext = ["mp4", "mov", "mkv", "webm"].includes(extOf(f.name)) && !ctx.opts.exact ? extOf(f.name) : "mp4";
       const dir = await outFolder(ctx, `${stemOf(f.name)}-parts`);
-      const pattern = `${dir}\\${stemOf(f.name).replace(/%/g, "%%")}-part%03d.${ext}`;
-      const times = cuts.map((t) => t.toFixed(3)).join(",");
-      const enc = ctx.opts.exact
-        ? [...x264(20), "-force_key_frames", times, ...(p.hasAudio ? aac("160k") : [])]
-        : ["-c", "copy"];
-      await ctx.ffmpeg(["-i", f.path, "-map", "0:v:0", "-map", "0:a:0?", ...enc, "-f", "segment", "-segment_times", times, "-reset_timestamps", "1",
-        ...(ext === "mp4" || ext === "mov" ? ["-segment_format_options", "movflags=+faststart"] : []), pattern], p.duration);
+      const bounds = [0, ...cuts, p.duration];
+      for (let i = 0; i < bounds.length - 1; i++) {
+        const s = bounds[i], len = bounds[i + 1] - bounds[i];
+        const out = `${dir}\\${stemOf(f.name)}-part${String(i + 1).padStart(3, "0")}.${ext}`;
+        const enc = ctx.opts.exact ? [...x264(20), ...(p.hasAudio ? aac("160k") : [])] : ["-c", "copy", "-avoid_negative_ts", "make_zero"];
+        ctx.status(`Part ${i + 1} of ${bounds.length - 1}…`);
+        await ctx.ffmpeg(["-ss", s.toFixed(3), "-i", f.path, "-t", len.toFixed(3), "-map", "0:v:0", "-map", "0:a:0?", ...enc, ...(ext === "mp4" || ext === "mov" ? faststart : []), out],
+          len, [i / (bounds.length - 1), (i + 1) / (bounds.length - 1)]);
+      }
+      if (!ctx.opts.exact) ctx.note("Fast mode cuts at the nearest keyframe, so parts can be a little longer or shorter.");
       const n = (await listDir(dir)).length;
       ctx.note(`${f.name}: ${n} parts.`);
       ctx.addOutput(dir);
@@ -326,7 +329,14 @@ const videoTools: ToolDef[] = [
       const D = Number(o.seconds);
       const T = o.transition === "none" || files.length < 2 ? 0 : Math.min(1, D / 3);
       const args: string[] = [];
-      files.forEach((f) => args.push("-loop", "1", "-framerate", "30", "-t", (D + T).toFixed(3), "-i", f.path));
+      // decode every photo to an upright PNG first (HEIC/AVIF can't be looped directly; EXIF rotation applied)
+      for (let i = 0; i < files.length; i++) {
+        ctx.status(`Preparing ${files[i].name}…`);
+        const png = await ctx.tmp(`slide-${i}.png`);
+        await ctx.ffmpeg(["-i", files[i].path, "-vf", "scale='min(3840,iw)':'min(3840,ih)':force_original_aspect_ratio=decrease", ...one, "-c:v", "png", png]);
+        args.push("-loop", "1", "-framerate", "30", "-t", (D + T).toFixed(3), "-i", png);
+      }
+      ctx.status("Making the video…");
       const parts: string[] = [];
       files.forEach((_f, i) => {
         const fitted = o.fit === "fill"
@@ -539,7 +549,7 @@ const imageTools: ToolDef[] = [
       const o = ctx.opts;
       if (o.action === "frames") {
         const dir = await outFolder(ctx, `${stemOf(f.name)}-frames`);
-        await ctx.ffmpeg(["-i", f.path, "-vsync", "0", `${dir}\\frame-%04d.png`], p.duration);
+        await ctx.ffmpeg(["-i", f.path, "-fps_mode", "passthrough", `${dir}\\frame-%04d.png`], p.duration);
         ctx.addOutput(dir);
         return;
       }
@@ -1219,7 +1229,7 @@ const docTools: ToolDef[] = [
         }
         if (ext === "xlsx") throw new Error(`${f.name} is already an Excel file.`);
         const out = await ctx.out(`${stemOf(f.name)}.xlsx`);
-        const delim = ext === "tsv" ? "9" : "44,59,9"; // CSV import: auto-ish separators
+        const delim = ext === "tsv" ? "9" : "44";
         await soffice(src, ctx, "xlsx:Calc MS Excel 2007 XML", "xlsx", out, "en-US", ext === "json" || ext === "csv" || ext === "tsv" ? `CSV:${delim},34,76,1` : "");
         ctx.addOutput(out);
         return;
@@ -1231,13 +1241,8 @@ const docTools: ToolDef[] = [
       // token 12 = sheet: -1 exports every sheet as name-SheetName.csv
       const filter = `csv:Text - txt - csv (StarCalc):${sep},34,76,1,,0,false,true,false,false,false,${all ? -1 : 1}`;
       const tmp = await tmpDir(ctx, "sheets");
-      const target = `${tmp}\\${stemOf(f.name)}.csv`;
-      try {
-        await soffice(f, ctx, filter, "csv", target, locale);
-      } catch (e) {
-        // soffice() moves the single csv; with all sheets LibreOffice makes several files, handled below
-        if (!all) throw e;
-      }
+      // "\\*" = move every CSV LibreOffice writes (one per sheet) into tmp
+      await soffice(f, ctx, filter, "csv", `${tmp}\\*`, locale);
       const made = (await listDir(tmp)).filter((e) => !e.is_dir && extOf(e.name) === "csv");
       if (!made.length) throw new Error("LibreOffice could not read this spreadsheet.");
       if (to === "json") {

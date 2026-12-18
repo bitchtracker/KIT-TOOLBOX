@@ -68,10 +68,10 @@
   function formatArgs(o: Record<string, any>): string[] {
     if (mode === "subs") {
       const langs = String(o.langs || "en").replace(/\s+/g, "").split(",").filter(Boolean).map((l) => (l === "all" ? "all,-live_chat" : `${l}.*,${l}`)).join(",");
-      return ["--skip-download", "--write-subs", ...(o.auto ? ["--write-auto-subs"] : []), "--sub-langs", langs,
+      return ["--skip-download", "--force-overwrites", "--write-subs", ...(o.auto ? ["--write-auto-subs"] : []), "--sub-langs", langs,
         "--sub-format", "vtt/srt/best", ...(o.sformat === "srt" ? ["--convert-subs", "srt"] : o.sformat === "vtt" ? ["--convert-subs", "vtt"] : [])];
     }
-    if (mode === "thumb") return ["--skip-download", "--write-thumbnail", ...(o.tformat === "orig" ? [] : ["--convert-thumbnails", o.tformat])];
+    if (mode === "thumb") return ["--skip-download", "--force-overwrites", "--write-thumbnail", ...(o.tformat === "orig" ? [] : ["--convert-thumbnails", o.tformat])];
     if (o.quality === "audio") {
       if (o.aformat === "mp3") return ["-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "0"];
       if (o.aformat === "m4a") return ["-f", "ba[ext=m4a]/ba/b", "-x", "--audio-format", "m4a"];
@@ -101,6 +101,7 @@
           const outputs: string[] = [];
           let lastErr = "";
           const before = new Set((await listDir(ctx.outDir).catch(() => [])).map((e) => e.name));
+          const started = Date.now() - 2000;
           const r = await ctx.exec("yt-dlp", [
             "--newline", "--no-colors", "--ignore-config", "--no-mtime", "--progress",
             "--ffmpeg-location", bin, "-P", ctx.outDir, "-o", "%(title).150B [%(id)s].%(ext)s",
@@ -118,7 +119,7 @@
           if (mode !== "video") {
             // subtitles/thumbnails aren't reported by --print after_move: find the new files instead
             for (const e of await listDir(ctx.outDir)) {
-              if (e.is_dir || before.has(e.name) || /\.(part|ytdl|temp)$/i.test(e.name)) continue;
+              if (e.is_dir || (before.has(e.name) && e.modified < started) || /\.(part|ytdl|temp)$/i.test(e.name)) continue;
               if (mode === "subs" && opts.sformat === "txt" && /\.vtt$/i.test(e.name)) {
                 const txt = e.path.replace(/\.vtt$/i, ".txt");
                 await writeText(txt, vttToTranscript(await readText(e.path)));

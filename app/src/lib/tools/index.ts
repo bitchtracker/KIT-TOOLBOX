@@ -7,6 +7,16 @@ import { mediaTools2 } from "./media2";
 import { docTools } from "./docs";
 import { p2bTools } from "./p2b";
 import TagEditorTool from "../../components/tools/TagEditorTool.svelte";
+import TextLinesTool from "../../components/tools/TextLinesTool.svelte";
+import ExtractorTool from "../../components/tools/ExtractorTool.svelte";
+import NumberBaseTool from "../../components/tools/NumberBaseTool.svelte";
+import CronTool from "../../components/tools/CronTool.svelte";
+import CidrTool from "../../components/tools/CidrTool.svelte";
+import DataConvertTool from "../../components/tools/DataConvertTool.svelte";
+import CodeFormatTool from "../../components/tools/CodeFormatTool.svelte";
+import ColorToolsTool from "../../components/tools/ColorToolsTool.svelte";
+import ExifViewerTool from "../../components/tools/ExifViewerTool.svelte";
+import SqliteViewerTool from "../../components/tools/SqliteViewerTool.svelte";
 import WordCounterTool from "../../components/tools/WordCounterTool.svelte";
 import CaseTool from "../../components/tools/CaseTool.svelte";
 import JwtTool from "../../components/tools/JwtTool.svelte";
@@ -82,6 +92,16 @@ const customTools: ToolDef[] = [
   { id: "youtube-subtitles", name: "YouTube Subtitles", desc: "Save subtitles or a clean transcript of YouTube (and other) videos", cat: "Video", icon: "text", kind: "custom", component: DownloadTool, keywords: "youtube subtitles captions transcript srt vtt text download auto-generated" },
   { id: "youtube-thumbnail", name: "YouTube Thumbnail", desc: "Save a video's thumbnail picture in full size", cat: "Video", icon: "Images", kind: "custom", component: DownloadTool, keywords: "youtube thumbnail cover picture image download maxres" },
   { id: "tag-editor", name: "Tag Editor", desc: "Edit song titles, artists, albums and cover art", cat: "Audio", icon: "music", kind: "custom", component: TagEditorTool, acceptsDrop: true, keywords: "tags id3 metadata mp3 artist album title cover art genre year flac m4a mp3tag" },
+  { id: "text-lines", name: "Text Lines", desc: "Sort, dedupe, trim, number, join or filter lines of text", cat: "Developer", icon: "list", kind: "custom", component: TextLinesTool, keywords: "lines sort unique dedupe duplicates trim shuffle reverse prefix suffix join split filter replace" },
+  { id: "extractor", name: "Extractor", desc: "Pull emails, URLs, IPs, phones, dates and more out of any text", cat: "Developer", icon: "search", kind: "custom", component: ExtractorTool, keywords: "extract email url link ip ipv6 phone hashtag mention number date color mac credit card scrape" },
+  { id: "number-base", name: "Number Base Converter", desc: "Binary, octal, decimal, hex, any base, two's complement, Roman numerals", cat: "Developer", icon: "numbers", kind: "custom", component: NumberBaseTool, keywords: "binary hex octal decimal base radix convert twos complement bits bytes roman ascii utf8" },
+  { id: "cron-explainer", name: "Cron Explainer", desc: "Turn cron expressions into plain words and show the next runs", cat: "Developer", icon: "clock", kind: "custom", component: CronTool, keywords: "cron crontab schedule job next run explain expression" },
+  { id: "cidr-calculator", name: "Subnet Calculator", desc: "CIDR, netmask, host range and subnet splitting for IPv4 and IPv6", cat: "Developer", icon: "globe", kind: "custom", component: CidrTool, keywords: "cidr subnet netmask ip ipv4 ipv6 network broadcast wildcard range calculator" },
+  { id: "data-converter", name: "Data Converter", desc: "Convert between JSON, YAML, XML and TOML", cat: "Developer", icon: "convert", kind: "custom", component: DataConvertTool, keywords: "json yaml yml xml toml convert config transform data serialize" },
+  { id: "code-formatter", name: "Code Formatter / Minifier", desc: "Beautify or minify JS, TS, JSON, HTML, CSS, XML, YAML, Markdown and SQL", cat: "Developer", icon: "braces", kind: "custom", component: CodeFormatTool, keywords: "format beautify prettify minify uglify prettier terser javascript typescript json html css scss less xml yaml markdown sql indent" },
+  { id: "color-tools", name: "Color Tools", desc: "Convert colors, check contrast, build palettes and gradients", cat: "Developer", icon: "Images", kind: "custom", component: ColorToolsTool, keywords: "color colour hex rgb hsl hwb oklch oklab lab cmyk contrast wcag apca palette tint shade harmony gradient css" },
+  { id: "exif-viewer", name: "EXIF / Metadata Viewer", desc: "See camera, lens, date, GPS location and all EXIF, IPTC, XMP and ICC tags of a photo", cat: "Images", icon: "info", kind: "custom", component: ExifViewerTool, acceptsDrop: true, keywords: "exif metadata gps location camera lens iptc xmp icc photo info heic tags viewer privacy" },
+  { id: "sqlite-viewer", name: "SQLite Viewer", desc: "Browse tables, schema and run read-only queries on SQLite database files", cat: "Developer", icon: "table", kind: "custom", component: SqliteViewerTool, acceptsDrop: true, keywords: "sqlite sqlite3 db database sql query table schema viewer browser csv export read-only" },
   { id: "coordinate-picker", name: "Coordinate Picker", desc: "Click a map to get coordinates, or look up a place (online)", cat: "Developer", icon: "globe", kind: "custom", component: CoordinateTool, keywords: "gps coordinates latitude longitude map location openstreetmap geocode address" },
 ];
 
@@ -111,7 +131,16 @@ export function fuzzy(query: string, t: ToolDef) {
   if (name.includes(q)) return 80;
   const hay = `${name} ${t.desc.toLowerCase()} ${t.keywords ?? ""} ${t.cat.toLowerCase()}`;
   if (q.split(/\s+/).every((w) => hay.includes(w))) return 60;
-  let i = 0;
-  for (const ch of name) if (ch === q[i]) i++;
-  return i === q.length ? 30 : -1;
+  // subsequence match: prefer matches that start at the beginning of the name and are compact
+  let i = 0, first = -1, last = -1;
+  for (let k = 0; k < name.length && i < q.length; k++) {
+    if (name[k] === q[i]) {
+      if (first < 0) first = k;
+      last = k;
+      i++;
+    }
+  }
+  if (i < q.length) return -1;
+  const span = last - first + 1 - q.length; // letters skipped in between
+  return 30 + (first === 0 ? 5 : 0) + Math.max(0, 5 - span) * 0.5;
 }

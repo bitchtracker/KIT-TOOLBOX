@@ -29,9 +29,11 @@ export async function soffice(f: InFile, ctx: RunCtx, filter: string, outExt: st
   const profileUrl = "file:///" + encodeURI(profile).replace(/#/g, "%23");
   ctx.status(`Converting ${f.name} with LibreOffice…`);
   const r = await ctx.exec("soffice", [`-env:UserInstallation=${profileUrl}`, "--headless", "--norestore", "--nolockcheck", ...(infilter ? [`--infilter=${infilter}`] : []), "--convert-to", filter, "--outdir", tmpDir, f.path]);
-  const made = (await listDir(tmpDir)).find((e) => !e.is_dir && extOf(e.name) === outExt);
-  if (!made) throw new Error(lastLines(r.stderr) || lastLines(r.stdout) || "LibreOffice could not convert this file.");
-  await movePath(made.path, outPath);
+  const all = (await listDir(tmpDir)).filter((e) => !e.is_dir && extOf(e.name) === outExt);
+  if (!all.length) throw new Error(lastLines(r.stderr) || lastLines(r.stdout) || "LibreOffice could not convert this file.");
+  if (outPath.endsWith("\\*")) {
+    for (const m of all) await movePath(m.path, `${outPath.slice(0, -2)}\\${m.name}`);
+  } else await movePath(all[0].path, outPath);
 }
 
 const TARGETS: Record<string, { label: string; ext: string; filter: string; kinds: string[]; locale?: string }> = {
