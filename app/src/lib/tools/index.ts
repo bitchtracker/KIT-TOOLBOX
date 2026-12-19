@@ -50,6 +50,22 @@ import UrlTool from "../../components/tools/UrlTool.svelte";
 import UuidTool from "../../components/tools/UuidTool.svelte";
 import QrTool from "../../components/tools/QrTool.svelte";
 import SongIdTool from "../../components/tools/SongIdTool.svelte";
+import KeepAwakeTool from "../../components/tools/system/KeepAwakeTool.svelte";
+import PresentationTool from "../../components/tools/system/PresentationTool.svelte";
+import CleanKeyboardTool from "../../components/tools/system/CleanKeyboardTool.svelte";
+import DeadPixelTool from "../../components/tools/system/DeadPixelTool.svelte";
+import WifiTool from "../../components/tools/system/WifiTool.svelte";
+import StorageTool from "../../components/tools/system/StorageTool.svelte";
+import DiskSpeedTool from "../../components/tools/system/DiskSpeedTool.svelte";
+import NetSpeedTool from "../../components/tools/system/NetSpeedTool.svelte";
+import ClipboardTool from "../../components/tools/system/ClipboardTool.svelte";
+import StartupTool from "../../components/tools/system/StartupTool.svelte";
+import EjectTool from "../../components/tools/system/EjectTool.svelte";
+import UninstallTool from "../../components/tools/system/UninstallTool.svelte";
+import UnblockTool from "../../components/tools/system/UnblockTool.svelte";
+import TweaksTool from "../../components/tools/system/TweaksTool.svelte";
+import DisplayTool from "../../components/tools/system/DisplayTool.svelte";
+import MouseTool from "../../components/tools/system/MouseTool.svelte";
 import { CATEGORIES, type ToolDef } from "../types";
 
 const customTools: ToolDef[] = [
@@ -105,6 +121,23 @@ const customTools: ToolDef[] = [
   { id: "exif-viewer", name: "Metadata Viewer & Editor", desc: "Read and edit every EXIF, XMP, IPTC, GPS, ICC, MakerNote and AI-prompt tag with ExifTool", cat: "Images", icon: "info", kind: "custom", component: MetadataTool, acceptsDrop: true, keywords: "exif exiftool metadata edit editor gps location camera lens iptc xmp icc makernotes png text ai prompt stable diffusion parameters photo info heic raw tags viewer privacy remove" },
   { id: "sqlite-viewer", name: "SQLite Viewer", desc: "Browse tables, schema and run read-only queries on SQLite database files", cat: "Developer", icon: "table", kind: "custom", component: SqliteViewerTool, acceptsDrop: true, keywords: "sqlite sqlite3 db database sql query table schema viewer browser csv export read-only" },
   { id: "coordinate-picker", name: "Coordinate Picker", desc: "Click a map to get coordinates, or look up a place (online)", cat: "Developer", icon: "globe", kind: "custom", component: CoordinateTool, keywords: "gps coordinates latitude longitude map location openstreetmap geocode address" },
+  // Phase 3: Windows system utilities
+  { id: "keep-awake", name: "Keep Awake", desc: "Stop the PC and screen from sleeping for a while, or until you switch it off", cat: "System", icon: "clock", kind: "custom", component: KeepAwakeTool, keywords: "keep awake prevent sleep screen off presentation caffeine stay on power" },
+  { id: "presentation-mode", name: "Presentation Mode", desc: "Keep awake, hide desktop icons and mute notifications while you present", cat: "System", icon: "play", kind: "custom", component: PresentationTool, keywords: "presentation focus do not disturb hide icons mute notifications demo screen share meeting" },
+  { id: "clean-keyboard", name: "Clean Keyboard", desc: "Lock the keyboard and mouse for a few seconds while you wipe them", cat: "System", icon: "lock", kind: "custom", component: CleanKeyboardTool, keywords: "lock keyboard mouse disable input wipe clean keyboard baby cat lock screen" },
+  { id: "dead-pixel-test", name: "Dead Pixel Test", desc: "Full-screen solid colours to find dead or stuck pixels, per monitor", cat: "System", icon: "Images", kind: "custom", component: DeadPixelTool, keywords: "dead pixel stuck pixel test monitor screen colour red green blue white black" },
+  { id: "wifi-passwords", name: "Wi-Fi Passwords + QR", desc: "Show saved Wi-Fi passwords and make a code phones can scan to join", cat: "System", icon: "qr", kind: "custom", component: WifiTool, keywords: "wifi wi-fi password key ssid network qr code share join wlan wireless saved" },
+  { id: "storage-explorer", name: "Storage Explorer", desc: "See which folders use the most space, drill down and free space", cat: "System", icon: "folder", kind: "custom", component: StorageTool, keywords: "disk space storage treemap sunburst folder size largest biggest clean up drive full free space" },
+  { id: "disk-speed-test", name: "Disk Speed Test", desc: "Measure a drive's read and write speed, sequential and random", cat: "System", icon: "speed", kind: "custom", component: DiskSpeedTool, keywords: "disk ssd hdd speed benchmark read write iops sequential random mb/s drive performance" },
+  { id: "network-speed-test", name: "Network Speed Test", desc: "Measure ping, download and upload speed (online, via Cloudflare)", cat: "System", icon: "globe", kind: "custom", component: NetSpeedTool, keywords: "internet speed test bandwidth ping download upload mbps cloudflare online wifi connection" },
+  { id: "clipboard-history", name: "Clipboard History", desc: "Recent copied text and images with search, pin and copy again (local only)", cat: "System", icon: "copy", kind: "custom", component: ClipboardTool, keywords: "clipboard history copy paste text image recent pin clipboard manager" },
+  { id: "startup-items", name: "Startup Items", desc: "See what starts with Windows and disable or enable it safely", cat: "System", icon: "play", kind: "custom", component: StartupTool, keywords: "startup autorun boot logon run keys startup folder scheduled task disable enable autostart" },
+  { id: "eject-drives", name: "Eject All Drives", desc: "Safely eject USB sticks, memory cards and external drives", cat: "System", icon: "upload", kind: "custom", component: EjectTool, keywords: "eject usb safely remove external drive remove hardware unplug memory card" },
+  { id: "uninstall-app", name: "Uninstall App", desc: "List installed programs, start their uninstaller and find leftovers", cat: "System", icon: "x", kind: "custom", component: UninstallTool, keywords: "uninstall remove program app leftover appdata clean up registry software" },
+  { id: "unblock-file", name: "Unblock Downloaded File", desc: "Remove the “downloaded from the internet” mark and see where files came from", cat: "System", icon: "unlock", kind: "custom", component: UnblockTool, acceptsDrop: true, keywords: "unblock zone identifier mark of the web motw smart screen protected view downloaded blocked" },
+  { id: "windows-tweaks", name: "Windows Tweaks", desc: "Reversible toggles for file extensions, hidden files, classic menu and more", cat: "System", icon: "Settings", kind: "custom", component: TweaksTool, keywords: "tweaks settings file extensions hidden files classic context menu clock seconds widgets explorer registry" },
+  { id: "display-control", name: "Display Control (DDC/CI)", desc: "Set the brightness and contrast of external monitors", cat: "System", icon: "monitor", kind: "custom", component: DisplayTool, keywords: "monitor brightness contrast ddc ddc/ci display external screen backlight" },
+  { id: "mouse-settings", name: "Mouse Settings", desc: "Pointer speed, acceleration, scroll lines and button swap", cat: "System", icon: "Settings", kind: "custom", component: MouseTool, keywords: "mouse pointer speed acceleration enhance precision scroll lines wheel swap buttons left handed" },
 ];
 
 const ALL: ToolDef[] = [...videoTools, ...mediaTools2.filter((t) => t.cat === "Video"), ...audioTools, ...imageTools, ...mediaTools2.filter((t) => t.cat !== "Video"), ...pdfTools, ...docTools, ...fileTools, ...p2bTools, ...customTools];

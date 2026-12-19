@@ -3,9 +3,11 @@
 Free, offline file tools for Windows. It's a clean-room rebuild of the *functionality* of
 "Toolbox for Windows": none of its code, assets or branding are used. See `../PLAN.md` for the roadmap.
 
-## Status: Phase 1, 2, 2b, the Changes round and the improvements round done (128 tools)
+## Status: Phase 1, 2, 2b, the Changes round, the improvements round and Phase 3 done (144 tools) — version 0.8.0
 
-Counts as shown in the app's sidebar (128 in total). Phase 2 tools are **bold**, Phase 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★.
+Version 0.8.0 = round 8 (Phase 3). The app's version counts finished rounds: one minor version per round (see `../PLAN.md`).
+
+Counts as shown in the app's sidebar (144 in total). Phase 2 tools are **bold**, Phase 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Phase 3 tools are marked ◆.
 
 | Category | Tools |
 |---|---|
@@ -16,10 +18,12 @@ Counts as shown in the app's sidebar (128 in total). Phase 2 tools are **bold**,
 | Documents (7) | **Office→PDF, Convert Documents, Markdown→PDF, Web Page→PDF, Word Counter, Case Converter**, *Excel ⇄ CSV/JSON* |
 | Files (12) | Hash Files, QR Code, **Zip Files, Unzip Files, Batch Rename, Find Duplicates, Organize Folder**, *File Type Detector, Split File, Join Files, Archive Converter, Encrypt Files* |
 | Developer (23) | JSON Formatter, Base64, UUID Generator, URL Encode/Decode, **JWT Decoder, Timestamp, Compare Text, Regex Tester, Clean Links, Unicode Inspector, Lorem Ipsum, Password Generator, CSV⇄JSON, Coordinate Picker**, *Text Lines, Extractor, Number Base, Cron Explainer, Subnet Calculator, Data Converter (JSON/YAML/XML/TOML), Code Formatter/Minifier, Color Tools, SQLite Viewer* |
+| System (16) | ◆ Keep Awake, ◆ Presentation Mode, ◆ Clean Keyboard, ◆ Dead Pixel Test, ◆ Wi-Fi Passwords + QR, ◆ Storage Explorer, ◆ Disk Speed Test, ◆ Network Speed Test (online), ◆ Clipboard History, ◆ Startup Items, ◆ Eject All Drives, ◆ Uninstall App, ◆ Unblock Downloaded File, ◆ Windows Tweaks, ◆ Display Control (DDC/CI), ◆ Mouse Settings |
 
 Rules every tool follows:
 - **Originals are never modified** unless you switch on an explicit overwrite option (Metadata Viewer & Editor, Bulk Remove Metadata; both keep ExifTool's `NAME.ext_original` backup). Results go to `Downloads\Kit\YYYY-MM-DD\`, and existing files are never overwritten (`name (2).ext`).
-- **Everything runs locally.** Only Download Video, Web Page→PDF, Coordinate Picker (map + place search), **Song Identifier** (only when you click *Identify Song*; it sends an audio fingerprint, see below) and "Update yt-dlp" go online.
+- **Everything runs locally.** Only Download Video, Web Page→PDF, Coordinate Picker (map + place search), **Song Identifier** (only when you click *Identify Song*; it sends an audio fingerprint, see below), **Network Speed Test** (marked ONLINE in its UI; only when you start it; talks to speed.cloudflare.com) and "Update yt-dlp" go online.
+- **System tools that change something** (Presentation Mode, Windows Tweaks, Mouse Settings, Display Control, Startup Items) read the original first and can put it back: Presentation Mode restores on exit/crash, Tweaks keep an Undo per switch, Startup Items are moved (never deleted) into Kit's own backup key or a `KitDisabled` folder, and everything else goes through the Recycle Bin (or a review folder when it is off). Nothing changes until you click.
 - **Tools that change files in place** (Batch Rename, Organize Folder) show a preview first and can be undone. Find Duplicates deletes to the Recycle Bin, or, if the Recycle Bin is turned off for that drive, moves files to `Removed duplicates` for review instead.
 - Redact PDF really removes content: pages with redactions become images with the areas painted black; metadata is dropped.
 - Redact Image offers **Censor**, **Pixelate** and **Blur** (the separate "Black box" option was removed; Censor is preselected). **Blur** is a real Gaussian blur of the pixels inside the area only (no grey overlay); **Censor** fills the area with the dominant colour just outside it. All of them are burned in before export, and the saved image has no metadata.
@@ -50,6 +54,27 @@ Audio category, tool id `song-identifier`. Drop or choose an audio file (MP3, WA
 - **Risks / limits:** the endpoint is not an official, documented API; Shazam may change or block it at any time (then the tool shows "service unavailable"/"refused" and needs an update). Shazam rate-limits bursts (a 429 page appeared after roughly 20–25 requests within a couple of minutes during testing; the exact limit is not published). Its catalogue sometimes returns a re-upload or cover instead of the original (heavily reused production music is the typical case); trying another section helps.
 - **Alternatives evaluated:** AudD (works without a token for a few requests/day, then needs a paid token; returned re-uploads for both CC test songs where Shazam was right), ACRCloud (needs an account + access key/secret, i.e. credentials in the app; free trial, then paid), AcoustID/Chromaprint (free per-app key, but matches whole-file fingerprints from `fpcalc`, unsuited to short or partial clips), RapidAPI Shazam wrappers (per-user key, paid tiers). None meets "free, no per-user account/key" as well as the direct Shazam endpoint.
 
+## Phase 3: System utilities (round 8, version 0.8.0)
+A new **System** category with 16 Windows tools. Everything is implemented natively in Rust (`src-tauri/src/system.rs`, `storage.rs`, `netspeed.rs`, `clipboard.rs`) with the `windows` crate — no extra engines, no npm packages for this phase.
+- **Keep Awake** (`keep-awake`): keeps the PC (and optionally the screen) awake for 15/30/60/120 minutes, a custom time or until you switch it off. A ticker thread calls `SetThreadExecutionState` every second; a countdown shows what's left; stopping restores Windows' normal power settings. Presentation Mode shows as active too.
+- **Presentation Mode** (`presentation-mode`): keeps PC + screen awake, hides desktop icons (`HideIcons`) and mutes notifications (`NOC_GLOBAL_SETTING_TOASTS_ENABLED = 0`). The original values are written to `%APPDATA%\Kit\presentation.json` *before* changing anything; the icons/view are hidden/shown live and the values are restored when you turn it off, when Kit exits, or on the next start after a crash.
+- **Clean Keyboard** (`clean-keyboard`): locks keyboard and mouse with low-level hooks (`WH_KEYBOARD_LL` / `WH_MOUSE_LL`) for a chosen time (default 15 s; 1 s – 1 h). Hold **Esc** for 2 s to unlock early; Ctrl+Alt+Del still opens the secure desktop as an emergency way out. The timer is enforced by a watchdog thread.
+- **Dead Pixel Test** (`dead-pixel-test`): opens a borderless full-screen window (`index.html?pixel=1`, works per monitor with `set_fullscreen_on_monitor`) in solid colours (red, green, blue, white, black, cyan, magenta, yellow, grey, gradient); click / → / Space next, ← back, Esc closes.
+- **Wi-Fi Passwords + QR** (`wifi-passwords`): reads saved WLAN profiles with `WlanGetProfile(..., WLAN_PROFILE_GET_PLAINTEXT_KEY)` (works in any Windows language, not the localised `netsh` text), shows SSID, security, adapter and the password (masked until Show, Copy password), and builds a `WIFI:T:…;S:…;P:…;;` QR code with the bundled `qrcode` package; QR can be saved as SVG or copied; the password in the QR is pointed out.
+- **Storage Explorer** (`storage-explorer`): parallel folder scan in Rust (up to 8 threads, reparse points skipped, progress events, cancel, up to 2 M records). Shows a squarified treemap + sortable list with sizes and shares, breadcrumb drill-down, Open in Explorer, and Delete → Recycle Bin (asks; warns when the Recycle Bin is off for that drive — then deletion is permanent). `dir_size` is reused by Uninstall App.
+- **Disk Speed Test** (`disk-speed-test`): unbuffered I/O (`FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH`, 64 K-aligned buffers via `VirtualAlloc`) on a temporary file in the chosen drive's root (temp file always deleted): sequential write/read MB/s (32 MB – 1 GB) and 2000 random 4 KB writes/reads (IOPS), live progress + cancel. Refuses when free space is too low.
+- **Network Speed Test** (`network-speed-test`): the one **online** System tool, marked **ONLINE** in its UI. Ping (warm-up + 5 samples → min/avg/jitter), download (5–50 MB) and upload (1 MB) against `speed.cloudflare.com` over `Windows.Web.Http` (no cookies/cache, 60 s timeouts, cancel). Hosts are fixed; a debug-only test hook can point it at a local server (used by the tests for request size, timeout and unreachable cases).
+- **Clipboard History** (`clipboard-history`): opt-in; while on, a polling watcher (`GetClipboardSequenceNumber`, 400 ms) stores copied text and images (DIB → PNG) locally in `%APPDATA%\Kit\clipboard\history.json` (+ PNG files), last 100 unpinned + pinned. Search, pin, copy again (text or image → clipboard), delete, clear unpinned. Entries record which program copied them. Kit's own "copy again" is not re-captured. No history is collected while the switch is off.
+- **Startup Items** (`startup-items`): reads HKCU/HKLM/WOW6432 Run keys, both Startup folders and logon/boot tasks from Task Scheduler (COM `ITaskService`; `\Microsoft\…` tasks skipped). Disabling a user registry item moves it to `HKCU\Software\Kit\StartupBackup`; re-enabling moves it back. Startup-folder files move into a `KitDisabled` subfolder. Tasks are toggled with `schtasks /Change /ENABLE|/DISABLE`. Machine-wide items need administrator rights and say so.
+- **Eject All Drives** (`eject-drives`): lists removable drives (and fixed drives on a USB/SD bus, never the Windows drive) via volume → disk extents → `STORAGE_DEVICE_PROPERTY` bus type, then ejects the device node with `CM_Request_Device_EjectW` after confirmation (`eject_list` / `eject_drive`).
+- **Uninstall App** (`uninstall-app`): lists the registry Uninstall keys (HKLM 64-bit + WOW6432Node + HKCU, skipping SystemComponent/ParentKeyName), with search; "Uninstall…" re-reads the registry's `UninstallString` in Rust and starts it via `cmd /C` (Kit never deletes program files). "Leftovers" lists top-level folders in AppData (Roaming/Local/LocalLow), ProgramData and Program Files whose name matches the app (`findLeftoverCandidates`, pure TS, unit-tested); you confirm each folder; it goes to the Recycle Bin.
+- **Unblock Downloaded File** (`unblock-file`): drop files/folders or pick them; lists every `:Zone.Identifier` stream found, shows the zone and the `HostUrl`/`ReferrerUrl` from it, and removes the stream with `DeleteFileW` after confirmation (file contents untouched).
+- **Windows Tweaks** (`windows-tweaks`): 6 curated switches — file extensions, hidden files, classic right-click menu, seconds in the taskbar clock, "End task" in the taskbar menu, hide Widgets. Each remembers the original registry value the first time you flip it; Undo puts back exactly that (or removes the value if there was none). "Restart Explorer" button (with confirmation) for changes Explorer picks up only then.
+- **Display Control (DDC/CI)** (`display-control`): `EnumDisplayMonitors` → `GetPhysicalMonitorsFromHMONITOR` → `GetVCPFeatureAndVCPFeatureReply` / `SetVCPFeature` for brightness (VCP 0x10) and contrast (0x12); sliders per monitor with range from the monitor itself (current/max). Monitors without DDC/CI are listed with an explanation.
+- **Mouse Settings** (`mouse-settings`): pointer speed (1–20), Enhance pointer precision (acceleration thresholds, previous values remembered when switched off), scroll lines per wheel notch (incl. "one whole screen"), swap primary/secondary buttons — via `SystemParametersInfoW` (SPI_GET/SETMOUSESPEED, SPI_GET/SETMOUSE, SPI_GET/SETWHEELSCROLLLINES, SPI_SETMOUSEBUTTONSWAP; the swap state is read from `HKCU\Control Panel\Mouse\SwapMouseButtons`). Reset to defaults button.
+- **Tests:** `scripts/unit/system.test.ts` (79 checks: Wi-Fi XML/QR escaping, zone parsing, formatting, squarify layout, leftover matching, startup sorting), `scripts/system-test.mjs` (21 checks through the real webview: every tool opens cleanly; each state change is applied → verified (incl. registry) → restored; local + real Cloudflare speed tests; clipboard capture verified against PowerShell's clipboard; Startup Items tested with a temporary Run value). Rust unit tests for storage tree/pattern, clipboard DIB, registry round-trip, netspeed base.
+- **Verified manually:** none — Eject All Drives only has its list tested here (no removable drive was attached; ejection itself was not exercised), and Uninstall App's "Uninstall…" button was not run in the automated test (it would launch a real uninstaller).
+
 ## Stack
 Tauri 2 (Rust) + Svelte 5. The engines are bundled in `src-tauri/bin` (free/open source): FFmpeg 9.1 (GPL build), qpdf 12.4, yt-dlp, 7-Zip 26.06, ExifTool 13.69 (Perl Artistic/GPL; its `exiftool_files/` folder includes the Strawberry Perl runtime and its licences), and an RNNoise speech model (public-domain weights) for Smart noise reduction. `scripts/fetch-engines.sh` downloads all of them and verifies checksums where upstream publishes them.
 HTML/Markdown/web pages are printed to PDF with WebView2's own engine (`ICoreWebView2_7::PrintToPdf` in a hidden, permission-less window). Office files use the installed LibreOffice (private profile per run).
@@ -75,7 +100,8 @@ node scripts/p2c-test.mjs [name]        # 6 checks: screenshot, screen/audio rec
 node scripts/reveal-test.mjs            # 6 Show in folder / Open folder checks with awkward file names
 node scripts/e2e-p2b.mjs                # Phase 2b engine tools only (subset of e2e.mjs)
 node scripts/p2b-ui-test.mjs            # 13 Phase 2b interactive tools through the UI (YouTube checks need internet)
-node scripts/open-all-tools.mjs         # opens all 128 tools; fails on any console error (catches broken mounts)
+node scripts/open-all-tools.mjs         # opens all 144 tools; fails on any console error (catches broken mounts)
+node scripts/system-test.mjs            # 21 Phase 3 system checks (change → verify → restore; needs internet for the Cloudflare part)
 node scripts/changes-test.mjs           # 12 Changes-round checks: Base64/URL, Organize Folder, watermark preview, annotate/redact, ExifTool
 node scripts/bulk-metadata-test.mjs     # 8 Bulk Remove Metadata checks: presets All/Standard/AI Only on JPEG/PNG/WebP/TIFF/HEIC + corrupt file,
                                         #   overwrite + backup, cancel, leftovers; verified with the ExifTool CLI and PIL
@@ -84,8 +110,8 @@ node scripts/song-id-test.mjs           # 25 Song Identifier checks; 10 REAL Sha
                                         #   429/503/403/garbage/timeout/unreachable/cancel and the exact request payload (needs internet)
 node scripts/changes-shots.mjs          # review screenshots → test/shots/changes/ (no screen capture)
 for t in scripts/unit/*.test.ts; do node $t; done   # pure-logic unit tests: batch-a 53, batch-b 120, batch-c 136, changes 151,
-                                        #   metastrip 163, p2b-media 16, songid 122
-(cd src-tauri && cargo test --lib)      # Rust unit tests (1)
+                                        #   metastrip 163, p2b-media 16, songid 122, system 79
+(cd src-tauri && cargo test --lib)      # Rust unit tests (8: songid hosts, storage tree/pattern, clipboard DIB checks, netspeed base, registry round-trip)
 python scripts/make-fixtures-p2b-media.py   # Phase 2b fixtures
 python scripts/make-fixtures-p2.py && python scripts/make-fixtures-p2b.py   # Phase 2 fixtures
 ```
@@ -94,10 +120,11 @@ Test output goes to `test/out` (git-ignored); your real output-folder setting is
 
 ## Build the installer
 ```bash
-npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.1.0_x64-setup.exe (≈93 MiB)
+npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.8.0_x64-setup.exe (≈93 MiB)
 # smoke-test the release exe (no dev hooks): start it with CDP, then
 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 src-tauri/target/release/kit.exe &
 node scripts/release-smoke.mjs       # engines, a real conversion, print-to-PDF, ExifTool 13.69 read/write + Metadata Viewer UI,
-                                     #   128 tools + sidebar counts, Song Identifier / Bulk Remove Metadata / Annotate Screenshot open
-                                     #   without console errors, bin/exiftool.exe + exiftool_files/exiftool.pl bundled; restores settings
+                                     #   144 tools + sidebar counts (System 16), version 0.8.0 (settings + installer + app getVersion),
+                                     #   Song Identifier / Bulk Remove Metadata / Annotate Screenshot / system tools open without
+                                     #   console errors, bin/exiftool.exe + exiftool_files/exiftool.pl bundled; restores settings
 ```

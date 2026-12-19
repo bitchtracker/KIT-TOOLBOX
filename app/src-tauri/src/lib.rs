@@ -9,6 +9,10 @@ mod extra;
 mod pdfimg;
 mod exiftool;
 mod songid;
+mod storage;
+mod netspeed;
+mod clipboard;
+mod system;
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -538,11 +542,15 @@ pub fn run() {
         });
     }
 
+    system::spawn_keepawake_ticker();
+    system::recover_presentation();
+    clipboard::spawn_watcher();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Arc::new(Procs::default()))
         .manage(Awake(awake))
         .manage(Arc::new(songid::SongId::default()))
+        .manage(Arc::new(netspeed::NetSpeed::default()))
         .invoke_handler(tauri::generate_handler![
             run_process,
             run_capture,
@@ -589,7 +597,59 @@ pub fn run() {
             songid::songid_lookup,
             songid::songid_open,
             songid::songid_cancel,
+            storage::storage_scan,
+            storage::storage_cancel,
+            storage::dir_size,
+            storage::disk_list,
+            storage::disk_speed_test,
+            storage::disk_speed_cancel,
+            netspeed::netspeed_ping,
+            netspeed::netspeed_download,
+            netspeed::netspeed_upload,
+            netspeed::netspeed_cancel,
+            clipboard::clipboard_enable,
+            clipboard::clipboard_status,
+            clipboard::clipboard_list,
+            clipboard::clipboard_copy,
+            clipboard::clipboard_copy_text,
+            clipboard::clipboard_image,
+            clipboard::clipboard_pin,
+            clipboard::clipboard_delete,
+            clipboard::clipboard_clear,
+            system::keep_awake_set,
+            system::keep_awake_status,
+            system::presentation_set,
+            system::presentation_status,
+            system::keyboard_lock_start,
+            system::keyboard_lock_stop,
+            system::keyboard_lock_status,
+            system::pixel_test_open,
+            system::pixel_test_close,
+            system::wifi_profiles,
+            system::tweaks_list,
+            system::tweaks_set,
+            system::tweaks_undo,
+            system::explorer_restart,
+            system::desktop_icons_show,
+            system::mouse_get,
+            system::mouse_set,
+            system::monitors_list,
+            system::monitor_set,
+            system::zone_list,
+            system::zone_unblock,
+            system::eject_list,
+            system::eject_drive,
+            system::installed_apps,
+            system::uninstall_launch,
+            system::leftover_folders,
+            system::startup_list,
+            system::startup_set,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Kit");
+        .build(tauri::generate_context!())
+        .expect("error while building Kit")
+        .run(|_app, event| {
+            if let tauri::RunEvent::Exit = event {
+                system::recover_presentation();
+            }
+        });
 }

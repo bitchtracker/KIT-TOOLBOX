@@ -1,7 +1,7 @@
 // Smoke test for a RELEASE build (no dev hooks): checks the bundled engines resolve and one real
 // conversion works through the Rust backend. Start the release exe with
 // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 first.
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { connect } from "./cdp.mjs";
 
@@ -126,7 +126,7 @@ const r2 = await ev(`(async () => {
   await setQuery("");
   const allTools = document.querySelectorAll(".tool").length;
   const opened = {};
-  for (const name of ["Song Identifier", "Bulk Remove Metadata", "Annotate Screenshot"]) {
+  for (const name of ["Song Identifier", "Bulk Remove Metadata", "Annotate Screenshot", "Keep Awake", "Network Speed Test", "Storage Explorer", "Unblock Downloaded File", "Windows Tweaks", "Mouse Settings"]) {
     await back();
     await setQuery(name);
     const card = [...document.querySelectorAll(".tool")].find((t) => t.querySelector("b")?.textContent.trim() === name);
@@ -138,6 +138,19 @@ const r2 = await ev(`(async () => {
   }
   await back();
   await setQuery("");
+  // Version shown in Settings → About (from @tauri-apps/api/app getVersion()).
+  let uiVersion = "";
+  const settingsBtn = [...document.querySelectorAll("aside button, nav button")].find((b) => b.textContent.trim() === "Settings");
+  if (settingsBtn) {
+    settingsBtn.click();
+    for (let i = 0; i < 40; i++) {
+      await sleep(150);
+      uiVersion = document.querySelector("[data-kit-version]")?.textContent?.trim() ?? "";
+      if (uiVersion && uiVersion !== "…") break;
+    }
+    await back();
+    await setQuery("");
+  }
   const e = await inv("engines");
   const bin = String(e.bin_dir).replace(/^[\\\\][\\\\][?][\\\\]/, "");
   const size = (p) => inv("file_size", { path: p }).then((n) => n, (err) => -1);
@@ -146,13 +159,17 @@ const r2 = await ev(`(async () => {
   console.error = oe;
   window.removeEventListener("error", onErr);
   window.removeEventListener("unhandledrejection", onErr);
-  return { sidebar, allTools, opened, binDir: bin, exiftoolExe, exiftoolPl, errors };
+  return { sidebar, allTools, opened, binDir: bin, exiftoolExe, exiftoolPl, errors, uiVersion };
 })()`);
 console.log(JSON.stringify(r2, null, 2));
+const EXPECT_VERSION = "0.8.0";
+const installer = join(ROOT, "src-tauri", "target", "release", "bundle", "nsis", `Kit_${EXPECT_VERSION}_x64-setup.exe`);
 const openOk = Object.entries(r2.opened).every(([n, o]) => o.found && o.heading === n && o.errors.length === 0);
-const expectCats = { All: 128, Video: 29, Audio: 14, Images: 22, PDF: 21, Documents: 7, Files: 12, Developer: 23 };
+const expectCats = { All: 144, Video: 29, Audio: 14, Images: 22, PDF: 21, Documents: 7, Files: 12, Developer: 23, System: 16 };
 const catsOk = Object.entries(expectCats).every(([c, n]) => r2.sidebar[c] === n);
-const ok2 = r2.allTools === 128 && catsOk && openOk && r2.exiftoolExe > 0 && r2.exiftoolPl > 0 && r2.errors.length === 0;
+const versionOk = r2.uiVersion === EXPECT_VERSION && existsSync(installer);
+const ok2 = r2.allTools === 144 && catsOk && versionOk && openOk && r2.exiftoolExe > 0 && r2.exiftoolPl > 0 && r2.errors.length === 0;
+console.log(`version UI=${r2.uiVersion} (want ${EXPECT_VERSION}), installer ${existsSync(installer) ? "present" : "MISSING"}: ${installer}`);
 console.log(ok2 ? "RELEASE ROUND-3 CHECKS: PASS" : "RELEASE ROUND-3 CHECKS: FAIL");
 
 await send("Page.captureScreenshot", { format: "png" }).then((s) =>

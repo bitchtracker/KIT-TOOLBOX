@@ -2,12 +2,14 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "./Icon.svelte";
   import ToolHeader from "./ToolHeader.svelte";
+  import { getVersion } from "@tauri-apps/api/app";
   import { engines, runCapture, defaultOutputRoot, reveal } from "../lib/backend";
   import { ACCENTS, applyAppearance, saveSettings, settings, toast } from "../lib/state.svelte";
 
   let versions = $state<Record<string, string>>({});
   let soffice = $state<string | null>(null);
   let updating = $state(false);
+  let appVersion = $state("");
 
   async function loadVersions() {
     const first = (s: string) => s.split(/\r?\n/)[0]?.trim() ?? "";
@@ -22,6 +24,7 @@
       "yt-dlp": y ? first(y.stdout) : "missing",
     };
     soffice = (await engines()).soffice;
+    appVersion = await getVersion().catch(() => "");
   }
   $effect(() => {
     loadVersions();
@@ -98,6 +101,11 @@
           <button class:on={settings.density === "comfortable"} onclick={() => set("density", "comfortable")}>Comfortable</button>
         </div>
       </div>
+    </section>
+
+    <section class="panel stack">
+      <h2>About</h2>
+      <div class="line"><span class="grow">Kit <small>version</small></span><small data-kit-version>{appVersion || "…"}</small></div>
     </section>
 
     <section class="panel stack">

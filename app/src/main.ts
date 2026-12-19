@@ -15,15 +15,21 @@ window.addEventListener("contextmenu", (e) => {
   if (!t.closest("input, textarea, pre")) e.preventDefault();
 });
 
-await initSettings();
-await initTools();
-mount(App, { target: document.getElementById("root")! });
+const pixelMode = new URLSearchParams(location.search).has("pixel");
+if (pixelMode) {
+  const PixelTest = (await import("./components/PixelTest.svelte")).default;
+  mount(PixelTest, { target: document.getElementById("root")! });
+} else {
+  await initSettings();
+  await initTools();
+  mount(App, { target: document.getElementById("root")! });
 
-// Dev-only hook used by scripts/e2e.mjs to drive tools through the real backend.
-if (import.meta.env.DEV) {
-  const [{ TOOLS, toolById }, jobsMod, state, backend, pdfedit, pdf, imaging] = await Promise.all([
-    import("./lib/tools"), import("./lib/jobs.svelte"), import("./lib/state.svelte"), import("./lib/backend"),
-    import("./lib/tools/pdfedit"), import("./lib/tools/pdf"), import("./lib/imaging"),
-  ]);
-  (window as any).__kit = { TOOLS, toolById, jobs: jobsMod.jobs, startJob: jobsMod.startJob, state, backend, editors: { ...pdfedit, loadPdfJs: pdf.loadPdfJs }, imaging };
+  // Dev-only hook used by scripts/e2e.mjs to drive tools through the real backend.
+  if (import.meta.env.DEV) {
+    const [{ TOOLS, toolById }, jobsMod, state, backend, pdfedit, pdf, imaging, system] = await Promise.all([
+      import("./lib/tools"), import("./lib/jobs.svelte"), import("./lib/state.svelte"), import("./lib/backend"),
+      import("./lib/tools/pdfedit"), import("./lib/tools/pdf"), import("./lib/imaging"), import("./lib/system"),
+    ]);
+    (window as any).__kit = { TOOLS, toolById, jobs: jobsMod.jobs, startJob: jobsMod.startJob, state, backend, editors: { ...pdfedit, loadPdfJs: pdf.loadPdfJs }, imaging, system };
+  }
 }

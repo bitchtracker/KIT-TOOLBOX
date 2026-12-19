@@ -1,0 +1,1942 @@
+//! Phase 3 Windows system utilities: Keep Awake, Presentation Mode, Clean Keyboard, Dead Pixel Test,
+//! Wi-Fi Passwords, Mouse Settings, Display Control (DDC/CI), Windows Tweaks, Unblock Downloaded File,
+//! Startup Items, Eject Drives, Uninstall App. Storage/disk speed live in storage.rs, the network
+//! speed test in netspeed.rs and clipboard history in clipboard.rs.
+
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+fn kit_data() -> PathBuf {
+    let d = dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("Kit");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+fn read_json(name: &str) -> Option<serde_json::Value> {
+    std::fs::read_to_string(kit_data().join(name)).ok().and_then(|s| serde_json::from_str(&s).ok())
+}
+
+fn write_json(name: &str, v: &serde_json::Value) {
+    let _ = std::fs::write(kit_data().join(name), v.to_string());
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+}
+
+// ------------------------------------------------------------------ registry helpers
+
+#[cfg(windows)]
+mod reg {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{ERROR_SUCCESS, WIN32_ERROR};
+    use windows::Win32::System::Registry::*;
+
+    pub fn w(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub fn get_raw(root: HKEY, path: &str, name: Option<&str>) -> Option<(u32, Vec<u8>)> {
+        let pw = w(path);
+        let nw = name.map(w);
+        let nptr = match &nw {
+            Some(v) => PCWSTR(v.as_ptr()),
+            None => PCWSTR::null(),
+        };
+        let mut ty = REG_VALUE_TYPE::default();
+        let mut size = 0u32;
+        let r = unsafe { RegGetValueW(root, PCWSTR(pw.as_ptr()), nptr, RRF_RT_ANY, Some(&mut ty), None, Some(&mut size)) };
+        if r != ERROR_SUCCESS {
+            return None;
+        }
+        let mut buf = vec![0u8; (size as usize).max(1)];
+        let r = unsafe { RegGetValueW(root, PCWSTR(pw.as_ptr()), nptr, RRF_RT_ANY, Some(&mut ty), Some(buf.as_mut_ptr() as *mut _), Some(&mut size)) };
+        if r != ERROR_SUCCESS {
+            return None;
+        }
+        buf.truncate(size as usize);
+        Some((ty.0, buf))
+    }
+
+    pub fn get_dword(root: HKEY, path: &str, name: Option<&str>) -> Option<u32> {
+        let (ty, b) = get_raw(root, path, name)?;
+        if ty != REG_DWORD.0 || b.len() < 4 {
+            return None;
+        }
+        Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+
+    pub fn get_string(root: HKEY, path: &str, name: Option<&str>) -> Option<String> {
+        let (ty, b) = get_raw(root, path, name)?;
+        if ty != REG_SZ.0 && ty != REG_EXPAND_SZ.0 {
+            return None;
+        }
+        let units: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let len = units.iter().position(|&c| c == 0).unwrap_or(units.len());
+        Some(String::from_utf16_lossy(&units[..len]))
+    }
+
+    pub fn exists(root: HKEY, path: &str) -> bool {
+        let pw = w(path);
+        let mut h = HKEY::default();
+        let r = unsafe { RegOpenKeyExW(root, PCWSTR(pw.as_ptr()), Some(0), KEY_READ, &mut h) };
+        if r == ERROR_SUCCESS {
+            unsafe {
+                let _ = RegCloseKey(h);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    fn create(root: HKEY, path: &str) -> Result<HKEY, String> {
+        let pw = w(path);
+        let mut h = HKEY::default();
+        let r = unsafe {
+            RegCreateKeyExW(root, PCWSTR(pw.as_ptr()), None, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_READ | KEY_SET_VALUE, None, &mut h, None)
+        };
+        if r == ERROR_SUCCESS {
+            Ok(h)
+        } else {
+            Err(format!("Windows refused to change this setting (it may need administrator rights)"))
+        }
+    }
+
+    pub fn set_dword(root: HKEY, path: &str, name: Option<&str>, v: u32) -> Result<(), String> {
+        let h = create(root, path)?;
+        let nw = name.map(w);
+        let ptr = nw.as_ref().map_or(PCWSTR::null(), |x| PCWSTR(x.as_ptr()));
+        let r = unsafe { RegSetValueExW(h, ptr, None, REG_DWORD, Some(&v.to_le_bytes())) };
+        unsafe {
+            let _ = RegCloseKey(h);
+        }
+        if r == ERROR_SUCCESS { Ok(()) } else { Err("Windows refused to write this setting (it may need administrator rights)".into()) }
+    }
+
+    pub fn set_string(root: HKEY, path: &str, name: Option<&str>, v: &str) -> Result<(), String> {
+        let h = create(root, path)?;
+        let nw = name.map(w);
+        let ptr = nw.as_ref().map_or(PCWSTR::null(), |x| PCWSTR(x.as_ptr()));
+        let wv: Vec<u16> = v.encode_utf16().chain(std::iter::once(0)).collect();
+        let bytes: &[u8] = unsafe { std::slice::from_raw_parts(wv.as_ptr() as *const u8, wv.len() * 2) };
+        let r = unsafe { RegSetValueExW(h, ptr, None, REG_SZ, Some(bytes)) };
+        unsafe {
+            let _ = RegCloseKey(h);
+        }
+        if r == ERROR_SUCCESS { Ok(()) } else { Err("Windows refused to write this setting (it may need administrator rights)".into()) }
+    }
+
+    pub fn delete_value(root: HKEY, path: &str, name: &str) -> Result<(), String> {
+        let pw = w(path);
+        let nw = w(name);
+        let mut h = HKEY::default();
+        let r = unsafe { RegOpenKeyExW(root, PCWSTR(pw.as_ptr()), Some(0), KEY_SET_VALUE, &mut h) };
+        if r != ERROR_SUCCESS {
+            return Err("Windows could not open this setting".into());
+        }
+        let r = unsafe { RegDeleteValueW(h, PCWSTR(nw.as_ptr())) };
+        unsafe {
+            let _ = RegCloseKey(h);
+        }
+        if r == ERROR_SUCCESS || r == WIN32_ERROR(2) { Ok(()) } else { Err("Windows refused to remove this setting".into()) }
+    }
+
+    pub fn delete_tree(root: HKEY, path: &str) -> Result<(), String> {
+        let pw = w(path);
+        let r = unsafe { RegDeleteTreeW(root, PCWSTR(pw.as_ptr())) };
+        if r == ERROR_SUCCESS || r == WIN32_ERROR(2) { Ok(()) } else { Err("Windows refused to remove this setting (it may need administrator rights)".into()) }
+    }
+
+    /// All string values of a key.
+    pub fn enum_values(root: HKEY, path: &str) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        let pw = w(path);
+        let mut h = HKEY::default();
+        if unsafe { RegOpenKeyExW(root, PCWSTR(pw.as_ptr()), Some(0), KEY_READ, &mut h) } != ERROR_SUCCESS {
+            return out;
+        }
+        let mut idx = 0u32;
+        loop {
+            let mut name = [0u16; 1024];
+            let mut namelen = name.len() as u32;
+            let mut tyv = 0u32;
+            let mut data = [0u8; 16384];
+            let mut datalen = data.len() as u32;
+            let r = unsafe {
+                RegEnumValueW(h, idx, Some(windows::core::PWSTR(name.as_mut_ptr())), &mut namelen, None, Some(&mut tyv), Some(data.as_mut_ptr()), Some(&mut datalen))
+            };
+            if r != ERROR_SUCCESS {
+                break;
+            }
+            idx += 1;
+            if tyv == REG_SZ.0 || tyv == REG_EXPAND_SZ.0 {
+                let units: Vec<u16> = data[..datalen as usize].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+                let len = units.iter().position(|&c| c == 0).unwrap_or(units.len());
+                let nm = String::from_utf16_lossy(&name[..(namelen as usize).min(1023)]);
+                out.push((nm, String::from_utf16_lossy(&units[..len])));
+            }
+        }
+        unsafe {
+            let _ = RegCloseKey(h);
+        }
+        out
+    }
+
+    pub fn enum_subkeys(root: HKEY, path: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let pw = w(path);
+        let mut h = HKEY::default();
+        if unsafe { RegOpenKeyExW(root, PCWSTR(pw.as_ptr()), Some(0), KEY_READ, &mut h) } != ERROR_SUCCESS {
+            return out;
+        }
+        let mut idx = 0u32;
+        loop {
+            let mut name = [0u16; 512];
+            let mut len = name.len() as u32;
+            let r = unsafe { RegEnumKeyExW(h, idx, Some(windows::core::PWSTR(name.as_mut_ptr())), &mut len, None, None, None, None) };
+            if r != ERROR_SUCCESS {
+                break;
+            }
+            idx += 1;
+            out.push(String::from_utf16_lossy(&name[..len as usize]));
+        }
+        unsafe {
+            let _ = RegCloseKey(h);
+        }
+        out
+    }
+}
+
+#[cfg(windows)]
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+
+#[cfg(not(windows))]
+mod reg {
+    use super::*;
+    pub const HKEY_CURRENT_USER: usize = 0;
+    pub const HKEY_LOCAL_MACHINE: usize = 0;
+    pub fn get_raw(_: usize, _: &str, _: Option<&str>) -> Option<(u32, Vec<u8>)> { None }
+    pub fn get_dword(_: usize, _: &str, _: Option<&str>) -> Option<u32> { None }
+    pub fn get_string(_: usize, _: &str, _: Option<&str>) -> Option<String> { None }
+    pub fn exists(_: usize, _: &str) -> bool { false }
+    pub fn set_dword(_: usize, _: &str, _: Option<&str>, _: u32) -> Result<(), String> { Err("only on Windows".into()) }
+    pub fn set_string(_: usize, _: &str, _: Option<&str>, _: &str) -> Result<(), String> { Err("only on Windows".into()) }
+    pub fn delete_value(_: usize, _: &str, _: &str) -> Result<(), String> { Err("only on Windows".into()) }
+    pub fn delete_tree(_: usize, _: &str) -> Result<(), String> { Err("only on Windows".into()) }
+    pub fn enum_values(_: usize, _: &str) -> Vec<(String, String)> { vec![] }
+    pub fn enum_subkeys(_: usize, _: &str) -> Vec<String> { vec![] }
+}
+
+// ------------------------------------------------------------------ Keep Awake
+
+struct KeepState {
+    forever: bool,
+    until: Option<Instant>,
+    display: bool,
+}
+
+static KEEP: LazyLock<Mutex<KeepState>> = LazyLock::new(|| Mutex::new(KeepState { forever: false, until: None, display: false }));
+static PRESENTATION: AtomicBool = AtomicBool::new(false);
+
+#[derive(Serialize)]
+pub struct KeepStatus {
+    active: bool,
+    forever: bool,
+    remaining_secs: Option<u64>,
+    display: bool,
+    presentation: bool,
+}
+
+fn keep_status() -> KeepStatus {
+    let mut k = KEEP.lock().unwrap();
+    if let Some(u) = k.until {
+        if Instant::now() >= u {
+            k.until = None;
+            k.forever = false;
+        }
+    }
+    let pres = PRESENTATION.load(Ordering::SeqCst);
+    let active = k.forever || k.until.is_some() || pres;
+    KeepStatus {
+        active,
+        forever: k.forever,
+        remaining_secs: k.until.map(|u| u.saturating_duration_since(Instant::now()).as_secs()),
+        display: k.display || pres,
+        presentation: pres,
+    }
+}
+
+#[tauri::command]
+pub fn keep_awake_set(on: bool, minutes: Option<u64>, display: bool) -> KeepStatus {
+    {
+        let mut k = KEEP.lock().unwrap();
+        if on {
+            match minutes {
+                Some(m) => {
+                    k.forever = false;
+                    k.until = Some(Instant::now() + Duration::from_secs(m.clamp(1, 24 * 60) * 60));
+                }
+                None => {
+                    k.forever = true;
+                    k.until = None;
+                }
+            }
+            k.display = display;
+        } else {
+            k.forever = false;
+            k.until = None;
+        }
+    }
+    keep_status()
+}
+
+#[tauri::command]
+pub fn keep_awake_status() -> KeepStatus {
+    keep_status()
+}
+
+/// Ticker thread: asks Windows to stay awake (and optionally keep the display on) while Keep Awake
+/// or Presentation Mode is on. Started once at app start.
+pub fn spawn_keepawake_ticker() {
+    std::thread::spawn(|| loop {
+        let s = keep_status();
+        #[cfg(windows)]
+        unsafe {
+            use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED};
+            let mut flags = ES_CONTINUOUS;
+            if s.active {
+                flags |= ES_SYSTEM_REQUIRED;
+                if s.display {
+                    flags |= ES_DISPLAY_REQUIRED;
+                }
+            }
+            let _ = SetThreadExecutionState(flags);
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    });
+}
+
+// ------------------------------------------------------------------ Presentation Mode
+
+const ADV_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+const NOTIF_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings";
+const PRES_FILE: &str = "presentation.json";
+
+#[derive(Serialize)]
+pub struct PresentationStatus {
+    on: bool,
+    icons_hidden: bool,
+    notifications_muted: bool,
+    keep_awake: bool,
+}
+
+#[cfg(windows)]
+fn desktop_icons_window() -> Option<windows::Win32::Foundation::HWND> {
+    use windows::core::{w, PCWSTR};
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, FindWindowExW};
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let out = &mut *(lparam.0 as *mut Option<HWND>);
+        if let Ok(view) = FindWindowExW(Some(hwnd), None, w!("SHELLDLL_DefView"), PCWSTR::null()) {
+            if let Ok(list) = FindWindowExW(Some(view), None, w!("SysListView32"), PCWSTR::null()) {
+                if !list.0.is_null() {
+                    *out = Some(list);
+                    return BOOL(0);
+                }
+            }
+        }
+        BOOL(1)
+    }
+    let mut found: Option<HWND> = None;
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut found as *mut _ as isize));
+    }
+    found
+}
+
+#[cfg(windows)]
+fn show_desktop_icons(show: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE, SW_SHOW};
+    if let Some(h) = desktop_icons_window() {
+        unsafe {
+            let _ = ShowWindow(h, if show { SW_SHOW } else { SW_HIDE });
+        }
+    }
+    use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+    unsafe {
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
+}
+
+#[cfg(not(windows))]
+fn show_desktop_icons(_show: bool) {}
+
+fn presentation_state() -> PresentationStatus {
+    let on = PRESENTATION.load(Ordering::SeqCst) || read_json(PRES_FILE).is_some();
+    PresentationStatus {
+        on,
+        icons_hidden: reg::get_dword(HKEY_CURRENT_USER, ADV_KEY, Some("HideIcons")) == Some(1),
+        notifications_muted: reg::get_dword(HKEY_CURRENT_USER, NOTIF_KEY, Some("NOC_GLOBAL_SETTING_TOASTS_ENABLED")) == Some(0),
+        keep_awake: keep_status().active,
+    }
+}
+
+#[tauri::command]
+pub fn presentation_status() -> PresentationStatus {
+    presentation_state()
+}
+
+#[tauri::command]
+pub fn presentation_set(on: bool) -> Result<PresentationStatus, String> {
+    if on {
+        if PRESENTATION.load(Ordering::SeqCst) || read_json(PRES_FILE).is_some() {
+            return Ok(presentation_state());
+        }
+        let prev_icons = reg::get_dword(HKEY_CURRENT_USER, ADV_KEY, Some("HideIcons"));
+        let prev_toasts = reg::get_dword(HKEY_CURRENT_USER, NOTIF_KEY, Some("NOC_GLOBAL_SETTING_TOASTS_ENABLED"));
+        let state = serde_json::json!({ "icons": prev_icons, "toasts": prev_toasts });
+        // Write the restore data first, so even a crash after this point can be undone on next start.
+        write_json(PRES_FILE, &state);
+        let r1 = reg::set_dword(HKEY_CURRENT_USER, ADV_KEY, Some("HideIcons"), 1);
+        let r2 = reg::set_dword(HKEY_CURRENT_USER, NOTIF_KEY, Some("NOC_GLOBAL_SETTING_TOASTS_ENABLED"), 0);
+        if let Err(e) = r1.and(r2) {
+            let _ = presentation_restore();
+            return Err(e);
+        }
+        show_desktop_icons(false);
+        PRESENTATION.store(true, Ordering::SeqCst);
+    } else {
+        presentation_restore()?;
+    }
+    Ok(presentation_state())
+}
+
+fn presentation_restore() -> Result<(), String> {
+    if let Some(st) = read_json(PRES_FILE) {
+        let icons = st.get("icons").and_then(|v| v.as_u64());
+        let toasts = st.get("toasts").and_then(|v| v.as_u64());
+        match icons {
+            Some(v) => reg::set_dword(HKEY_CURRENT_USER, ADV_KEY, Some("HideIcons"), v as u32)?,
+            None => reg::delete_value(HKEY_CURRENT_USER, ADV_KEY, "HideIcons")?,
+        }
+        match toasts {
+            Some(v) => reg::set_dword(HKEY_CURRENT_USER, NOTIF_KEY, Some("NOC_GLOBAL_SETTING_TOASTS_ENABLED"), v as u32)?,
+            None => reg::delete_value(HKEY_CURRENT_USER, NOTIF_KEY, "NOC_GLOBAL_SETTING_TOASTS_ENABLED")?,
+        }
+        let _ = std::fs::remove_file(kit_data().join(PRES_FILE));
+    }
+    show_desktop_icons(true);
+    PRESENTATION.store(false, Ordering::SeqCst);
+    Ok(())
+}
+
+/// Called at app start: if a previous run stopped (crash) while Presentation Mode was on, put
+/// the desktop icons and notifications back.
+pub fn recover_presentation() {
+    if read_json(PRES_FILE).is_some() {
+        let _ = presentation_restore();
+    }
+}
+
+// ------------------------------------------------------------------ Clean Keyboard
+
+static KB_STOP: AtomicBool = AtomicBool::new(false);
+static KB_ACTIVE: AtomicBool = AtomicBool::new(false);
+static KB_THREAD: AtomicU32 = AtomicU32::new(0);
+static KB_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(windows)]
+static ESC_SINCE: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(|| Mutex::new(None));
+
+#[cfg(windows)]
+unsafe extern "system" fn kb_hook(code: i32, wparam: windows::Win32::Foundation::WPARAM, lparam: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::LRESULT;
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    if code >= 0 {
+        // Holding Esc for 2 seconds unlocks (emergency exit).
+        let down = (GetAsyncKeyState(0x1B) as u16 & 0x8000) != 0;
+        let mut since = ESC_SINCE.lock().unwrap();
+        if down {
+            match *since {
+                Some(t) if t.elapsed() >= Duration::from_millis(2000) => KB_STOP.store(true, Ordering::SeqCst),
+                Some(_) => {}
+                None => *since = Some(Instant::now()),
+            }
+        } else {
+            *since = None;
+        }
+        return LRESULT(1);
+    }
+    windows::Win32::UI::WindowsAndMessaging::CallNextHookEx(None, code, wparam, lparam)
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn mouse_hook(code: i32, wparam: windows::Win32::Foundation::WPARAM, lparam: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::Foundation::LRESULT;
+    if code >= 0 {
+        return LRESULT(1);
+    }
+    windows::Win32::UI::WindowsAndMessaging::CallNextHookEx(None, code, wparam, lparam)
+}
+
+#[derive(Serialize)]
+pub struct KeyboardLockStatus {
+    active: bool,
+    remaining_ms: u64,
+}
+
+#[tauri::command]
+pub fn keyboard_lock_status() -> KeyboardLockStatus {
+    let active = KB_ACTIVE.load(Ordering::SeqCst);
+    let until = KB_UNTIL_MS.load(Ordering::SeqCst);
+    KeyboardLockStatus { active, remaining_ms: if active { until.saturating_sub(now_ms()) } else { 0 } }
+}
+
+#[tauri::command]
+pub fn keyboard_lock_stop() {
+    KB_STOP.store(true, Ordering::SeqCst);
+    #[cfg(windows)]
+    {
+        let tid = KB_THREAD.load(Ordering::SeqCst);
+        if tid != 0 {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+                    tid,
+                    windows::Win32::UI::WindowsAndMessaging::WM_QUIT,
+                    windows::Win32::Foundation::WPARAM(0),
+                    windows::Win32::Foundation::LPARAM(0),
+                );
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub fn keyboard_lock_start(duration_ms: u64) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        let _ = duration_ms;
+        return Err("only on Windows".into());
+    }
+    #[cfg(windows)]
+    {
+        if KB_ACTIVE.load(Ordering::SeqCst) {
+            return Err("The keyboard is already locked.".into());
+        }
+        let duration_ms = duration_ms.clamp(1000, 24 * 3600 * 1000);
+        KB_STOP.store(false, Ordering::SeqCst);
+        KB_UNTIL_MS.store(now_ms() + duration_ms, Ordering::SeqCst);
+        KB_ACTIVE.store(true, Ordering::SeqCst);
+        let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        std::thread::spawn(move || {
+            use windows::Win32::Foundation::{LPARAM, WPARAM};
+            use windows::Win32::UI::WindowsAndMessaging::{
+                CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage,
+                UnhookWindowsHookEx, MSG, WH_KEYBOARD_LL, WH_MOUSE_LL,
+            };
+            use windows::Win32::System::Threading::GetCurrentThreadId;
+            unsafe {
+                let tid = GetCurrentThreadId();
+                KB_THREAD.store(tid, Ordering::SeqCst);
+                let kb = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb_hook), None, 0) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        KB_ACTIVE.store(false, Ordering::SeqCst);
+                        KB_THREAD.store(0, Ordering::SeqCst);
+                        let _ = tx.send(Err(format!("Windows refused the keyboard hook: {e}")));
+                        return;
+                    }
+                };
+                let ms = match SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), None, 0) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        let _ = UnhookWindowsHookEx(kb);
+                        KB_ACTIVE.store(false, Ordering::SeqCst);
+                        KB_THREAD.store(0, Ordering::SeqCst);
+                        let _ = tx.send(Err(format!("Windows refused the mouse hook: {e}")));
+                        return;
+                    }
+                };
+                let _ = tx.send(Ok(()));
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                let _ = UnhookWindowsHookEx(kb);
+                let _ = UnhookWindowsHookEx(ms);
+                let _ = CallNextHookEx(None, 0, WPARAM(0), LPARAM(0));
+                KB_ACTIVE.store(false, Ordering::SeqCst);
+                KB_THREAD.store(0, Ordering::SeqCst);
+            }
+        });
+        // Watchdog: ends the lock when the time is up, when stop was requested, or when Esc has been held.
+        std::thread::spawn(|| {
+            loop {
+                if !KB_ACTIVE.load(Ordering::SeqCst) {
+                    break;
+                }
+                #[cfg(windows)]
+                {
+                    use windows::Win32::Foundation::{LPARAM, WPARAM};
+                    use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
+                    let esc_down = unsafe { (windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x1B) as u16 & 0x8000) != 0 };
+                    if KB_STOP.load(Ordering::SeqCst) || now_ms() >= KB_UNTIL_MS.load(Ordering::SeqCst) || esc_down {
+                        let tid = KB_THREAD.load(Ordering::SeqCst);
+                        if tid != 0 {
+                            unsafe {
+                                let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+                            }
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        });
+        match rx.recv_timeout(Duration::from_secs(3)) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(e)) => Err(e),
+            Err(_) => {
+                KB_STOP.store(true, Ordering::SeqCst);
+                Err("The keyboard lock did not start.".into())
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Dead Pixel Test window
+
+#[tauri::command]
+pub async fn pixel_test_open(app: tauri::AppHandle, monitor: Option<usize>) -> Result<(), String> {
+    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+    if let Some(w) = app.get_webview_window("pixel-test") {
+        let _ = w.close();
+    }
+    let monitors = app.available_monitors().unwrap_or_default();
+    let win = WebviewWindowBuilder::new(&app, "pixel-test", WebviewUrl::App("index.html?pixel=1".into()))
+        .title("Dead Pixel Test")
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .inner_size(640.0, 480.0)
+        .build()
+        .map_err(|e| format!("Could not open the test window: {e}"))?;
+    if let Some(m) = monitor.and_then(|i| monitors.get(i)) {
+        let _ = win.set_fullscreen_on_monitor(tauri::PhysicalPosition::new(m.position().x as f64, m.position().y as f64));
+    } else {
+        let _ = win.set_fullscreen(true);
+    }
+    let _ = win.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+pub fn pixel_test_close(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("pixel-test") {
+        w.close().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ Wi-Fi Passwords
+
+#[derive(Serialize)]
+pub struct WifiProfile {
+    name: String,
+    interface: String,
+    connected: bool,
+    xml: String,
+}
+
+#[cfg(windows)]
+fn wifi_list() -> Result<Vec<WifiProfile>, String> {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::NetworkManagement::WiFi::*;
+    let mut handle = HANDLE::default();
+    let mut neg = 0u32;
+    let code = unsafe { WlanOpenHandle(2, None, &mut neg, &mut handle) };
+    if code != 0 {
+        return Err(format!("Wi-Fi is not available on this PC (error {code})"));
+    }
+    let mut out = Vec::new();
+    let res = (|| -> Result<(), String> {
+        let mut list_ptr: *mut WLAN_INTERFACE_INFO_LIST = std::ptr::null_mut();
+        let code = unsafe { WlanEnumInterfaces(handle, None, &mut list_ptr) };
+        if code != 0 || list_ptr.is_null() {
+            return Err(format!("Could not list network adapters (error {code})"));
+        }
+        let list = unsafe { &*list_ptr };
+        let items = unsafe { std::slice::from_raw_parts(list.InterfaceInfo.as_ptr(), list.dwNumberOfItems as usize) };
+        for info in items {
+            let iface = {
+                let raw = &info.strInterfaceDescription;
+                let len = raw.iter().position(|&c| c == 0).unwrap_or(raw.len());
+                String::from_utf16_lossy(&raw[..len])
+            };
+            let connected = info.isState.0 == 1;
+            let mut plist: *mut WLAN_PROFILE_INFO_LIST = std::ptr::null_mut();
+            let code = unsafe { WlanGetProfileList(handle, &info.InterfaceGuid, None, &mut plist) };
+            if code != 0 || plist.is_null() {
+                continue;
+            }
+            let pl = unsafe { &*plist };
+            let profs = unsafe { std::slice::from_raw_parts(pl.ProfileInfo.as_ptr(), pl.dwNumberOfItems as usize) };
+            for p in profs {
+                let len = p.strProfileName.iter().position(|&c| c == 0).unwrap_or(p.strProfileName.len());
+                let name = String::from_utf16_lossy(&p.strProfileName[..len]);
+                let wname = wide(&name);
+                let mut xml = windows::core::PWSTR::null();
+                let mut flags = WLAN_PROFILE_GET_PLAINTEXT_KEY;
+                let code = unsafe { WlanGetProfile(handle, &info.InterfaceGuid, windows::core::PCWSTR(wname.as_ptr()), None, &mut xml, Some(&mut flags), None) };
+                let xml_s = if code == 0 && !xml.is_null() {
+                    let s = unsafe { xml.to_string() }.unwrap_or_default();
+                    unsafe { WlanFreeMemory(xml.0 as *const core::ffi::c_void) };
+                    s
+                } else {
+                    String::new()
+                };
+                out.push(WifiProfile { name: name.clone(), interface: iface.clone(), connected, xml: xml_s });
+            }
+            unsafe { WlanFreeMemory(plist as *const core::ffi::c_void) };
+        }
+        unsafe { WlanFreeMemory(list_ptr as *const core::ffi::c_void) };
+        Ok(())
+    })();
+    unsafe {
+        WlanCloseHandle(handle, None);
+    }
+    res?;
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn wifi_profiles() -> Result<Vec<WifiProfile>, String> {
+    #[cfg(windows)]
+    {
+        tokio::task::spawn_blocking(wifi_list).await.map_err(|e| e.to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        Err("only on Windows".into())
+    }
+}
+
+// ------------------------------------------------------------------ Windows Tweaks
+
+struct TweakDef {
+    id: &'static str,
+    name: &'static str,
+    desc: &'static str,
+    value: Option<&'static str>, // None = classic context menu (key exists)
+    on: u32,
+    off: u32,
+    explorer: bool,
+}
+
+const TWEAKS: &[TweakDef] = &[
+    TweakDef { id: "file-extensions", name: "Show file extensions", desc: "Show the extension (.png, .docx…) in File Explorer for every file name.", value: Some("HideFileExt"), on: 0, off: 1, explorer: true },
+    TweakDef { id: "hidden-files", name: "Show hidden files and folders", desc: "Show files and folders marked as hidden.", value: Some("Hidden"), on: 1, off: 2, explorer: true },
+    TweakDef { id: "classic-menu", name: "Classic right-click menu", desc: "Use the full Windows 10 style context menu instead of the Windows 11 one.", value: None, on: 1, off: 0, explorer: true },
+    TweakDef { id: "clock-seconds", name: "Seconds in the taskbar clock", desc: "Show seconds in the clock at the bottom right.", value: Some("ShowSecondsInSystemClock"), on: 1, off: 0, explorer: true },
+    TweakDef { id: "end-task", name: "“End task” in the taskbar menu", desc: "Right-click a taskbar button to end that program, like in Task Manager.", value: Some("TaskbarEndTask"), on: 1, off: 0, explorer: true },
+    TweakDef { id: "widgets", name: "Hide the Widgets button", desc: "Hide the Widgets (weather, news) button on the taskbar.", value: Some("TaskbarDa"), on: 0, off: 1, explorer: true },
+];
+
+const CLASSIC_KEY: &str = r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32";
+const TWEAKS_BACKUP: &str = "tweaks-backup.json";
+
+#[derive(Serialize)]
+pub struct TweakInfo {
+    id: String,
+    name: String,
+    desc: String,
+    state: bool,
+    needs_explorer: bool,
+    changed: bool,
+}
+
+fn tweak_state(t: &TweakDef) -> bool {
+    match t.value {
+        Some(v) => reg::get_dword(HKEY_CURRENT_USER, ADV_KEY, Some(v)) == Some(t.on),
+        None => reg::exists(HKEY_CURRENT_USER, CLASSIC_KEY),
+    }
+}
+
+fn tweaks_info() -> Vec<TweakInfo> {
+    let backup = read_json(TWEAKS_BACKUP).unwrap_or_default();
+    TWEAKS
+        .iter()
+        .map(|t| TweakInfo {
+            id: t.id.to_string(),
+            name: t.name.to_string(),
+            desc: t.desc.to_string(),
+            state: tweak_state(t),
+            needs_explorer: t.explorer,
+            changed: backup.get(t.id).is_some(),
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub fn tweaks_list() -> Vec<TweakInfo> {
+    tweaks_info()
+}
+
+fn notify_shell() {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+    }
+}
+
+#[tauri::command]
+pub fn tweaks_set(id: String, on: bool) -> Result<Vec<TweakInfo>, String> {
+    let Some(t) = TWEAKS.iter().find(|t| t.id == id) else { return Err("Unknown tweak".into()) };
+    let mut backup = read_json(TWEAKS_BACKUP).unwrap_or_else(|| serde_json::json!({}));
+    if backup.get(&id).is_none() {
+        // Remember the original value so Undo can put it back exactly.
+        let orig = match t.value {
+            Some(v) => match reg::get_dword(HKEY_CURRENT_USER, ADV_KEY, Some(v)) {
+                Some(d) => serde_json::json!({ "exists": true, "value": d }),
+                None => serde_json::json!({ "exists": false }),
+            },
+            None => serde_json::json!({ "exists": reg::exists(HKEY_CURRENT_USER, CLASSIC_KEY) }),
+        };
+        backup[&id] = orig;
+        write_json(TWEAKS_BACKUP, &backup);
+    }
+    match t.value {
+        Some(v) => reg::set_dword(HKEY_CURRENT_USER, ADV_KEY, Some(v), if on { t.on } else { t.off })?,
+        None => {
+            if on {
+                reg::set_string(HKEY_CURRENT_USER, CLASSIC_KEY, None, "")?;
+            } else {
+                reg::delete_tree(HKEY_CURRENT_USER, r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}")?;
+            }
+        }
+    }
+    notify_shell();
+    Ok(tweaks_info())
+}
+
+#[tauri::command]
+pub fn tweaks_undo(id: String) -> Result<Vec<TweakInfo>, String> {
+    let Some(t) = TWEAKS.iter().find(|t| t.id == id) else { return Err("Unknown tweak".into()) };
+    let mut backup = read_json(TWEAKS_BACKUP).unwrap_or_else(|| serde_json::json!({}));
+    let Some(orig) = backup.get(&id).cloned() else { return Ok(tweaks_info()) };
+    match t.value {
+        Some(v) => {
+            if orig.get("exists").and_then(|x| x.as_bool()) == Some(true) {
+                reg::set_dword(HKEY_CURRENT_USER, ADV_KEY, Some(v), orig.get("value").and_then(|x| x.as_u64()).unwrap_or(0) as u32)?;
+            } else {
+                reg::delete_value(HKEY_CURRENT_USER, ADV_KEY, v)?;
+            }
+        }
+        None => {
+            if orig.get("exists").and_then(|x| x.as_bool()) == Some(true) {
+                reg::set_string(HKEY_CURRENT_USER, CLASSIC_KEY, None, "")?;
+            } else {
+                reg::delete_tree(HKEY_CURRENT_USER, r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}")?;
+            }
+        }
+    }
+    if let Some(o) = backup.as_object_mut() {
+        o.remove(&id);
+    }
+    write_json(TWEAKS_BACKUP, &backup);
+    notify_shell();
+    Ok(tweaks_info())
+}
+
+#[tauri::command]
+pub fn explorer_restart() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let script = r#"taskkill /F /IM explorer.exe >nul 2>&1 & start "" explorer.exe"#;
+        std::process::Command::new("cmd")
+            .args(["/C", script])
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(|e| format!("Could not restart Explorer: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    Err("only on Windows".into())
+}
+
+/// Hide/show desktop icons quickly (used by tests); not exposed as a UI feature.
+#[tauri::command]
+pub fn desktop_icons_show(show: bool) {
+    show_desktop_icons(show);
+}
+
+// ------------------------------------------------------------------ Mouse Settings
+
+#[derive(Serialize)]
+pub struct MouseInfo {
+    speed: u32,
+    accel: bool,
+    scroll_lines: u32,
+    swap: bool,
+}
+
+#[cfg(windows)]
+fn mouse_get_raw() -> MouseInfo {
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    let mut speed = 10u32;
+    let mut lines = 3u32;
+    let mut th = [0i32; 3];
+    unsafe {
+        let _ = SystemParametersInfoW(SPI_GETMOUSESPEED, 0, Some(&mut speed as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        let _ = SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, Some(&mut lines as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+        let _ = SystemParametersInfoW(SPI_GETMOUSE, 0, Some(th.as_mut_ptr() as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+    }
+    // There is no working SPI_GET for the button swap; Windows stores it in the Mouse key.
+    let swap = reg::get_string(HKEY_CURRENT_USER, r"Control Panel\Mouse", Some("SwapMouseButtons")).map(|s| s.trim() == "1").unwrap_or(false);
+    MouseInfo { speed: speed.clamp(1, 20), accel: th[1] != 0 || th[2] != 0, scroll_lines: lines, swap }
+}
+
+#[cfg(not(windows))]
+fn mouse_get_raw() -> MouseInfo {
+    MouseInfo { speed: 10, accel: true, scroll_lines: 3, swap: false }
+}
+
+#[tauri::command]
+pub fn mouse_get() -> MouseInfo {
+    mouse_get_raw()
+}
+
+#[tauri::command]
+pub fn mouse_set(speed: Option<u32>, accel: Option<bool>, scroll_lines: Option<u32>, swap: Option<bool>) -> Result<MouseInfo, String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let flags = SPIF_UPDATEINIFILE | SPIF_SENDCHANGE;
+        if let Some(s) = speed {
+            // SPI_SETMOUSESPEED takes the new speed as the pvParam value itself (not a pointer to it).
+            let s = s.clamp(1, 20);
+            unsafe {
+                SystemParametersInfoW(SPI_SETMOUSESPEED, 0, Some(s as usize as *mut core::ffi::c_void), flags).map_err(|e| e.message().to_string())?;
+            }
+        }
+        if let Some(on) = accel {
+            let mut backup = read_json("mouse-backup.json").unwrap_or_default();
+            let mut cur = [0i32; 3];
+            unsafe {
+                let _ = SystemParametersInfoW(SPI_GETMOUSE, 0, Some(cur.as_mut_ptr() as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+            }
+            if on {
+                let a = backup.get("accel_on").and_then(|v| v.as_array());
+                let th: [i32; 3] = match a {
+                    Some(v) if v.len() == 3 => [v[0].as_i64().unwrap_or(6) as i32, v[1].as_i64().unwrap_or(10) as i32, v[2].as_i64().unwrap_or(1) as i32],
+                    _ => [6, 10, 1],
+                };
+                unsafe {
+                    SystemParametersInfoW(SPI_SETMOUSE, 0, Some(th.as_ptr() as *mut _), flags).map_err(|e| e.message().to_string())?;
+                }
+            } else {
+                // Remember the thresholds that were on, so switching pointer precision back on restores them.
+                if cur[1] != 0 || cur[2] != 0 {
+                    backup["accel_on"] = serde_json::json!([cur[0], cur[1], cur[2]]);
+                    write_json("mouse-backup.json", &backup);
+                }
+                let th = [0i32, 0, 0];
+                unsafe {
+                    SystemParametersInfoW(SPI_SETMOUSE, 0, Some(th.as_ptr() as *mut _), flags).map_err(|e| e.message().to_string())?;
+                }
+            }
+        }
+        if let Some(l) = scroll_lines {
+            unsafe {
+                SystemParametersInfoW(SPI_SETWHEELSCROLLLINES, l, None, flags).map_err(|e| e.message().to_string())?;
+            }
+        }
+        if let Some(s) = swap {
+            // uiParam TRUE swaps the buttons, FALSE restores the normal order.
+            unsafe {
+                SystemParametersInfoW(SPI_SETMOUSEBUTTONSWAP, if s { 1 } else { 0 }, None, flags).map_err(|e| e.message().to_string())?;
+            }
+        }
+        Ok(mouse_get_raw())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (speed, accel, scroll_lines, swap);
+        Err("only on Windows".into())
+    }
+}
+
+// ------------------------------------------------------------------ Display Control (DDC/CI)
+
+#[derive(Serialize)]
+pub struct VcpInfo {
+    current: u32,
+    max: u32,
+}
+
+#[derive(Serialize)]
+pub struct DdcMonitor {
+    index: usize,
+    device: String,
+    name: String,
+    brightness: Option<VcpInfo>,
+    contrast: Option<VcpInfo>,
+}
+
+#[cfg(windows)]
+fn ddc_enumerate() -> Result<Vec<DdcMonitor>, String> {
+    use windows::Win32::Devices::Display::*;
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{LPARAM, RECT};
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, EnumDisplayMonitors, HDC, HMONITOR, MONITORINFOEXW};
+    unsafe extern "system" fn cb(hmon: HMONITOR, _: HDC, _: *mut RECT, lparam: LPARAM) -> BOOL {
+        let v = &mut *(lparam.0 as *mut Vec<HMONITOR>);
+        v.push(hmon);
+        BOOL(1)
+    }
+    let mut mons: Vec<HMONITOR> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(cb), LPARAM(&mut mons as *mut _ as isize));
+    }
+    let mut out = Vec::new();
+    let mut index = 0usize;
+    for hmon in mons {
+        let mut mi = MONITORINFOEXW::default();
+        mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        let ok = unsafe { GetMonitorInfoW(hmon, &mut mi.monitorInfo as *mut _) }.as_bool();
+        let device = if ok {
+            let raw = &mi.szDevice;
+            let len = raw.iter().position(|&c| c == 0).unwrap_or(raw.len());
+            String::from_utf16_lossy(&raw[..len])
+        } else {
+            String::new()
+        };
+        let mut count = 0u32;
+        if unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count) }.is_err() || count == 0 {
+            continue;
+        }
+        let mut arr = vec![PHYSICAL_MONITOR::default(); count as usize];
+        if unsafe { GetPhysicalMonitorsFromHMONITOR(hmon, &mut arr) }.is_err() {
+            continue;
+        }
+        for pm in &arr {
+            let desc_raw = pm.szPhysicalMonitorDescription;
+            let len = desc_raw.iter().position(|&c| c == 0).unwrap_or(desc_raw.len());
+            let name = String::from_utf16_lossy(&desc_raw[..len]);
+            let query = |code: u8| -> Option<VcpInfo> {
+                let mut cur = 0u32;
+                let mut max = 0u32;
+                let ok = unsafe { GetVCPFeatureAndVCPFeatureReply(pm.hPhysicalMonitor, code, None, &mut cur, Some(&mut max)) };
+                if ok != 0 && max > 0 {
+                    Some(VcpInfo { current: cur, max })
+                } else {
+                    None
+                }
+            };
+            out.push(DdcMonitor { index, device: device.clone(), name, brightness: query(0x10), contrast: query(0x12) });
+            index += 1;
+        }
+        unsafe {
+            let _ = DestroyPhysicalMonitors(&arr);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn monitors_list() -> Result<Vec<DdcMonitor>, String> {
+    #[cfg(windows)]
+    {
+        tokio::task::spawn_blocking(ddc_enumerate).await.map_err(|e| e.to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        Err("only on Windows".into())
+    }
+}
+
+#[tauri::command]
+pub async fn monitor_set(index: usize, code: u8, value: u32) -> Result<DdcMonitor, String> {
+    #[cfg(windows)]
+    {
+        tokio::task::spawn_blocking(move || -> Result<DdcMonitor, String> {
+            use windows::Win32::Devices::Display::*;
+            use windows::core::BOOL;
+            use windows::Win32::Foundation::{LPARAM, RECT};
+            use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW};
+            if code != 0x10 && code != 0x12 {
+                return Err("Unsupported monitor control".into());
+            }
+            unsafe extern "system" fn cb(hmon: HMONITOR, _: HDC, _: *mut RECT, lparam: LPARAM) -> BOOL {
+                let v = &mut *(lparam.0 as *mut Vec<HMONITOR>);
+                v.push(hmon);
+                BOOL(1)
+            }
+            let mut mons: Vec<HMONITOR> = Vec::new();
+            unsafe {
+                let _ = EnumDisplayMonitors(None, None, Some(cb), LPARAM(&mut mons as *mut _ as isize));
+            }
+            let mut idx = 0usize;
+            for hmon in mons {
+                let mut count = 0u32;
+                if unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count) }.is_err() || count == 0 {
+                    continue;
+                }
+                let mut arr = vec![PHYSICAL_MONITOR::default(); count as usize];
+                if unsafe { GetPhysicalMonitorsFromHMONITOR(hmon, &mut arr) }.is_err() {
+                    continue;
+                }
+                for pm in &arr {
+                    if idx == index {
+                        let mut cur = 0u32;
+                        let mut max = 0u32;
+                        let ok = unsafe { GetVCPFeatureAndVCPFeatureReply(pm.hPhysicalMonitor, code, None, &mut cur, Some(&mut max)) };
+                        let res = if ok != 0 && max > 0 {
+                            let set = unsafe { SetVCPFeature(pm.hPhysicalMonitor, code, value.min(max)) };
+                            if set == 0 { Err("The monitor did not accept the new value.".to_string()) } else { Ok(()) }
+                        } else {
+                            Err("This monitor does not support that control over DDC/CI.".to_string())
+                        };
+                        if let Ok(()) = res {
+                            let mut cur2 = 0u32;
+                            let mut max2 = 0u32;
+                            let _ = unsafe { GetVCPFeatureAndVCPFeatureReply(pm.hPhysicalMonitor, code, None, &mut cur2, Some(&mut max2)) };
+                            cur = cur2.max(0);
+                            max = max2.max(max);
+                        }
+                        unsafe {
+                            let _ = DestroyPhysicalMonitors(&arr);
+                        }
+                        res?;
+                        return Ok(DdcMonitor { index: idx, device: String::new(), name: String::new(), brightness: if code == 0x10 { Some(VcpInfo { current: cur, max }) } else { None }, contrast: if code == 0x12 { Some(VcpInfo { current: cur, max }) } else { None } });
+                    }
+                    idx += 1;
+                }
+                let _ = GetMonitorInfoW;
+                let _ = MONITORINFOEXW::default();
+                unsafe {
+                    let _ = DestroyPhysicalMonitors(&arr);
+                }
+            }
+            Err("Monitor not found".into())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (index, code, value);
+        Err("only on Windows".into())
+    }
+}
+
+// ------------------------------------------------------------------ Unblock Downloaded File
+
+#[derive(Serialize)]
+pub struct ZoneItem {
+    path: String,
+    dir: bool,
+    raw: Option<String>,
+}
+
+fn zone_raw(path: &str) -> Option<String> {
+    let p = format!("{path}:Zone.Identifier");
+    std::fs::read(&p).ok().map(|b| String::from_utf8_lossy(&b).to_string())
+}
+
+fn collect_zone(path: &str, out: &mut Vec<ZoneItem>, depth: usize) {
+    if out.len() >= 50_000 {
+        return;
+    }
+    let p = std::path::Path::new(path);
+    let Ok(meta) = std::fs::symlink_metadata(p) else { return };
+    #[cfg(windows)]
+    let reparse = {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    };
+    #[cfg(not(windows))]
+    let reparse = false;
+    if meta.is_dir() {
+        if let Some(raw) = zone_raw(path) {
+            out.push(ZoneItem { path: path.to_string(), dir: true, raw: Some(raw) });
+        }
+        if reparse || depth > 32 {
+            return;
+        }
+        if let Ok(rd) = std::fs::read_dir(p) {
+            for e in rd.flatten() {
+                collect_zone(&e.path().to_string_lossy(), out, depth + 1);
+            }
+        }
+    } else if let Some(raw) = zone_raw(path) {
+        out.push(ZoneItem { path: path.to_string(), dir: false, raw: Some(raw) });
+    }
+}
+
+#[tauri::command]
+pub fn zone_list(paths: Vec<String>) -> Vec<ZoneItem> {
+    let mut out = Vec::new();
+    for p in paths {
+        collect_zone(&p, &mut out, 0);
+    }
+    out
+}
+
+#[derive(Serialize)]
+pub struct ZoneResult {
+    checked: usize,
+    removed: usize,
+    failed: Vec<String>,
+}
+
+#[tauri::command]
+pub fn zone_unblock(paths: Vec<String>) -> ZoneResult {
+    let items = zone_list(paths);
+    let mut res = ZoneResult { checked: 0, removed: 0, failed: Vec::new() };
+    for it in items {
+        if it.raw.is_none() {
+            continue;
+        }
+        res.checked += 1;
+        #[cfg(windows)]
+        {
+            let w = wide(&format!("{}:Zone.Identifier", it.path));
+            let ok = unsafe { windows::Win32::Storage::FileSystem::DeleteFileW(windows::core::PCWSTR(w.as_ptr())).is_ok() };
+            if ok && zone_raw(&it.path).is_none() {
+                res.removed += 1;
+            } else {
+                res.failed.push(it.path);
+            }
+        }
+        #[cfg(not(windows))]
+        res.failed.push(it.path);
+    }
+    res
+}
+
+// ------------------------------------------------------------------ Drives / Eject
+
+#[derive(Serialize)]
+pub struct ExtDrive {
+    letter: String,
+    label: String,
+    fs: String,
+    total: u64,
+    free: u64,
+    drive_type: String,
+    bus: String,
+    disk: Option<u32>,
+    system: bool,
+}
+
+#[cfg(windows)]
+fn bus_name(b: u32) -> &'static str {
+    match b {
+        1 => "SCSI",
+        2 => "ATAPI",
+        3 => "ATA",
+        4 => "1394",
+        5 => "SSA",
+        6 => "Fibre Channel",
+        7 => "USB",
+        8 => "RAID",
+        9 => "iSCSI",
+        10 => "SAS",
+        11 => "SATA",
+        12 => "SD",
+        13 => "MMC",
+        14 => "Virtual",
+        15 => "Virtual",
+        _ => "Unknown",
+    }
+}
+
+#[cfg(windows)]
+fn volume_first_disk(letter: &str) -> Option<u32> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, HANDLE};
+    use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL};
+    use windows::Win32::System::IO::DeviceIoControl;
+    use windows::Win32::Storage::FileSystem::IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS;
+    let path = wide(&format!(r"\\.\{}:", letter));
+    unsafe {
+        let h: HANDLE = CreateFileW(PCWSTR(path.as_ptr()), GENERIC_READ.0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None).ok()?;
+        let mut buf = [0u8; 256];
+        let mut ret = 0u32;
+        let ok = DeviceIoControl(h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, None, 0, Some(buf.as_mut_ptr() as *mut _), buf.len() as u32, Some(&mut ret), None);
+        let _ = CloseHandle(h);
+        if ok.is_err() || ret < 12 {
+            return None;
+        }
+        Some(u32::from_le_bytes([buf[8], buf[9], buf[10], buf[11]]))
+    }
+}
+
+#[cfg(windows)]
+fn disk_bus(disk: u32) -> Option<u32> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, HANDLE};
+    use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL};
+    use windows::Win32::System::IO::DeviceIoControl;
+    use windows::Win32::System::Ioctl::IOCTL_STORAGE_QUERY_PROPERTY;
+    let path = wide(&format!(r"\\.\PhysicalDrive{}", disk));
+    unsafe {
+        let h: HANDLE = CreateFileW(PCWSTR(path.as_ptr()), GENERIC_READ.0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None).ok()?;
+        // STORAGE_PROPERTY_QUERY: PropertyId = StorageDeviceProperty (0), QueryType = PropertyStandardQuery (0)
+        let query = [0u8; 12];
+        let mut out = [0u8; 1024];
+        let mut ret = 0u32;
+        let ok = DeviceIoControl(h, IOCTL_STORAGE_QUERY_PROPERTY, Some(query.as_ptr() as *const _), query.len() as u32, Some(out.as_mut_ptr() as *mut _), out.len() as u32, Some(&mut ret), None);
+        let _ = CloseHandle(h);
+        if ok.is_err() || ret < 32 {
+            return None;
+        }
+        Some(u32::from_le_bytes([out[28], out[29], out[30], out[31]]))
+    }
+}
+
+#[cfg(windows)]
+fn list_external_drives() -> Vec<ExtDrive> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetVolumeInformationW};
+    let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()).chars().next().unwrap_or('C');
+    let mut out = Vec::new();
+    for b in b'A'..=b'Z' {
+        let letter = b as char;
+        if letter == 'A' || letter == 'B' {
+            continue;
+        }
+        let root = format!("{}:\\", letter);
+        let w = wide(&root);
+        let ty = unsafe { GetDriveTypeW(PCWSTR(w.as_ptr())) };
+        let dtype = match ty {
+            2 => "removable",
+            3 => "fixed",
+            _ => continue,
+        };
+        let disk = volume_first_disk(&letter.to_string());
+        let bus = disk.and_then(disk_bus);
+        let external = dtype == "removable" || matches!(bus, Some(7) | Some(12) | Some(13));
+        if !external || letter == sys_drive {
+            continue;
+        }
+        let mut label = [0u16; 261];
+        let mut fsname = [0u16; 32];
+        let ok = unsafe { GetVolumeInformationW(PCWSTR(w.as_ptr()), Some(&mut label), None, None, None, Some(&mut fsname)) };
+        if ok.is_err() {
+            continue;
+        }
+        let mut free = 0u64;
+        let mut total = 0u64;
+        let _ = unsafe { GetDiskFreeSpaceExW(PCWSTR(w.as_ptr()), None, Some(&mut total), Some(&mut free)) };
+        let ts = |a: &[u16]| String::from_utf16_lossy(a).trim_end_matches('\0').to_string();
+        out.push(ExtDrive {
+            letter: letter.to_string(),
+            label: ts(&label),
+            fs: ts(&fsname),
+            total,
+            free,
+            drive_type: dtype.to_string(),
+            bus: bus.map(|x| bus_name(x).to_string()).unwrap_or_else(|| "Unknown".into()),
+            disk,
+            system: false,
+        });
+    }
+    out
+}
+
+#[tauri::command]
+pub fn eject_list() -> Vec<ExtDrive> {
+    #[cfg(windows)]
+    {
+        list_external_drives()
+    }
+    #[cfg(not(windows))]
+    {
+        vec![]
+    }
+}
+
+#[cfg(windows)]
+fn disk_instance_ids() -> Vec<(u32, String)> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Devices::DeviceAndDriverInstallation::*;
+    use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, HANDLE};
+    use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL};
+    use windows::Win32::System::Ioctl::{GUID_DEVINTERFACE_DISK, IOCTL_STORAGE_GET_DEVICE_NUMBER};
+    use windows::Win32::System::IO::DeviceIoControl;
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(hdev) = SetupDiGetClassDevsW(Some(&GUID_DEVINTERFACE_DISK), PCWSTR::null(), None, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE) else { return out };
+        for i in 0..64u32 {
+            let mut did = SP_DEVICE_INTERFACE_DATA { cbSize: std::mem::size_of::<SP_DEVICE_INTERFACE_DATA>() as u32, ..Default::default() };
+            if SetupDiEnumDeviceInterfaces(hdev, None, &GUID_DEVINTERFACE_DISK, i, &mut did).is_err() {
+                break;
+            }
+            let mut req = 0u32;
+            let _ = SetupDiGetDeviceInterfaceDetailW(hdev, &did, None, 0, Some(&mut req), None);
+            if req == 0 {
+                continue;
+            }
+            let mut buf = vec![0u64; (req as usize + 7) / 8];
+            let detail = buf.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
+            (*detail).cbSize = std::mem::size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
+            let mut devinfo = SP_DEVINFO_DATA { cbSize: std::mem::size_of::<SP_DEVINFO_DATA>() as u32, ..Default::default() };
+            if SetupDiGetDeviceInterfaceDetailW(hdev, &did, Some(detail), req, None, Some(&mut devinfo)).is_err() {
+                continue;
+            }
+            // device path starts right after cbSize
+            let base = detail as *const u8;
+            let path_ptr = base.add(4) as *const u16;
+            let mut plen = 0usize;
+            while plen < (req as usize - 4) / 2 && *path_ptr.add(plen) != 0 {
+                plen += 1;
+            }
+            let devpath = String::from_utf16_lossy(std::slice::from_raw_parts(path_ptr, plen));
+            let mut idbuf = [0u16; 512];
+            if SetupDiGetDeviceInstanceIdW(hdev, &devinfo, Some(&mut idbuf), None).is_err() {
+                continue;
+            }
+            let ilen = idbuf.iter().position(|&c| c == 0).unwrap_or(idbuf.len());
+            let instance_id = String::from_utf16_lossy(&idbuf[..ilen]);
+            // Map the device path to its physical disk number.
+            let wp = wide(&devpath);
+            let h: HANDLE = match CreateFileW(PCWSTR(wp.as_ptr()), GENERIC_READ.0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None) {
+                Ok(h) => h,
+                Err(_) => continue,
+            };
+            let mut num = [0u8; 12];
+            let mut ret = 0u32;
+            let ok = DeviceIoControl(h, IOCTL_STORAGE_GET_DEVICE_NUMBER, None, 0, Some(num.as_mut_ptr() as *mut _), num.len() as u32, Some(&mut ret), None);
+            let _ = CloseHandle(h);
+            if ok.is_err() || ret < 8 {
+                continue;
+            }
+            let disk = u32::from_le_bytes([num[4], num[5], num[6], num[7]]);
+            out.push((disk, instance_id));
+        }
+        let _ = SetupDiDestroyDeviceInfoList(hdev);
+    }
+    out
+}
+
+#[tauri::command]
+pub fn eject_drive(letter: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::core::PCWSTR;
+        use windows::Win32::Devices::DeviceAndDriverInstallation::*;
+        let l = letter.trim_end_matches(':').chars().next().ok_or("Missing drive letter")?.to_ascii_uppercase();
+        let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()).chars().next().unwrap_or('C');
+        if l == sys_drive {
+            return Err("The Windows drive cannot be ejected.".into());
+        }
+        let disk = volume_first_disk(&l.to_string()).ok_or("Could not find that drive")?;
+        let ids = disk_instance_ids();
+        let Some((_, instance)) = ids.iter().find(|(d, _)| *d == disk) else {
+            return Err("Could not find the drive's device".into());
+        };
+        let wid = wide(instance);
+        unsafe {
+            let mut devinst = 0u32;
+            if CM_Locate_DevNodeW(&mut devinst, PCWSTR(wid.as_ptr()), CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS {
+                return Err("Could not locate the drive's device".into());
+            }
+            let r = CM_Request_Device_EjectW(devinst, None, None, 0);
+            if r != CR_SUCCESS {
+                return Err(format!("Windows did not allow ejecting drive {}: (code {})", l, r.0));
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = letter;
+        Err("only on Windows".into())
+    }
+}
+
+// ------------------------------------------------------------------ Uninstall App
+
+#[derive(Serialize, Clone)]
+pub struct InstalledApp {
+    id: String,
+    name: String,
+    version: String,
+    publisher: String,
+    install_location: String,
+    uninstall_string: String,
+    size_kb: u64,
+    hive: String,
+    key: String,
+}
+
+#[cfg(windows)]
+fn uninstall_roots() -> Vec<(&'static str, windows::Win32::System::Registry::HKEY, &'static str)> {
+    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY};
+    let _ = KEY_WOW64_64KEY;
+    vec![
+        ("HKLM", HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        ("HKLM", HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+        ("HKCU", windows::Win32::System::Registry::HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+    ]
+}
+
+#[tauri::command]
+pub async fn installed_apps() -> Result<Vec<InstalledApp>, String> {
+    #[cfg(windows)]
+    {
+        tokio::task::spawn_blocking(|| {
+            let mut out = Vec::new();
+            for (hive, root, path) in uninstall_roots() {
+                for sub in reg::enum_subkeys(root, path) {
+                    let full = format!(r"{path}\{sub}");
+                    let get = |n: &str| reg::get_string(root, &full, Some(n)).unwrap_or_default();
+                    let name = get("DisplayName");
+                    if name.trim().is_empty() {
+                        continue;
+                    }
+                    if reg::get_dword(root, &full, Some("SystemComponent")) == Some(1) {
+                        continue;
+                    }
+                    if !get("ParentKeyName").is_empty() {
+                        continue;
+                    }
+                    let uninstall = get("UninstallString");
+                    if uninstall.trim().is_empty() {
+                        continue;
+                    }
+                    out.push(InstalledApp {
+                        id: format!("{hive}|{full}|{sub}"),
+                        name: name.trim().to_string(),
+                        version: get("DisplayVersion"),
+                        publisher: get("Publisher"),
+                        install_location: get("InstallLocation"),
+                        uninstall_string: uninstall,
+                        size_kb: reg::get_dword(root, &full, Some("EstimatedSize")).unwrap_or(0) as u64,
+                        hive: hive.to_string(),
+                        key: full.clone(),
+                    });
+                }
+            }
+            out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            out
+        })
+        .await
+        .map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("only on Windows".into())
+    }
+}
+
+/// Start the uninstaller registered for an app (the command comes from the registry, not the caller).
+#[tauri::command]
+pub async fn uninstall_launch(hive: String, key: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+        let root = match hive.as_str() {
+            "HKLM" => HKEY_LOCAL_MACHINE,
+            "HKCU" => HKEY_CURRENT_USER,
+            _ => return Err("Unknown registry root".into()),
+        };
+        let cmd = reg::get_string(root, &key, Some("UninstallString")).ok_or("That app has no uninstaller registered")?;
+        let cmd = cmd.trim().to_string();
+        // cmd /C ""C:\Program Files\App\uninstall.exe" /args" handles quoted paths correctly.
+        std::process::Command::new("cmd")
+            .arg("/C")
+            .arg(format!("\"{cmd}\""))
+            .spawn()
+            .map_err(|e| format!("Could not start the uninstaller: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (hive, key);
+        Err("only on Windows".into())
+    }
+}
+
+#[derive(Serialize)]
+pub struct LeftoverFolder {
+    root: String,
+    name: String,
+    path: String,
+}
+
+#[tauri::command]
+pub fn leftover_folders() -> Vec<LeftoverFolder> {
+    let mut roots: Vec<(String, PathBuf)> = Vec::new();
+    if let Ok(a) = std::env::var("APPDATA") {
+        roots.push(("AppData\\Roaming".into(), PathBuf::from(a)));
+    }
+    if let Ok(a) = std::env::var("LOCALAPPDATA") {
+        let p = PathBuf::from(&a);
+        roots.push(("AppData\\Local".into(), p.clone()));
+        if let Some(parent) = p.parent() {
+            roots.push(("AppData\\LocalLow".into(), parent.join("LocalLow")));
+        }
+    }
+    for v in ["ProgramData", "ProgramFiles", "ProgramFiles(x86)"] {
+        if let Ok(a) = std::env::var(v) {
+            let label = v.replace("(x86)", " (x86)");
+            roots.push((label, PathBuf::from(a)));
+        }
+    }
+    let mut out = Vec::new();
+    for (label, root) in roots {
+        let Ok(rd) = std::fs::read_dir(&root) else { continue };
+        for e in rd.flatten() {
+            let Ok(m) = e.metadata() else { continue };
+            if !m.is_dir() {
+                continue;
+            }
+            let p = e.path();
+            out.push(LeftoverFolder { root: label.clone(), name: e.file_name().to_string_lossy().to_string(), path: p.to_string_lossy().to_string() });
+        }
+    }
+    out
+}
+
+// ------------------------------------------------------------------ Startup Items
+
+#[derive(Serialize, Clone)]
+pub struct StartupItem {
+    id: String,
+    name: String,
+    command: String,
+    location: String,
+    kind: String,
+    scope: String,
+    enabled: bool,
+}
+
+const RUN_SUB: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const STARTUP_BACKUP: &str = r"Software\Kit\StartupBackup";
+
+fn startup_dirs() -> Vec<(String, PathBuf, String)> {
+    let mut v = Vec::new();
+    if let Ok(a) = std::env::var("APPDATA") {
+        v.push(("user".to_string(), PathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs\Startup"), "Startup folder (user)".into()));
+    }
+    if let Ok(a) = std::env::var("ProgramData") {
+        v.push(("common".to_string(), PathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs\Startup"), "Startup folder (all users)".into()));
+    }
+    v
+}
+
+fn parse_reg_id(id: &str) -> Option<(String, String)> {
+    // reg|hku|key path|value name  (or hklm / hklm32)
+    let parts: Vec<&str> = id.splitn(4, '|').collect();
+    if parts.len() == 4 && parts[0] == "reg" {
+        Some((parts[1].to_string(), format!("{}|{}", parts[2], parts[3])))
+    } else {
+        None
+    }
+}
+
+fn reg_root_for(hive: &str) -> (windows::Win32::System::Registry::HKEY, String) {
+    match hive {
+        "hku" => (HKEY_CURRENT_USER, RUN_SUB.to_string()),
+        "hklm" => (HKEY_LOCAL_MACHINE, RUN_SUB.to_string()),
+        "hklm32" => (HKEY_LOCAL_MACHINE, format!(r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run")),
+        _ => (HKEY_CURRENT_USER, RUN_SUB.to_string()),
+    }
+}
+
+fn collect_startup_entries() -> Vec<StartupItem> {
+    let mut out = Vec::new();
+    for (hive, label, scope) in [
+        ("hku", "Registry (current user)", "user"),
+        ("hklm", "Registry (all users)", "machine"),
+        ("hklm32", "Registry (all users, 32-bit)", "machine"),
+    ] {
+        let (root, path) = reg_root_for(hive);
+        for (name, cmd) in reg::enum_values(root, &path) {
+            out.push(StartupItem {
+                id: format!("reg|{hive}|{RUN_SUB}|{name}"),
+                name: name.clone(),
+                command: cmd,
+                location: label.to_string(),
+                kind: "registry".into(),
+                scope: scope.to_string(),
+                enabled: true,
+            });
+        }
+    }
+    // Items Kit disabled earlier (moved out of the Run keys, never deleted).
+    for (id, cmd) in reg::enum_values(HKEY_CURRENT_USER, STARTUP_BACKUP) {
+        if let Some((hive, rest)) = parse_reg_id(&id) {
+            let name = rest.rsplit('|').next().unwrap_or("").to_string();
+            let label = match hive.as_str() {
+                "hklm" => "Registry (all users)",
+                "hklm32" => "Registry (all users, 32-bit)",
+                _ => "Registry (current user)",
+            };
+            out.push(StartupItem {
+                id,
+                name,
+                command: cmd,
+                location: label.to_string(),
+                kind: "registry".into(),
+                scope: if hive == "hku" { "user".into() } else { "machine".into() },
+                enabled: false,
+            });
+        }
+    }
+    for (scope, dir, label) in startup_dirs() {
+        let disabled = dir.join("KitDisabled");
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let Ok(m) = e.metadata() else { continue };
+                if !m.is_file() {
+                    continue;
+                }
+                let name = e.file_name().to_string_lossy().to_string();
+                out.push(StartupItem {
+                    id: format!("folder|{scope}|{name}"),
+                    name: name.clone(),
+                    command: e.path().to_string_lossy().to_string(),
+                    location: label.clone(),
+                    kind: "folder".into(),
+                    scope: scope.clone(),
+                    enabled: true,
+                });
+            }
+        }
+        if let Ok(rd) = std::fs::read_dir(&disabled) {
+            for e in rd.flatten() {
+                let Ok(m) = e.metadata() else { continue };
+                if !m.is_file() {
+                    continue;
+                }
+                let name = e.file_name().to_string_lossy().to_string();
+                out.push(StartupItem {
+                    id: format!("folder|{scope}|{name}"),
+                    name: name.clone(),
+                    command: e.path().to_string_lossy().to_string(),
+                    location: label.clone(),
+                    kind: "folder".into(),
+                    scope: scope.clone(),
+                    enabled: false,
+                });
+            }
+        }
+    }
+    out
+}
+
+#[cfg(windows)]
+fn collect_startup_tasks() -> Vec<StartupItem> {
+    use windows::core::BSTR;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::TaskScheduler::*;
+    use windows::Win32::System::Variant::VARIANT;
+    let mut out = Vec::new();
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let svc = match CoCreateInstance::<_, ITaskService>(&TaskScheduler, None, CLSCTX_INPROC_SERVER) {
+            Ok(s) => s,
+            Err(_) => {
+                CoUninitialize();
+                return out;
+            }
+        };
+        let empty = VARIANT::default();
+        if svc.Connect(&empty, &empty, &empty, &empty).is_err() {
+            CoUninitialize();
+            return out;
+        }
+        let Ok(root) = svc.GetFolder(&BSTR::from("\\")) else {
+            CoUninitialize();
+            return out;
+        };
+        let Ok(tasks) = root.GetTasks(0) else {
+            CoUninitialize();
+            return out;
+        };
+        let n = tasks.Count().unwrap_or(0);
+        for i in 1..=n {
+            let var = var_i4(i);
+            let Ok(task) = tasks.get_Item(&var) else { continue };
+            let path = task.Path().map(|b| b.to_string()).unwrap_or_default();
+            if path.is_empty() || path.to_lowercase().starts_with(r"\microsoft\") {
+                continue;
+            }
+            let Ok(def) = task.Definition() else { continue };
+            if is_logon_trigger(&def) != Some(true) {
+                continue;
+            }
+            let name = path.trim_start_matches('\\').to_string();
+            let enabled = task.Enabled().map(|b| b.as_bool()).unwrap_or(true);
+            out.push(StartupItem {
+                id: format!("task|{path}"),
+                name,
+                command: path.clone(),
+                location: "Task Scheduler".into(),
+                kind: "task".into(),
+                scope: "machine".into(),
+                enabled,
+            });
+        }
+        CoUninitialize();
+    }
+    out
+}
+
+#[cfg(windows)]
+fn is_logon_trigger(def: &windows::Win32::System::TaskScheduler::ITaskDefinition) -> Option<bool> {
+    use windows::Win32::System::TaskScheduler::*;
+    unsafe {
+        let trigs = def.Triggers().ok()?;
+        let mut cnt = 0i32;
+        trigs.Count(&mut cnt).ok()?;
+        for j in 1..=cnt {
+            let Ok(tr) = trigs.get_Item(j) else { continue };
+            let mut ty = TASK_TRIGGER_TYPE2(0);
+            if tr.Type(&mut ty).is_ok() && (ty == TASK_TRIGGER_LOGON || ty == TASK_TRIGGER_BOOT) {
+                return Some(true);
+            }
+        }
+    }
+    Some(false)
+}
+
+#[cfg(windows)]
+fn var_i4(n: i32) -> windows::Win32::System::Variant::VARIANT {
+    use windows::Win32::System::Variant::{VARENUM, VARIANT};
+    let mut v = VARIANT::default();
+    unsafe {
+        let inner = &mut *v.Anonymous.Anonymous;
+        inner.vt = VARENUM(3); // VT_I4
+        inner.Anonymous.lVal = n;
+    }
+    v
+}
+
+#[tauri::command]
+pub async fn startup_list() -> Vec<StartupItem> {
+    let mut items = collect_startup_entries();
+    #[cfg(windows)]
+    {
+        if let Ok(mut t) = tokio::task::spawn_blocking(collect_startup_tasks).await {
+            items.append(&mut t);
+        }
+    }
+    items.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    items
+}
+
+#[tauri::command]
+pub fn startup_set(id: String, on: bool) -> Result<(), String> {
+    if let Some(rest) = id.strip_prefix("reg|") {
+        let parts: Vec<&str> = rest.splitn(3, '|').collect();
+        if parts.len() != 3 {
+            return Err("Bad item".into());
+        }
+        let (hive, _key, name) = (parts[0], parts[1], parts[2]);
+        let (root, path) = reg_root_for(hive);
+        if on {
+            let cmd = reg::get_string(HKEY_CURRENT_USER, STARTUP_BACKUP, Some(&id)).ok_or("The saved command was not found")?;
+            reg::set_string(root, &path, Some(name), &cmd)?;
+            reg::delete_value(HKEY_CURRENT_USER, STARTUP_BACKUP, &id)?;
+        } else {
+            if hive != "hku" {
+                return Err("This item belongs to all users. Disabling it needs administrator rights.".into());
+            }
+            let cmd = reg::get_string(root, &path, Some(name)).ok_or("This item no longer exists")?;
+            reg::set_string(HKEY_CURRENT_USER, STARTUP_BACKUP, Some(&id), &cmd)?;
+            reg::delete_value(root, &path, name)?;
+        }
+        return Ok(());
+    }
+    if let Some(rest) = id.strip_prefix("folder|") {
+        let parts: Vec<&str> = rest.splitn(2, '|').collect();
+        if parts.len() != 2 {
+            return Err("Bad item".into());
+        }
+        let (scope, name) = (parts[0], parts[1]);
+        if scope == "common" && !on {
+            return Err("This item belongs to all users. Disabling it needs administrator rights.".into());
+        }
+        let dirs = startup_dirs();
+        let Some((_, dir, _)) = dirs.iter().find(|(s, _, _)| s == scope) else { return Err("Startup folder not found".into()) };
+        let disabled = dir.join("KitDisabled");
+        let _ = std::fs::create_dir_all(&disabled);
+        let (from, to) = if on { (disabled.join(name), dir.join(name)) } else { (dir.join(name), disabled.join(name)) };
+        if !from.exists() {
+            return Err("The file is no longer there".into());
+        }
+        if to.exists() {
+            return Err(format!("{} already exists", to.display()));
+        }
+        std::fs::rename(&from, &to).map_err(|e| format!("Could not move the file: {e}"))?;
+        return Ok(());
+    }
+    if let Some(path) = id.strip_prefix("task|") {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let out = std::process::Command::new("schtasks")
+                .args(["/Change", "/TN", path, if on { "/ENABLE" } else { "/DISABLE" }])
+                .creation_flags(0x08000000)
+                .output()
+                .map_err(|e| format!("Could not run schtasks: {e}"))?;
+            if !out.status.success() {
+                let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                return Err(if msg.is_empty() { "Windows did not change the task.".into() } else { msg });
+            }
+            return Ok(());
+        }
+        #[cfg(not(windows))]
+        return Err("only on Windows".into());
+    }
+    Err("Unknown item".into())
+}
+
+// ------------------------------------------------------------------ Scoped Explorer refreshes
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_reg_ids() {
+        assert_eq!(parse_reg_id("reg|hku|Software\\Microsoft\\Windows\\CurrentVersion\\Run|OneDrive"), Some(("hku".into(), "Software\\Microsoft\\Windows\\CurrentVersion\\Run|OneDrive".into())));
+        assert_eq!(parse_reg_id("folder|user|x.lnk"), None);
+    }
+
+    #[test]
+    fn reg_roundtrip_hkcu() {
+        if !cfg!(windows) {
+            return;
+        }
+        let key = r"Software\Kit\SelfTest";
+        reg::set_string(HKEY_CURRENT_USER, key, Some("a"), "hello").unwrap();
+        assert_eq!(reg::get_string(HKEY_CURRENT_USER, key, Some("a")).as_deref(), Some("hello"));
+        reg::set_dword(HKEY_CURRENT_USER, key, Some("d"), 7).unwrap();
+        assert_eq!(reg::get_dword(HKEY_CURRENT_USER, key, Some("d")), Some(7));
+        let v = reg::enum_values(HKEY_CURRENT_USER, key);
+        assert!(v.iter().any(|(n, x)| n == "a" && x == "hello"));
+        reg::delete_value(HKEY_CURRENT_USER, key, "a").unwrap();
+        assert!(reg::get_string(HKEY_CURRENT_USER, key, Some("a")).is_none());
+        let _ = reg::delete_tree(HKEY_CURRENT_USER, r"Software\Kit\SelfTest");
+        assert!(!reg::exists(HKEY_CURRENT_USER, key));
+    }
+}
