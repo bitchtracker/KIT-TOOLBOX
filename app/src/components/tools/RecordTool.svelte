@@ -58,6 +58,7 @@
       {:else if rec.status === "recording"}
         <div class="flex"><span class="dot"></span><span class="big" id="rec-time">{elapsed(now)}</span></div>
         {#if !isScreen}<div class="meter"><div style={`width:${meter}%`} class:hot={rec.level > -12}></div></div>{/if}
+        {#if isScreen && rec.encoder}<small id="rec-encoder">Encoding with {rec.encoder}</small>{/if}
         <button id="rec-stop" class="primary" onclick={stopRecording}>Stop and save</button>
         {#if isScreen && hideKit}<small>Kit was minimized. Click it in the taskbar to come back and stop.</small>{/if}
       {:else}

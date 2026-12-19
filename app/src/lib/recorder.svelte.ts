@@ -3,6 +3,8 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { baseName, cancelProcess, fileSize, makeOutputDir, newProcId, procWrite, removeFile, runCapture, runProcess, tempDir, uniquePath } from "./backend";
 import { settings, toast } from "./state.svelte";
+import { chooseEncoder, cpuEncoder } from "./encoder.svelte";
+import { qualityCodecArgs } from "./videoencode";
 
 export interface ScreenArea { x: number; y: number; w: number; h: number } // physical pixels on the virtual desktop; w=0 → all screens
 
@@ -15,7 +17,8 @@ export const rec = $state<{
   procId: string;
   lastOutput: string;
   error: string;
-}>({ kind: "", status: "idle", startedAt: 0, countdown: 0, level: -70, procId: "", lastOutput: "", error: "" });
+  encoder: string;
+}>({ kind: "", status: "idle", startedAt: 0, countdown: 0, level: -70, procId: "", lastOutput: "", error: "", encoder: "" });
 
 let stopRequested = false;
 
@@ -44,32 +47,47 @@ async function finish(tmp: string, outName: string, remuxTo: string) {
 }
 
 export async function startScreenRecording(o: { area: ScreenArea; fps: number; cursor: boolean; mic: string; countdown: number; hideKit: boolean }) {
+  await startScreenRecordingWith(o, false);
+}
+
+async function startScreenRecordingWith(o: { area: ScreenArea; fps: number; cursor: boolean; mic: string; countdown: number; hideKit: boolean }, forceCpu: boolean) {
   if (rec.status !== "idle") return;
   rec.kind = "screen";
   rec.error = "";
   rec.lastOutput = "";
+  rec.encoder = "";
   stopRequested = false;
   for (rec.countdown = o.countdown, rec.status = "countdown"; rec.countdown > 0; rec.countdown--) {
     await new Promise((r) => setTimeout(r, 1000));
     if (stopRequested) { rec.status = "idle"; rec.kind = ""; return; }
   }
+  const chosen = forceCpu ? cpuEncoder("h264") : await chooseEncoder("settings", "h264");
   if (o.hideKit) await getCurrentWindow().minimize();
   const tmp = await uniquePath(await tempDir(), "kit-recording.mkv");
   const id = newProcId("rec");
   rec.procId = id;
   rec.status = "recording";
   rec.startedAt = Date.now();
+  rec.encoder = chosen.label;
   const args = [
     // (ffmpeg 9 rejects -thread_queue_size on these inputs; a small dshow buffer keeps the mic in sync)
     "-hide_banner", "-y", ...gdigrabArgs(o.area, o.fps, o.cursor),
     ...(o.mic ? ["-f", "dshow", "-audio_buffer_size", "50", "-i", `audio=${o.mic}`] : []),
     "-map", "0:v", ...(o.mic ? ["-map", "1:a", "-c:a", "aac", "-b:a", "160k"] : []),
-    "-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p",
+    "-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2", ...qualityCodecArgs(chosen, 23, "ultrafast"),
     tmp,
   ];
   const res = await runProcess("ffmpeg", args, { id, stdin: true });
   if (o.hideKit) { const w = getCurrentWindow(); await w.unminimize(); await w.setFocus(); }
   if (!(await fileSize(tmp))) {
+    if (chosen.gpu && !stopRequested) {
+      rec.status = "idle";
+      rec.kind = "";
+      rec.encoder = "";
+      toast(`GPU recording failed (${chosen.label}); retrying on CPU.`);
+      await startScreenRecordingWith({ ...o, countdown: 0 }, true);
+      return;
+    }
     rec.status = "idle";
     rec.kind = "";
     rec.error = /audio=|dshow/i.test(res.stderr) ? "The microphone could not be opened." : res.stderr.split("\n").filter(Boolean).slice(-2).join(" ") || "Recording failed.";

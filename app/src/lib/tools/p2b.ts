@@ -7,7 +7,12 @@ import {
 } from "../backend";
 import { outName } from "../jobs.svelte";
 import { probe, parseTime, fmtBytes, lastLines, filterPath, VIDEO_EXT, AUDIO_EXT, IMAGE_EXT } from "../media";
-import { x264, aac, faststart } from "./video";
+import { aac, faststart } from "./video";
+import { encoderOption } from "../encoder.svelte";
+import { adjustFilters, adjustFormat } from "../imageadjust";
+import AdjustImagePreview from "../../components/AdjustImagePreview.svelte";
+import StabilizePreview from "../../components/StabilizePreview.svelte";
+import { qualityCodecArgs, runVideoEncode } from "../videoencode";
 import { filterAudio } from "./audio";
 import { encodeImage, sameFmt, QUALITY } from "./images";
 import { soffice, ARCHIVES, CALC, sevenProgress } from "./docs";
@@ -78,6 +83,7 @@ const videoTools: ToolDef[] = [
       { key: "parts", label: "Number of parts", type: "number", default: 2, min: 2, max: 100, step: 1, show: (o) => o.mode === "parts" },
       { key: "times", label: "Cut at", type: "text", default: "", placeholder: "1:30, 4:00, 10:15", show: (o) => o.mode === "times" },
       { key: "exact", label: "Exact cuts", type: "switch", default: true, help: "Re-encodes so every cut is frame-exact. Off = instant, but cuts snap to the nearest keyframe." },
+      encoderOption(),
     ],
     validate: (_f, o) => (o.mode === "times" && !String(o.times ?? "").trim() ? "Enter the times to cut at." : null),
     async runEach(f, ctx) {
@@ -100,10 +106,13 @@ const videoTools: ToolDef[] = [
       for (let i = 0; i < bounds.length - 1; i++) {
         const s = bounds[i], len = bounds[i + 1] - bounds[i];
         const out = `${dir}\\${stemOf(f.name)}-part${String(i + 1).padStart(3, "0")}.${ext}`;
-        const enc = ctx.opts.exact ? [...x264(20), ...(p.hasAudio ? aac("160k") : [])] : ["-c", "copy", "-avoid_negative_ts", "make_zero"];
         ctx.status(`Part ${i + 1} of ${bounds.length - 1}…`);
-        await ctx.ffmpeg(["-ss", s.toFixed(3), "-i", f.path, "-t", len.toFixed(3), "-map", "0:v:0", "-map", "0:a:0?", ...enc, ...(ext === "mp4" || ext === "mov" ? faststart : []), out],
-          len, [i / (bounds.length - 1), (i + 1) / (bounds.length - 1)]);
+        const range: [number, number] = [i / (bounds.length - 1), (i + 1) / (bounds.length - 1)];
+        if (ctx.opts.exact) {
+          await runVideoEncode(ctx, ctx.opts, "h264", (e) => ["-ss", s.toFixed(3), "-i", f.path, "-t", len.toFixed(3), "-map", "0:v:0", "-map", "0:a:0?", ...qualityCodecArgs(e, 20), ...(p.hasAudio ? aac("160k") : []), ...(ext === "mp4" || ext === "mov" ? faststart : []), out], len, range);
+        } else {
+          await ctx.ffmpeg(["-ss", s.toFixed(3), "-i", f.path, "-t", len.toFixed(3), "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-avoid_negative_ts", "make_zero", ...(ext === "mp4" || ext === "mov" ? faststart : []), out], len, range);
+        }
       }
       if (!ctx.opts.exact) ctx.note("Fast mode cuts at the nearest keyframe, so parts can be a little longer or shorter.");
       const n = (await listDir(dir)).length;
@@ -126,8 +135,10 @@ const videoTools: ToolDef[] = [
     options: [
       { key: "strength", label: "Smoothing", type: "seg", default: "medium", choices: [{ value: "low", label: "Light" }, { value: "medium", label: "Medium" }, { value: "high", label: "Strong" }] },
       { key: "edges", label: "Moving edges", type: "seg", default: "zoom", choices: [{ value: "zoom", label: "Zoom in to hide" }, { value: "black", label: "Keep (black borders)" }] },
+      encoderOption(),
     ],
     note: "Analyses the motion first, then corrects it. Takes about twice as long as a normal conversion.",
+    preview: StabilizePreview,
     async runEach(f, ctx) {
       const p = await probe(f.path);
       if (!p.hasVideo) throw new Error("No video stream found.");
@@ -139,8 +150,8 @@ const videoTools: ToolDef[] = [
       ctx.status("Stabilizing…");
       const zoom = ctx.opts.edges === "zoom" ? "optzoom=1:zoomspeed=0.2" : "optzoom=0:crop=black";
       const out = await ctx.out(outName(f, "-stabilized", "mp4"));
-      await ctx.ffmpeg(["-i", f.path, "-map", "0:v:0", "-map", "0:a:0?", "-vf", `vidstabtransform=input=${trf}:smoothing=${smooth}:${zoom},unsharp=5:5:0.8:3:3:0.4`,
-        ...x264(20), "-c:a", "copy", ...faststart, out], p.duration, [0.45, 1]);
+      await runVideoEncode(ctx, ctx.opts, "h264", (e) => ["-i", f.path, "-map", "0:v:0", "-map", "0:a:0?", "-vf", `vidstabtransform=input=${trf}:smoothing=${smooth}:${zoom},unsharp=5:5:0.8:3:3:0.4`,
+        ...qualityCodecArgs(e, 20), "-c:a", "copy", ...faststart, out], p.duration, [0.45, 1]);
       ctx.addOutput(out);
     },
     network: "none",
@@ -160,6 +171,7 @@ const videoTools: ToolDef[] = [
       { key: "mode", label: "Loop", type: "seg", default: "times", choices: [{ value: "times", label: "Number of times" }, { value: "length", label: "Until length" }, { value: "boomerang", label: "Boomerang" }] },
       { key: "times", label: "Play", type: "number", default: 3, min: 2, max: 100, step: 1, suffix: "×", show: (o) => o.mode !== "length" },
       { key: "length", label: "Total length", type: "time", default: "1:00", placeholder: "1:00", show: (o) => o.mode === "length" },
+      encoderOption(),
     ],
     async runEach(f, ctx) {
       const p = await probe(f.path);
@@ -171,15 +183,17 @@ const videoTools: ToolDef[] = [
         if (p.duration > 60) throw new Error("Boomerang works with clips up to 60 seconds.");
         const n = Number(ctx.opts.times);
         const total = p.duration * 2 * n;
-        await ctx.ffmpeg(["-i", f.path, "-filter_complex", `[0:v:0]${evenScale},split[a][b];[b]reverse[r];[a][r]concat=n=2:v=1:a=0,loop=loop=${n - 1}:size=32767:start=0,format=yuv420p[v]`,
-          "-map", "[v]", "-an", ...x264(20), ...faststart, out], total);
+        await runVideoEncode(ctx, ctx.opts, "h264", (e) => ["-i", f.path, "-filter_complex", `[0:v:0]${evenScale},split[a][b];[b]reverse[r];[a][r]concat=n=2:v=1:a=0,loop=loop=${n - 1}:size=32767:start=0,format=yuv420p[v]`,
+          "-map", "[v]", "-an", ...qualityCodecArgs(e, 20), ...faststart, out], total);
         if (p.hasAudio) ctx.note("Boomerang videos have no sound.");
       } else {
         const total = ctx.opts.mode === "length" ? parseTime(ctx.opts.length) ?? 60 : p.duration * Number(ctx.opts.times);
         const loops = ctx.opts.mode === "length" ? -1 : Number(ctx.opts.times) - 1;
-        // stream copy where possible (instant); GIFs need encoding
-        const enc = gif ? ["-vf", `${evenScale},format=yuv420p`, ...x264(20)] : ["-c", "copy"];
-        await ctx.ffmpeg(["-stream_loop", String(loops), "-i", f.path, "-map", "0:v:0", "-map", "0:a:0?", "-t", total.toFixed(3), ...enc, ...faststart, out], total);
+        if (gif) {
+          await runVideoEncode(ctx, ctx.opts, "h264", (e) => ["-stream_loop", String(loops), "-i", f.path, "-map", "0:v:0", "-map", "0:a:0?", "-t", total.toFixed(3), "-vf", `${evenScale},format=yuv420p`, ...qualityCodecArgs(e, 20), ...faststart, out], total);
+        } else {
+          await ctx.ffmpeg(["-stream_loop", String(loops), "-i", f.path, "-map", "0:v:0", "-map", "0:a:0?", "-t", total.toFixed(3), "-c", "copy", ...faststart, out], total);
+        }
       }
       ctx.addOutput(out);
     },
@@ -200,6 +214,7 @@ const videoTools: ToolDef[] = [
       { key: "format", label: "Format", type: "seg", default: "mp4", choices: [{ value: "mp4", label: "MP4" }, { value: "webm", label: "WebM" }] },
       { key: "repeat", label: "Repeat", type: "number", default: 1, min: 1, max: 50, step: 1, suffix: "×", help: "Short GIFs can be repeated so the video plays longer." },
       { key: "bg", label: "Transparent areas", type: "color", default: "#ffffff" },
+      encoderOption(),
     ],
     note: "Videos are usually 5–20× smaller than the GIF.",
     async runEach(f, ctx) {
@@ -210,8 +225,13 @@ const videoTools: ToolDef[] = [
       const webm = ctx.opts.format === "webm";
       const out = await ctx.out(outName(f, "", ctx.opts.format));
       const reps = Number(ctx.opts.repeat) || 1;
-      await ctx.ffmpeg(["-stream_loop", String(reps - 1), "-i", f.path, "-filter_complex", graph, "-map", "[v]", "-an",
-        ...(webm ? ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "34", "-row-mt", "1"] : [...x264(22), ...faststart]), out], p.duration * reps);
+      if (webm) {
+        await ctx.ffmpeg(["-stream_loop", String(reps - 1), "-i", f.path, "-filter_complex", graph, "-map", "[v]", "-an",
+          "-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "34", "-row-mt", "1", out], p.duration * reps);
+      } else {
+        await runVideoEncode(ctx, ctx.opts, "h264", (e) => ["-stream_loop", String(reps - 1), "-i", f.path, "-filter_complex", graph, "-map", "[v]", "-an",
+          ...qualityCodecArgs(e, 22), ...faststart, out], p.duration * reps);
+      }
       ctx.addOutput(out);
     },
     network: "none",
@@ -240,6 +260,7 @@ const videoTools: ToolDef[] = [
       { key: "style", label: "Style", type: "seg", default: "outline", choices: [{ value: "outline", label: "Outline" }, { value: "box", label: "Box behind" }, { value: "plain", label: "Plain" }] },
       { key: "start", label: "Show from", type: "time", default: "", placeholder: "start" },
       { key: "end", label: "Until", type: "time", default: "", placeholder: "end" },
+      encoderOption(),
     ],
     validate: (_f, o) => (String(o.text ?? "").trim() ? null : "Enter the text to show."),
     async runEach(f, ctx) {
@@ -261,7 +282,7 @@ const videoTools: ToolDef[] = [
       const enable = a !== null || b !== null ? `:enable='between(t,${a ?? 0},${b ?? 1e9})'` : "";
       const vf = `drawtext=fontfile=${fontPath(o.font)}:textfile=${filterPath(textFile)}:expansion=none:fontsize=${fs}:fontcolor=${hexColor(o.color)}:line_spacing=${Math.round(fs * 0.2)}:text_align=C:x=${x}:y=${y}${style}${enable}`;
       const out = await ctx.out(outName(f, "-text", "mp4"));
-      await ctx.ffmpeg(["-i", f.path, "-map", "0:v:0", "-map", "0:a:0?", "-vf", vf, ...x264(20), "-c:a", "copy", ...faststart, out], p.duration);
+      await runVideoEncode(ctx, ctx.opts, "h264", (e) => ["-i", f.path, "-map", "0:v:0", "-map", "0:a:0?", "-vf", vf, ...qualityCodecArgs(e, 20), "-c:a", "copy", ...faststart, out], p.duration);
       ctx.addOutput(out);
     },
     network: "none",
@@ -286,6 +307,7 @@ const videoTools: ToolDef[] = [
         { value: "1920x1080", label: "1080p landscape" }, { value: "1280x720", label: "720p landscape" }, { value: "1080x1920", label: "Portrait 9:16 (stories)" }, { value: "1080x1080", label: "Square" }] },
       { key: "fit", label: "Photos that don't fit", type: "seg", default: "blur", choices: [{ value: "blur", label: "Blurred background" }, { value: "pad", label: "Black bars" }, { value: "fill", label: "Fill (crop)" }] },
       { key: "music", label: "Music (optional)", type: "file", default: "", accept: AUDIO_EXT },
+      encoderOption(),
     ],
     note: "Photos play in the order of the list; drag them to reorder.",
     async runAll(files, ctx) {
@@ -328,8 +350,8 @@ const videoTools: ToolDef[] = [
       const ai = files.length;
       if (o.music) parts.push(`[${ai}:a]afade=t=out:st=${Math.max(0, total - 2).toFixed(3)}:d=2[a]`);
       const out = await ctx.out(`Slideshow.mp4`);
-      await ctx.ffmpeg([...args, ...music, "-filter_complex", parts.join(";"), "-map", `[${last}]`, ...(o.music ? ["-map", "[a]", ...aac("192k")] : []),
-        "-t", total.toFixed(3), ...x264(21), "-r", "30", ...faststart, out], total);
+      await runVideoEncode(ctx, ctx.opts, "h264", (e) => [...args, ...music, "-filter_complex", parts.join(";"), "-map", `[${last}]`, ...(o.music ? ["-map", "[a]", ...aac("192k")] : []),
+        "-t", total.toFixed(3), ...qualityCodecArgs(e, 21), "-r", "30", ...faststart, out], total);
       ctx.addOutput(out);
     },
     network: "none",
@@ -681,27 +703,12 @@ const imageTools: ToolDef[] = [
       { key: "borderColor", label: "Border color", type: "color", default: "#ffffff", show: (o) => Number(o.border) > 0 },
       { key: "radius", label: "Round corners", type: "number", default: 0, min: 0, max: 50, step: 1, suffix: "%", help: "Saved as PNG (or WebP) so the corners can be transparent." },
     ],
+    preview: AdjustImagePreview,
     async runEach(f, ctx) {
       const o = ctx.opts;
       const p = await probe(f.path);
-      const vf: string[] = [];
-      if (o.look === "gray") vf.push("hue=s=0");
-      if (o.look === "sepia") vf.push("colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131");
-      if (o.look === "invert") vf.push("format=rgba", "lutrgb=r=negval:g=negval:b=negval");
-      const br = Number(o.brightness), co = Number(o.contrast), sa = Number(o.saturation);
-      if (br || co || sa !== 100) vf.push(`eq=brightness=${(br / 250).toFixed(3)}:contrast=${(1 + co / 100).toFixed(3)}:saturation=${(sa / 100).toFixed(3)}`);
-      if (o.sharpen !== "off") vf.push(o.sharpen === "strong" ? "unsharp=5:5:1.6" : "unsharp=5:5:0.8");
-      if (Number(o.blur) > 0) vf.push(`gblur=sigma=${(Number(o.blur) * Math.max(p.dispW, p.dispH)) / 1500}`);
-      const b = Number(o.border);
-      if (b > 0) vf.push("format=rgba", `pad=iw+${2 * b}:ih+${2 * b}:${b}:${b}:color=${hexColor(o.borderColor)}`);
-      const rPct = Number(o.radius);
-      let fmt = sameFmt(f);
-      if (rPct > 0) {
-        if (fmt !== "webp") fmt = "png";
-        const R = `(min(W,H)*${(rPct / 100).toFixed(3)}/2)`;
-        // alpha = 0 outside the rounded rectangle
-        vf.push("format=rgba", `geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='alpha(X,Y)*lte(hypot(max(0,abs(X-W/2+0.5)-(W/2-${R})),max(0,abs(Y-H/2+0.5)-(H/2-${R}))),${R})'`);
-      }
+      const vf = adjustFilters(o, p.dispW, p.dispH);
+      const fmt = adjustFormat(sameFmt(f), Number(o.radius));
       if (!vf.length) throw new Error("Nothing to change: pick a look or move a slider.");
       const enc = encodeImage(fmt, QUALITY.high);
       const out = await ctx.out(outName(f, "-adjusted", fmt));

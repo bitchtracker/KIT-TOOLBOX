@@ -204,7 +204,8 @@ eq(code("decode: Stream map '0:a:0' matches no streams."), "unsupported", "no au
 eq(code("decode: Decoder (codec xyz) not found"), "unsupported", "missing decoder → unsupported");
 eq(code("something odd"), "unexpected", "unknown → unexpected");
 ok(S.mapBackendError(new Error("offline: x")).code === "offline", "Error objects mapped too");
-ok(Object.keys(S.ERROR_TITLES).length === 14 && Object.values(S.ERROR_TITLES).every((t) => t.length > 3), "every error has a title");
+ok(Object.keys(S.ERROR_TITLES).length === 21 && Object.values(S.ERROR_TITLES).every((t) => t.length > 3), "every error has a title");
+ok(S.ERROR_TITLES.private === "Private video" && S.ERROR_TITLES.live === "Live stream" && S.ERROR_TITLES.invalid === "Not a valid link", "link errors have titles");
 const e2 = new S.SongIdError("nomatch", "x");
 ok(S.mapBackendError(e2) === e2, "SongIdError passes through");
 

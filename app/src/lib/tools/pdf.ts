@@ -4,6 +4,7 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { extOf, stemOf, joinPath, readFile, writeFile, writeText, makeDir, fileSize, compressPdfImages } from "../backend";
 import { outName } from "../jobs.svelte";
 import { probe, IMAGE_EXT, lastLines } from "../media";
+import CompressPdfPreview from "../../components/CompressPdfPreview.svelte";
 import type { InFile, RunCtx, ToolDef } from "../types";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -151,6 +152,7 @@ export const pdfTools: ToolDef[] = [
         { value: "lossless", label: "Lossless" }, { value: "balanced", label: "Balanced" }, { value: "strong", label: "Strong" }],
         help: "Lossless only repacks the file. Balanced and Strong also shrink and recompress the images (scans, photos)." },
     ],
+    preview: CompressPdfPreview,
     async runEach(f, ctx) {
       const out = await ctx.out(outName(f, "-compressed", "pdf"));
       const lvl = ctx.opts.level as string;

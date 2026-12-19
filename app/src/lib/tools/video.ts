@@ -1,6 +1,10 @@
 import { baseName, joinPath, stemOf, extOf, writeText, makeDir, fileSize } from "../backend";
 import { outName } from "../jobs.svelte";
 import { probe, parseTime, atempoChain, fmtTime, fmtBytes, VIDEO_EXT } from "../media";
+import { encoderOption, chooseEncoder } from "../encoder.svelte";
+import { bitrateCodecArgs, qualityCodecArgs, runVideoEncode } from "../videoencode";
+import { compressCrf, maxResFilter, targetSizePlan } from "../videoplan";
+import CompressVideoPreview from "../../components/CompressVideoPreview.svelte";
 import type { InFile, RunCtx, ToolDef } from "../types";
 
 export const x264 = (crf: number, preset = "medium") => [
@@ -41,7 +45,8 @@ export const videoTools: ToolDef[] = [
       { key: "mode", label: "Mode", type: "seg", default: "quality", choices: [
         { value: "quality", label: "Quality" }, { value: "size", label: "Target size" }] },
       { key: "quality", label: "Quality", type: "seg", default: "balanced", show: (o) => (o.mode ?? "quality") === "quality", choices: [
-        { value: "small", label: "Small" }, { value: "balanced", label: "Balanced" }, { value: "high", label: "High" }] },
+        { value: "small", label: "Small" }, { value: "balanced", label: "Balanced" }, { value: "high", label: "High" }],
+        help: "For the smallest file, use CPU." },
       { key: "codec", label: "Codec", type: "select", default: "h264", show: (o) => (o.mode ?? "quality") === "quality", choices: [
         { value: "h264", label: "H.264 – plays everywhere" }, { value: "h265", label: "H.265 – smaller, newer devices" }] },
       { key: "maxres", label: "Max resolution", type: "select", default: "orig", show: (o) => (o.mode ?? "quality") === "quality", choices: [
@@ -53,8 +58,10 @@ export const videoTools: ToolDef[] = [
       { key: "custom", label: "Size", type: "number", default: 16, min: 1, max: 4000, step: 1, suffix: "MB", show: (o) => o.mode === "size" && o.target === "custom" },
       { key: "audio", label: "Audio", type: "seg", default: "96k", show: (o) => o.mode === "size", choices: [
         { value: "64k", label: "Low" }, { value: "96k", label: "Normal" }, { value: "160k", label: "High" }, { value: "none", label: "Remove" }] },
+      encoderOption(),
     ],
     note: "Quality keeps a constant quality. Target size uses two passes so the result lands just under the limit; the resolution is lowered automatically when needed.",
+    preview: CompressVideoPreview,
     async runEach(f, ctx) {
       const p = await probe(f.path);
       if (ctx.opts.mode === "size") {
@@ -63,13 +70,53 @@ export const videoTools: ToolDef[] = [
         if (!(mb > 0)) throw new Error("Enter a target size in MB.");
         if (f.size && f.size <= mb * 1e6 * 0.98) ctx.note(`${f.name} was already under ${mb} MB; it was re-encoded anyway.`);
         const audioK = ctx.opts.audio === "none" || !p.hasAudio ? 0 : parseInt(ctx.opts.audio);
-        // 1 MB = 1,000,000 bytes (what Discord/mail clients count); keep 4% for container overhead
-        const totalK = (mb * 1e6 * 8 * 0.96) / 1000 / p.duration;
-        const videoK = Math.floor(totalK - audioK);
-        if (videoK < 60) throw new Error(`This video is too long to fit in ${mb} MB with watchable quality (${Math.round(totalK)} kb/s available). Trim it first or pick a bigger size.`);
-        const short = Math.min(p.dispW, p.dispH);
-        const cap = videoK < 400 ? 360 : videoK < 900 ? 480 : videoK < 2000 ? 720 : videoK < 4500 ? 1080 : 0;
-        const vf = cap && short > cap ? [p.dispW >= p.dispH ? `scale=-2:${cap}` : `scale=${cap}:-2`] : [];
+        const plan = targetSizePlan(mb, p.duration, audioK, p.dispW, p.dispH);
+        const vf = plan.vf;
+        const cap = plan.cap;
+        const out = await ctx.out(outName(f, `-${mb}MB`, "mp4"));
+        const targetBytes = mb * 1e6;
+        const gpu = await chooseEncoder(ctx.opts.encoder, "h264");
+        if (gpu.gpu) {
+          if (!ctx.opts.__encoderNoted) {
+            ctx.opts.__encoderNoted = true;
+            ctx.note(`Encoder: ${gpu.label}`);
+          }
+          try {
+            let currentK = plan.videoK;
+            let retried = false;
+            let finalSize = 0;
+            for (let attempt = 0; attempt < 2; attempt++) {
+              ctx.status(attempt === 0 ? "Encoding for the target size…" : "Adjusting the bitrate and retrying…");
+              const encArgs = bitrateCodecArgs(gpu, currentK, "medium");
+              await ctx.ffmpeg([
+                "-hwaccel", "auto", "-i", f.path, "-map", "0:v:0", ...(vf.length ? ["-vf", vf.join(",")] : []), ...encArgs,
+                ...(audioK ? ["-map", "0:a:0", ...aac(`${audioK}k`)] : ["-an"]), ...faststart, out,
+              ], p.duration);
+              finalSize = await fileSize(out);
+              if (!retried && Math.abs(finalSize - targetBytes) / targetBytes > 0.05) {
+                const adjusted = Math.max(60, Math.round(currentK * ((targetBytes * 0.96) / Math.max(1, finalSize))));
+                if (Math.abs(adjusted - currentK) >= 10) {
+                  currentK = adjusted;
+                  retried = true;
+                  continue;
+                }
+              }
+              break;
+            }
+            if (Math.abs(finalSize - targetBytes) / targetBytes > 0.05) {
+              ctx.note("The GPU encoder couldn't match the target size closely enough; retrying on CPU.");
+            } else {
+              if (finalSize > mb * 1e6) ctx.note(`${baseName(out)} came out at ${fmtBytes(finalSize)}, slightly over ${mb} MB. Try a smaller target.`);
+              if (vf.length) ctx.note(`Resolution lowered to ${cap}p to keep it sharp at this size.`);
+              ctx.addOutput(out);
+              return;
+            }
+          } catch (e) {
+            if (ctx.isCancelled()) throw e;
+            ctx.note(`GPU encoding failed (${gpu.label}); retried on CPU.`);
+          }
+        }
+        const videoK = plan.videoK;
         const dir = await ctx.tmp("pass");
         await makeDir(dir);
         const log = `${dir}\\x264`;
@@ -77,7 +124,6 @@ export const videoTools: ToolDef[] = [
         ctx.status("Pass 1 of 2…");
         await ctx.ffmpeg(["-i", f.path, ...common, "-pass", "1", "-an", "-f", "null", "NUL"], p.duration, [0, 0.45]);
         ctx.status("Pass 2 of 2…");
-        const out = await ctx.out(outName(f, `-${mb}MB`, "mp4"));
         await ctx.ffmpeg(["-i", f.path, ...common, "-pass", "2", ...(audioK ? ["-map", "0:a:0", ...aac(`${audioK}k`)] : ["-an"]), ...faststart, out], p.duration, [0.45, 1]);
         const size = await fileSize(out);
         if (size > mb * 1e6) ctx.note(`${baseName(out)} came out at ${fmtBytes(size)}, slightly over ${mb} MB. Try a smaller target.`);
@@ -87,18 +133,15 @@ export const videoTools: ToolDef[] = [
       }
       if (!p.hasVideo) throw new Error("No video stream found.");
       const h265 = ctx.opts.codec === "h265";
-      const crf = { small: h265 ? 31 : 29, balanced: h265 ? 27 : 25, high: h265 ? 23 : 21 }[ctx.opts.quality as string] ?? 25;
+      const crf = compressCrf(ctx.opts.quality as string, h265);
       const vf: string[] = [];
-      const t = Number(ctx.opts.maxres);
-      if (t) {
-        const short = Math.min(p.dispW, p.dispH);
-        if (short > t) vf.push(p.dispW >= p.dispH ? `scale=-2:${t}` : `scale=${t}:-2`);
-      }
+      const scale = maxResFilter(p.dispW, p.dispH, Number(ctx.opts.maxres));
+      if (scale) vf.push(scale);
       const out = await ctx.out(outName(f, "-compressed", "mp4"));
-      await ctx.ffmpeg([
+      await runVideoEncode(ctx, ctx.opts, h265 ? "hevc" : "h264", (enc) => [
         "-i", f.path, "-map", "0:v:0", ...(ctx.opts.noaudio ? [] : ["-map", "0:a:0?"]),
         ...(vf.length ? ["-vf", vf.join(",")] : []),
-        ...(h265 ? ["-c:v", "libx265", "-preset", "medium", "-crf", String(crf), "-pix_fmt", "yuv420p", "-tag:v", "hvc1", "-x265-params", "log-level=error"] : x264(crf)),
+        ...qualityCodecArgs(enc, crf),
         ...(ctx.opts.noaudio ? ["-an"] : aac(ctx.opts.quality === "small" ? "96k" : "128k")),
         "-map_metadata", "0", ...faststart, out,
       ], p.duration);
@@ -123,6 +166,7 @@ export const videoTools: ToolDef[] = [
         { value: "webm", label: "WebM" }, { value: "avi", label: "AVI" }] },
       { key: "fast", label: "Keep original quality when possible", type: "switch", default: true,
         help: "Copies the streams without re-encoding if the new format supports them." },
+      encoderOption(),
     ],
     async runEach(f, ctx) {
       const p = await probe(f.path);
@@ -145,14 +189,25 @@ export const videoTools: ToolDef[] = [
         avi: { v: ["-c:v", "mpeg4", "-q:v", "3", "-vtag", "xvid"], a: ["-c:a", "libmp3lame", "-q:a", "2"] },
       };
       const out = await ctx.out(outName(f, "", fmt));
-      await ctx.ffmpeg([
-        "-i", f.path, "-map", "0:v:0?", "-map", "0:a?", ...(fmt === "mkv" ? ["-map", "0:s?"] : []),
-        ...(copyV ? ["-c:v", "copy"] : enc[fmt].v),
-        ...(copyA ? ["-c:a", "copy"] : enc[fmt].a),
-        ...(fmt === "mkv" ? ["-c:s", "copy"] : []),
-        ...(fmt === "mp4" || fmt === "mov" ? faststart : []),
-        "-map_metadata", "0", out,
-      ], p.duration);
+      if (!copyV && ["mp4", "mov", "mkv"].includes(fmt)) {
+        await runVideoEncode(ctx, ctx.opts, "h264", (e) => [
+          "-i", f.path, "-map", "0:v:0?", "-map", "0:a?", ...(fmt === "mkv" ? ["-map", "0:s?"] : []),
+          ...qualityCodecArgs(e, 20),
+          ...(copyA ? ["-c:a", "copy"] : enc[fmt].a),
+          ...(fmt === "mkv" ? ["-c:s", "copy"] : []),
+          ...(fmt === "mp4" || fmt === "mov" ? faststart : []),
+          "-map_metadata", "0", out,
+        ], p.duration);
+      } else {
+        await ctx.ffmpeg([
+          "-i", f.path, "-map", "0:v:0?", "-map", "0:a?", ...(fmt === "mkv" ? ["-map", "0:s?"] : []),
+          ...(copyV ? ["-c:v", "copy"] : enc[fmt].v),
+          ...(copyA ? ["-c:a", "copy"] : enc[fmt].a),
+          ...(fmt === "mkv" ? ["-c:s", "copy"] : []),
+          ...(fmt === "mp4" || fmt === "mov" ? faststart : []),
+          "-map_metadata", "0", out,
+        ], p.duration);
+      }
       ctx.addOutput(out);
       if (copyV && copyA) ctx.note(`${f.name}: streams copied without re-encoding.`);
     },
@@ -175,6 +230,7 @@ export const videoTools: ToolDef[] = [
       { key: "mode", label: "Mode", type: "seg", default: "fast", choices: [
         { value: "fast", label: "Fast (no re-encode)" }, { value: "exact", label: "Frame-exact" }],
         help: "Fast cuts on the nearest keyframe, so it can start up to a few seconds early." },
+      encoderOption(),
     ],
     async runEach(f, ctx) {
       const p = await probe(f.path);
@@ -185,7 +241,7 @@ export const videoTools: ToolDef[] = [
       if (ctx.opts.mode === "fast") {
         await ctx.ffmpeg([...common, "-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero", ...faststart, out], end - start);
       } else {
-        await ctx.ffmpeg([...common, "-map", "0:v:0", "-map", "0:a?", ...x264(18), ...aac("192k"), ...faststart, out], end - start);
+        await runVideoEncode(ctx, ctx.opts, "h264", (enc) => [...common, "-map", "0:v:0", "-map", "0:a?", ...qualityCodecArgs(enc, 18), ...aac("192k"), ...faststart, out], end - start);
       }
       ctx.addOutput(out);
     },
@@ -211,6 +267,7 @@ export const videoTools: ToolDef[] = [
       { key: "h", label: "Height", type: "number", default: 720, min: 16, max: 8192, suffix: "px", show: (o) => o.size === "custom" },
       { key: "fit", label: "If the aspect ratio differs", type: "seg", default: "pad", show: (o) => o.size === "custom", choices: [
         { value: "pad", label: "Add bars" }, { value: "crop", label: "Crop" }, { value: "stretch", label: "Stretch" }] },
+      encoderOption(),
     ],
     async runEach(f, ctx) {
       const p = await probe(f.path);
@@ -228,7 +285,7 @@ export const videoTools: ToolDef[] = [
         vf = p.dispW >= p.dispH ? `scale=-2:${t}` : `scale=${t}:-2`;
       }
       const out = await ctx.out(outName(f, "-resized", keepExt(f)));
-      await ctx.ffmpeg(["-i", f.path, "-map", "0:v:0", "-map", "0:a?", "-vf", vf, ...x264(20), "-c:a", "copy", ...faststart, out], p.duration);
+      await runVideoEncode(ctx, ctx.opts, "h264", (enc) => ["-i", f.path, "-map", "0:v:0", "-map", "0:a?", "-vf", vf, ...qualityCodecArgs(enc, 20), "-c:a", "copy", ...faststart, out], p.duration);
       ctx.addOutput(out);
     },
     network: "none",
@@ -255,6 +312,7 @@ export const videoTools: ToolDef[] = [
       { key: "ch", label: "Height", type: "number", default: 1080, min: 16, suffix: "px", show: (o) => o.aspect === "custom" },
       { key: "cx", label: "From left", type: "number", default: 0, min: 0, suffix: "px", show: (o) => o.aspect === "custom" },
       { key: "cy", label: "From top", type: "number", default: 0, min: 0, suffix: "px", show: (o) => o.aspect === "custom" },
+      encoderOption(),
     ],
     async runEach(f, ctx) {
       const p = await probe(f.path);
@@ -271,7 +329,7 @@ export const videoTools: ToolDef[] = [
       }
       w -= w % 2; h -= h % 2;
       const out = await ctx.out(outName(f, "-cropped", keepExt(f)));
-      await ctx.ffmpeg(["-i", f.path, "-map", "0:v:0", "-map", "0:a?", "-vf", `crop=${w}:${h}:${x}:${y}`, ...x264(19), "-c:a", "copy", ...faststart, out], p.duration);
+      await runVideoEncode(ctx, ctx.opts, "h264", (enc) => ["-i", f.path, "-map", "0:v:0", "-map", "0:a?", "-vf", `crop=${w}:${h}:${x}:${y}`, ...qualityCodecArgs(enc, 19), "-c:a", "copy", ...faststart, out], p.duration);
       ctx.addOutput(out);
     },
     network: "none",
@@ -294,6 +352,7 @@ export const videoTools: ToolDef[] = [
       { key: "mode", label: "Method", type: "seg", default: "quick", show: (o) => !["hflip", "vflip"].includes(o.rot), choices: [
         { value: "quick", label: "Instant (lossless)" }, { value: "encode", label: "Re-encode" }],
         help: "Instant only changes the orientation flag. Re-encode if a player or website ignores it." },
+      encoderOption(),
     ],
     async runEach(f, ctx) {
       const p = await probe(f.path);
@@ -311,7 +370,7 @@ export const videoTools: ToolDef[] = [
       }
       const vf = { cw: "transpose=1", ccw: "transpose=2", "180": "hflip,vflip", hflip: "hflip", vflip: "vflip" }[rot]!;
       const out = await ctx.out(outName(f, isFlip ? "-flipped" : "-rotated", keepExt(f)));
-      await ctx.ffmpeg(["-i", f.path, "-map", "0:v:0", "-map", "0:a?", "-vf", vf, "-metadata:s:v:0", "rotate=0", ...x264(19), "-c:a", "copy", ...faststart, out], p.duration);
+      await runVideoEncode(ctx, ctx.opts, "h264", (enc) => ["-i", f.path, "-map", "0:v:0", "-map", "0:a?", "-vf", vf, "-metadata:s:v:0", "rotate=0", ...qualityCodecArgs(enc, 19), "-c:a", "copy", ...faststart, out], p.duration);
       ctx.addOutput(out);
     },
     network: "none",
@@ -333,6 +392,7 @@ export const videoTools: ToolDef[] = [
       { key: "mode", label: "Method", type: "seg", default: "auto", choices: [
         { value: "auto", label: "Automatic" }, { value: "encode", label: "Always re-encode" }],
         help: "Automatic joins without re-encoding when all clips have the same format, size and frame rate." },
+      encoderOption(),
     ],
     async runAll(files, ctx) {
       const ps = await Promise.all(files.map((f) => probe(f.path)));
@@ -369,7 +429,7 @@ export const videoTools: ToolDef[] = [
       });
       parts.push(`${labels.join("")}concat=n=${files.length}:v=1:a=1[v][a]`);
       const out = await ctx.out(`${stemOf(files[0].name)}-merged.mp4`);
-      await ctx.ffmpeg([...args, "-filter_complex", parts.join(";"), "-map", "[v]", "-map", "[a]", ...x264(20), ...aac("192k"), ...faststart, out], total);
+      await runVideoEncode(ctx, ctx.opts, "h264", (enc) => [...args, "-filter_complex", parts.join(";"), "-map", "[v]", "-map", "[a]", ...qualityCodecArgs(enc, 20), ...aac("192k"), ...faststart, out], total);
       ctx.addOutput(out);
     },
     network: "none",
@@ -405,13 +465,13 @@ export const videoTools: ToolDef[] = [
     batch: "each",
     keywords: "backwards rewind",
     note: "Reversing keeps the whole clip in memory. Best for clips under a minute or two.",
-    options: [{ key: "audio", label: "Reverse the sound too", type: "switch", default: true }],
+    options: [{ key: "audio", label: "Reverse the sound too", type: "switch", default: true }, encoderOption()],
     async runEach(f, ctx) {
       const p = await probe(f.path);
       const withAudio = ctx.opts.audio && p.hasAudio;
       const out = await ctx.out(outName(f, "-reversed", keepExt(f)));
-      await ctx.ffmpeg(["-i", f.path, "-map", "0:v:0", ...(withAudio ? ["-map", "0:a:0", "-af", "areverse", ...aac("192k")] : ["-an"]),
-        "-vf", "reverse", ...x264(20), ...faststart, out], p.duration);
+      await runVideoEncode(ctx, ctx.opts, "h264", (enc) => ["-i", f.path, "-map", "0:v:0", ...(withAudio ? ["-map", "0:a:0", "-af", "areverse", ...aac("192k")] : ["-an"]),
+        "-vf", "reverse", ...qualityCodecArgs(enc, 20), ...faststart, out], p.duration);
       ctx.addOutput(out);
     },
     network: "none",
@@ -431,6 +491,7 @@ export const videoTools: ToolDef[] = [
       { key: "speed", label: "Speed", type: "select", default: "2", choices: [...SPEEDS, { value: "custom", label: "Custom" }] },
       { key: "custom", label: "Custom speed", type: "number", default: 1.5, min: 0.1, max: 16, step: 0.05, suffix: "×", show: (o) => o.speed === "custom" },
       { key: "audio", label: "Keep audio", type: "switch", default: true, help: "Pitch stays natural." },
+      encoderOption(),
     ],
     async runEach(f, ctx) {
       const p = await probe(f.path);
@@ -438,9 +499,9 @@ export const videoTools: ToolDef[] = [
       if (!(s > 0)) throw new Error("Speed must be greater than 0.");
       const withAudio = ctx.opts.audio && p.hasAudio;
       const out = await ctx.out(outName(f, `-${s}x`, keepExt(f)));
-      await ctx.ffmpeg(["-i", f.path, "-map", "0:v:0", "-vf", `setpts=PTS/${s}`,
+      await runVideoEncode(ctx, ctx.opts, "h264", (enc) => ["-i", f.path, "-map", "0:v:0", "-vf", `setpts=PTS/${s}`,
         ...(withAudio ? ["-map", "0:a:0", "-af", atempoChain(s), ...aac("192k")] : ["-an"]),
-        ...x264(20), ...faststart, out], p.duration / s);
+        ...qualityCodecArgs(enc, 20), ...faststart, out], p.duration / s);
       ctx.addOutput(out);
     },
     network: "none",

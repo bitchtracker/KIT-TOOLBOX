@@ -34,7 +34,8 @@ export interface SongMatch {
 
 export type SongErrorCode =
   | "offline" | "nomatch" | "unsupported" | "corrupt" | "short" | "silent" | "unavailable" | "ratelimit"
-  | "credentials" | "timeout" | "unexpected" | "cancelled" | "unreachable" | "network";
+  | "credentials" | "timeout" | "unexpected" | "cancelled" | "unreachable" | "network"
+  | "invalid" | "download" | "private" | "age" | "geo" | "removed" | "live";
 
 export class SongIdError extends Error {
   code: SongErrorCode;
@@ -59,6 +60,13 @@ export const ERROR_TITLES: Record<SongErrorCode, string> = {
   cancelled: "Cancelled",
   unreachable: "Service unreachable",
   network: "Network error",
+  invalid: "Not a valid link",
+  download: "Download failed",
+  private: "Private video",
+  age: "Age-restricted video",
+  geo: "Geo-blocked video",
+  removed: "Video unavailable",
+  live: "Live stream",
 };
 
 /** Shortest section worth sending (the service needs a few seconds of sound). */

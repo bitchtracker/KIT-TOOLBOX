@@ -8,6 +8,7 @@
   import { ACCENTS, applyAppearance, saveSettings, settings, toast } from "../lib/state.svelte";
   import { syncKeepAwake } from "../lib/jobs.svelte";
   import { applyHotkey } from "../lib/hotkey";
+  import { encoderState, loadEncoders } from "../lib/encoder.svelte";
 
   let versions = $state<Record<string, string>>({});
   let soffice = $state<string | null>(null);
@@ -91,6 +92,7 @@
   }
   $effect(() => {
     loadVersions();
+    if (!encoderState.info && !encoderState.loading) void loadEncoders(false);
   });
 
   async function updateYtdlp() {
@@ -165,6 +167,34 @@
     </section>
 
     <section class="panel stack">
+      <h2>Video</h2>
+      <div class="between">
+        <label for="video-encoder">Encoder</label>
+        <select id="video-encoder" value={settings.videoEncoder} onchange={(e) => { settings.videoEncoder = (e.currentTarget as HTMLSelectElement).value; saveSettings(); }}>
+          <option value="auto">Auto</option>
+          <option value="cpu">CPU only</option>
+          {#each encoderState.info?.encoders ?? [] as enc}
+            <option value={enc.id}>{enc.label}</option>
+          {/each}
+        </select>
+      </div>
+      <small>
+        {#if encoderState.loading}
+          Detecting GPU encoders…
+        {:else if (encoderState.info?.encoders.length ?? 0) > 0}
+          Detected: {encoderState.info!.encoders.map((e) => e.label).join(", ")}. Auto picks the best working GPU encoder, else CPU.
+        {:else if encoderState.info}
+          No GPU encoder found — CPU is used for every video.
+        {:else}
+          Encoder detection hasn't run yet.
+        {/if}
+        GPU encodes are faster but usually a bit larger at the same quality.
+      </small>
+      <div class="flex"><button class="outline" id="redetect-encoders" disabled={encoderState.loading} onclick={() => loadEncoders(true)}>{encoderState.loading ? "Detecting…" : "Re-detect"}</button></div>
+      {#if encoderState.error}<small class="err">{encoderState.error}</small>{/if}
+    </section>
+
+    <section class="panel stack">
       <h2>Recent tools</h2>
       <div class="between">
         <span class="grow">{settings.recent.length} recent tool{settings.recent.length === 1 ? "" : "s"} remembered</span>
@@ -223,5 +253,17 @@
   fieldset {
     border: 1px solid var(--line);
     margin: 0;
+  }
+  select {
+    height: 32px;
+    background: var(--base);
+    color: var(--ink);
+    border: 1px solid var(--edge);
+    border-radius: 6px;
+    padding: 0 8px;
+    max-width: 55%;
+  }
+  .err {
+    color: var(--rose);
   }
 </style>

@@ -162,7 +162,7 @@ const r2 = await ev(`(async () => {
   return { sidebar, allTools, opened, binDir: bin, exiftoolExe, exiftoolPl, errors, uiVersion };
 })()`);
 console.log(JSON.stringify(r2, null, 2));
-const EXPECT_VERSION = "0.9.0";
+const EXPECT_VERSION = "0.10.0";
 const installer = join(ROOT, "src-tauri", "target", "release", "bundle", "nsis", `Kit_${EXPECT_VERSION}_x64-setup.exe`);
 const openOk = Object.entries(r2.opened).every(([n, o]) => o.found && o.heading === n && o.errors.length === 0);
 const expectCats = { All: 141, Video: 28, Audio: 14, Images: 20, PDF: 21, Documents: 7, Files: 12, Developer: 23, System: 16 };

@@ -3,6 +3,7 @@ import { parseExiftoolJson, parseWriteResult, READ_ARGS } from "../exiftoolview"
 import { buildPresetArgs, HASH_ARGS, planStrip, readProblem, PRESETS, STRIP_EXT, summarizeStrip, verifyStrip, type Preset, type StripResult } from "../metastrip";
 import { outName } from "../jobs.svelte";
 import { probe, IMAGE_EXT } from "../media";
+import CompressImagesPreview from "../../components/CompressImagesPreview.svelte";
 import type { InFile, RunCtx, ToolDef, Choice } from "../types";
 
 const STILL_EXT = IMAGE_EXT.filter((e) => e !== "gif");
@@ -75,6 +76,7 @@ export const imageTools: ToolDef[] = [
     batch: "each",
     keywords: "smaller reduce jpg png webp optimize",
     note: "Location and camera data are removed. PNGs are optimised losslessly unless you allow fewer colours.",
+    preview: CompressImagesPreview,
     options: [
       { key: "quality", label: "Quality", type: "seg", default: "balanced", choices: [
         { value: "small", label: "Small" }, { value: "balanced", label: "Balanced" }, { value: "high", label: "High" }] },

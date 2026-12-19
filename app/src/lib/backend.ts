@@ -109,7 +109,7 @@ export const joinFiles = (parts: string[], out: string) => invoke<number>("join_
 // ---- Song Identifier (the only online tool besides downloads/web/map lookups) ----
 export interface HttpReply { status: number; body: string; ms: number }
 /** Debug builds only: point requests at a test server / shorten the timeout (ignored in release builds). */
-export interface SongIdTestHook { base?: string; timeout_ms?: number }
+export interface SongIdTestHook { base?: string; timeout_ms?: number; throttle_ms?: number; backoff_ms?: number }
 export const songidAnalyze = (id: string, path: string, bins: number) =>
   invoke<{ duration: number; peaks: number[] }>("songid_analyze", { id, path, bins });
 export async function songidSample(id: string, path: string, start: number, duration: number): Promise<Uint8Array<ArrayBuffer>> {

@@ -25,6 +25,8 @@ interface Settings {
   /** Global hotkey that opens the command palette ("Ctrl+Shift+Space"). */
   hotkey: string;
   hotkeyEnabled: boolean;
+  /** Video encoder: "auto", "cpu", or a detected encoder id (e.g. "h264_nvenc"). */
+  videoEncoder: string;
 }
 
 const defaults: Settings = {
@@ -39,6 +41,7 @@ const defaults: Settings = {
   toolOptions: {},
   hotkey: "Ctrl+Shift+Space",
   hotkeyEnabled: true,
+  videoEncoder: "auto",
 };
 
 function load(): Settings {

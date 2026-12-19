@@ -6,6 +6,8 @@ import { encodeImage, sameFmt, QUALITY } from "./images";
 import { canvasBytes, loadImagePath } from "../imaging";
 import { placeWatermark, renderWatermarkLayer, type WatermarkOpts } from "../watermark";
 import WatermarkPreview from "../../components/WatermarkPreview.svelte";
+import { encoderOption } from "../encoder.svelte";
+import { qualityCodecArgs, runVideoEncode } from "../videoencode";
 import type { InFile, Opt, RunCtx, ToolDef } from "../types";
 
 const STILL_EXT = IMAGE_EXT.filter((e) => e !== "gif");
@@ -190,6 +192,7 @@ export const mediaTools2: ToolDef[] = [
       { key: "mode", label: "Type", type: "seg", default: "burn", choices: [{ value: "burn", label: "Burned in (always visible)" }, { value: "soft", label: "Track (can be turned off)" }] },
       { key: "size", label: "Text size", type: "seg", default: "m", choices: [{ value: "s", label: "Small" }, { value: "m", label: "Medium" }, { value: "l", label: "Large" }], show: (o) => o.mode === "burn" },
       { key: "style", label: "Style", type: "seg", default: "outline", choices: [{ value: "outline", label: "Outline" }, { value: "box", label: "Dark box" }], show: (o) => o.mode === "burn" },
+      encoderOption(),
     ],
     validate: (_f, o) => (o.subs ? null : "Choose a subtitle file."),
     async runEach(f, ctx) {
@@ -212,7 +215,7 @@ export const mediaTools2: ToolDef[] = [
         : `FontName=Arial,FontSize=${fsz},BorderStyle=1,Outline=2,Shadow=1,MarginV=24`;
       const filter = subExt === "ass" || subExt === "ssa" ? `subtitles=${filterPath(tmp)}` : `subtitles=${filterPath(tmp)}:force_style='${style}'`;
       const out = await ctx.out(outName(f, "-subtitled", "mp4"));
-      await ctx.ffmpeg(["-i", f.path, "-map", "0:v:0", "-map", "0:a:0?", "-vf", filter, "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", out], p.duration);
+      await runVideoEncode(ctx, ctx.opts, "h264", (e) => ["-i", f.path, "-map", "0:v:0", "-map", "0:a:0?", "-vf", filter, ...qualityCodecArgs(e, 20), "-c:a", "copy", "-movflags", "+faststart", out], p.duration);
       ctx.addOutput(out);
     },
     network: "none",
@@ -228,17 +231,17 @@ export const mediaTools2: ToolDef[] = [
     accept: VIDEO_EXT,
     batch: "each",
     keywords: "logo brand copyright text overlay",
-    options: watermarkOptions,
+    options: [...watermarkOptions, encoderOption()],
     validate: validateWatermark,
     async runEach(f, ctx) {
       const p = await probe(f.path);
       if (!p.hasVideo) throw new Error("No video stream found.");
       const graph = await watermarkGraph(ctx, p.dispW, p.dispH);
       const out = await ctx.out(outName(f, "-watermarked", "mp4"));
-      await ctx.ffmpeg([
+      await runVideoEncode(ctx, ctx.opts, "h264", (e) => [
         "-i", f.path, ...(ctx.opts.kind === "image" ? ["-i", ctx.opts.image] : []),
         "-filter_complex", graph, "-map", "[wm_out]", "-map", "0:a:0?",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", out,
+        ...qualityCodecArgs(e, 20), "-c:a", "copy", "-movflags", "+faststart", out,
       ], p.duration);
       ctx.addOutput(out);
     },

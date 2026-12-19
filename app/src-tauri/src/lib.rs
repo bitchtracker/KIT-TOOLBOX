@@ -14,6 +14,7 @@ mod netspeed;
 mod clipboard;
 mod system;
 mod hotkey;
+mod encoders;
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -700,6 +701,7 @@ pub fn run() {
             system::startup_list,
             system::startup_set,
             hotkey::hotkey_set,
+            encoders::video_encoders,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Kit")

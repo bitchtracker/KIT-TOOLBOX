@@ -9,6 +9,7 @@ import App from "./App.svelte";
 import { initSettings } from "./lib/state.svelte";
 import { initHotkey } from "./lib/hotkey";
 import { initTools } from "./lib/tools";
+import { loadEncoders } from "./lib/encoder.svelte";
 
 // Block the webview's own context menu and file-open-on-drop; keep text fields usable.
 window.addEventListener("contextmenu", (e) => {
@@ -25,6 +26,7 @@ await initSettings();
 await initTools();
 mount(App, { target: document.getElementById("root")! });
 void initHotkey();
+void loadEncoders(false);
 
   // Dev-only hook used by scripts/e2e.mjs to drive tools through the real backend.
   if (import.meta.env.DEV) {

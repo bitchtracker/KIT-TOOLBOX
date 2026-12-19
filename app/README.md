@@ -3,9 +3,9 @@
 Free, offline file tools for Windows. It's a clean-room rebuild of the *functionality* of
 "Toolbox for Windows": none of its code, assets or branding are used. See `../PLAN.md` for the roadmap.
 
-## Status: Phase 1, 2, 2b, the Changes round, the improvements round, Phase 3 and Phase 4A done (141 tools) — version 0.9.0
+## Status: Phase 1, 2, 2b, the Changes round, the improvements round, Phase 3, Phase 4A and Phase 4B done (141 tools) — version 0.10.0
 
-Version 0.9.0 = round 9 (Phase 4A: foundations). Phase 4 has four parts (4A–4D); the app's version counts finished rounds: one minor version per round (see `../PLAN.md`).
+Version 0.10.0 = round 10 (Phase 4B: video engine and Song Identifier link mode). Phase 4 has four parts (4A–4D); the app's version counts finished rounds: one minor version per round (see `../PLAN.md`).
 
 Counts as shown in the app's sidebar (141 in total). Phase 2 tools are **bold**, Phase 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Phase 3 tools are marked ◆, and 4A merges are noted in place.
 
@@ -22,7 +22,7 @@ Counts as shown in the app's sidebar (141 in total). Phase 2 tools are **bold**,
 
 Rules every tool follows:
 - **Originals are never modified** unless you switch on an explicit overwrite option (Metadata Viewer & Editor, Bulk Remove Metadata; both keep ExifTool's `NAME.ext_original` backup). Results go to `Downloads\Kit\YYYY-MM-DD\`, and existing files are never overwritten (`name (2).ext`).
-- **Online tools say so.** Every registry entry has `network: "none" | "optional" | "required"` and every UI surface shows it: tools that need the internet get a **Uses Internet** pill, optional ones **Internet optional** (globe icon and tooltip on cards, tool headers, sidebar favorites and palette results), and required tools show an offline message instead of failing. Online tools: Download Video, YouTube Subtitles, YouTube Thumbnail, **Song Identifier** (only when you click *Identify Song*; it sends an audio fingerprint, see below), **Network Speed Test** (speed.cloudflare.com), Coordinate Picker (OpenStreetMap tiles + place search) and "Update yt-dlp". Web Page→PDF is **Internet optional** (live URLs need the internet; local HTML works offline). Everything else runs locally.
+- **Online tools say so.** Every registry entry has `network: "none" | "optional" | "required"` and every UI surface shows it: tools that need the internet get a **Uses Internet** pill, optional ones **Internet optional** (globe icon and tooltip on cards, tool headers, sidebar favorites and palette results), and required tools show an offline message instead of failing. Online tools: Download Video, YouTube Subtitles, YouTube Thumbnail, **Song Identifier** (only while identifying; file mode sends an audio fingerprint, link mode downloads short audio sections with yt-dlp and sends only fingerprints), **Network Speed Test** (speed.cloudflare.com), Coordinate Picker (OpenStreetMap tiles + place search) and "Update yt-dlp". Web Page→PDF is **Internet optional** (live URLs need the internet; local HTML works offline). Everything else runs locally.
 - **System tools that change something** (Presentation Mode, Windows Tweaks, Mouse Settings, Display Control, Startup Items) read the original first and can put it back: Presentation Mode restores on exit/crash, Tweaks keep an Undo per switch, Startup Items are moved (never deleted) into Kit's own backup key or a `KitDisabled` folder, and everything else goes through the Recycle Bin (or a review folder when it is off). Nothing changes until you click.
 - **Tools that change files in place** (Batch Rename, Organize Folder) show a preview first and can be undone. Find Duplicates deletes to the Recycle Bin, or, if the Recycle Bin is turned off for that drive, moves files to `Removed duplicates` for review instead.
 - Redact PDF really removes content: pages with redactions become images with the areas painted black; metadata is dropped.
@@ -42,6 +42,16 @@ Rules every tool follows:
   - **Compress to Size → Compress Video** (`compress-to-size` removed; alias `compress to size`). New **Mode** switch: **Quality** (the previous behavior) and **Target size** (10/25/50/100 MB presets, custom MB, two-pass bitrate, automatic resolution cap and audio choice from Compress to Size).
   - `src/lib/migrate.ts` remaps favorites, recents and saved `toolOptions` from the old tool IDs on load (`kit.settings.v1`), including Compress to Size options → Compress Video `mode: "size"`.
 - **Tests:** `scripts/unit/search.test.ts` covers aliases, typos, ranking and migration; `scripts/unit/system.test.ts` unchanged; Rust tests now 11 (hotkey accelerator parsing). CDP checks run against `tauri dev` (see below); release smoke checks 141 tools, counts (Video 28, Images 20), Screenshot and the merged tools.
+
+## Phase 4B: Video engine and Song Identifier links (round 10, version 0.10.0)
+- **GPU encoding (NVENC / QSV / AMF).** `src-tauri/src/encoders.rs` runs a 256×256 test encode for all 9 candidates (h264/hevc/av1 × nvenc/qsv/amf), caches the working list in `%APPDATA%\Kit\encoders.json`, and re-tests when the display-adapter driver signature changes or when Settings → Video → **Re-detect** is pressed. Settings → Video → **Encoder** offers Auto (default), CPU only and each detected encoder; every video re-encode tool (Compress, Convert, Trim, Split, Resize, Crop, Rotate, Merge, Reverse, Change Speed, Burn In Subtitles, Watermark Video, Stabilize, Loop, GIF to MP4, Add Text, Photos to Slideshow) has a per-tool **Encoder** dropdown (hidden on CPU-only machines), and jobs show `Encoder: …` in the job view. `src/lib/encodermap.ts` maps Kit's CRF-style quality to each family (`-crf`, `-cq`, `-global_quality`, `-qp_i/-qp_p`) and builds bitrate-VBR args for Target size; single-input GPU encodes add `-hwaccel auto`. A failed GPU encode retries the same command on CPU (without hardware decoding) and adds a note. GPU Target-size encodes verify the final size, retry once at an adjusted bitrate, and fall back to the CPU two-pass path when still more than 5 % off. Tested on this PC: NVIDIA NVENC H.264/H.265/AV1 (RTX 4070 SUPER) and AMD AMF H.264/H.265 (Radeon integrated graphics); QSV has no Intel adapter here, so its mapping is unit-tested only and not run on Intel hardware (AV1 AMF is also unsupported on this driver). CPU-only machines produce exactly the old commands. Record Screen uses the setting and shows `Encoding with …`; `p2c-test.mjs` was not run, so real screen-recording GPU use is unexercised. Compress Video's Quality option says "For the smallest file, use CPU."
+- **Before/after previews.** `src/components/CompareImages.svelte` (drag split slider, side-by-side, 100 % toggle) and `VideoCompare.svelte` (split slider, synced playback, ±1 frame stepping, scrub) are used by five tools; every preview runs in the background and cancels its running ffmpeg/qpdf process (and removes temp files) when a setting changes or the tool closes:
+  - **Compress Video** (`CompressVideoPreview.svelte`, registered as the tool's preview): encodes a 5 s sample (default: from 40 % into the clip; start and length are adjustable) with the same encoder, filters, codec, audio and target-size plan; shows the estimated full size (±15 % range) from sample bitrate × length, or the predicted quality in Target size mode. Debounced 400 ms; changing any option cancels the running sample.
+  - **Compress Images** and **Image Adjust** (`CompressImagesPreview.svelte`, `AdjustImagePreview.svelte`): encode the real image with the current settings (debounced 300 ms) through the same encoders/filters as export, showing the exact output size and % saved.
+  - **Compress PDF** (`CompressPdfPreview.svelte`): renders the chosen page (default 1) from the original and from a copy whose page images were compressed with the real `compress_pdf_images` settings at the same zoom; estimated total size scales that page's image savings across all pages.
+  - **Stabilize Video** (`StabilizePreview.svelte`): analyses and stabilizes a 5 s sample with progress stages, caches the motion analysis per file/settings while adjusting the options, and shows before/after with synced playback.
+- **Song Identifier link mode.** New **File | Link** tabs in `SongIdTool.svelte`. Link mode validates the URL, reads title/length with `yt-dlp -J`, and maps private / age-restricted / geo-blocked / deleted / live / offline / unsupported-site errors to clear messages (`mapYtdlpError`). Three modes: **3 samples** (~20 %, 50 %, 80 %; ~15 s audio sections via `yt-dlp --download-sections`, whole clip for <30 s), **Identify at…** (one section at a chosen timestamp), and **Scan whole video** (every N s, default 30; estimated scan time shown before starting; consecutive matches of the same song merged into time ranges; after a match the next sample is skipped and re-checked further on). It reuses `songsig.ts` and `songid.rs` (host allow-list, fingerprint-only payload); scheduling, merging, backoff and error mapping live in pure `src/lib/songidplan.ts`. Requests are throttled to one per 7 s by default; HTTP 429 pauses with exponential backoff (30 s → capped 5 min) and shows "Waiting for the service…" instead of failing. Results show title, artist, album, year, artwork, genre and links plus matched timestamps (or video ranges), with Copy result, Save cover art (Apple CDN), and a clear "Couldn't identify a song" message with suggestions — never a guessed result. File results gained Save cover art and Write to tags (a tagged copy via ffmpeg, like Tag Editor); link mode cannot write tags. Temp audio lives in Kit's temp folder and is deleted after finish, cancel or error. The registry network note now reads "Downloads audio from the link and sends fingerprints to Shazam".
+- **Tests:** `scripts/unit/encoder.test.ts` (quality/bitrate mapping for every family, resolution, target-size plan, sample window, estimate), `scripts/unit/songidlink.test.ts` (URL validation, sample schedules, throttle/ETA/backoff, range merging, yt-dlp errors, copy text), `scripts/phase4b-test.mjs` (Settings detection/re-detect, Auto and CPU-only jobs and notes, per-tool override, all five previews, ±15 % estimate — 0.8 % on a 45 s clip), `scripts/song-id-test.mjs` extended with local-server link tests (invalid URL, metadata + identification, no match, 429 retry, scan merging/skipping) and a real YouTube identification, plus file-mode cover/tag actions.
 
 ## Changes round (2026-12-19)
 - **Base64 and URL Encode/Decode** open again (a Svelte 5 `state_unsafe_mutation` in both tools aborted mounting). `scripts/open-all-tools.mjs` now opens every tool and fails on any console error.
@@ -137,6 +147,12 @@ After round 8 the whole program was reviewed read-only — the Rust core (`lib.r
 
 **Checks after the fixes:** svelte-check 0 errors; unit tests batch-a 59, batch-b 127, batch-c 138, changes 151, metastrip 165, p2b-media 17, songid 122, system 83; `cargo test --lib` 8; open-all-tools 144/144; system-test 22; changes-test 12; bulk-metadata-test 8; song-id-test 25 (10 real Shazam recognitions); ui-test 21; p2-tools-test 14; p2b-test 7; p2b-ui-test 13; reveal-test 6; e2e 137. Installer rebuilt (`Kit_0.8.0_x64-setup.exe`) and `release-smoke.mjs` passed.
 
+## Release notes (Kit 0.10.0)
+- **GPU encoding:** hardware H.264/H.265/AV1 encoding through NVENC, QSV or AMF is detected with real test encodes (cached, re-tested on driver changes), configurable in Settings → Video and overridable per video tool; jobs show the encoder in use, GPU failures automatically retry on CPU, and Target-size mode checks the size and falls back to CPU two-pass when needed. CPU-only PCs behave exactly as before.
+- **Before/after previews:** Compress Video (5 s sample, estimated size ±15 % or predicted target-size quality), Compress Images and Image Adjust (exact output size and % saved, split/side-by-side/100 %), Compress PDF (page before/after + estimated total), Stabilize Video (cached sample analysis, synced playback). All run in the background and cancel when settings change.
+- **Song Identifier links:** paste a YouTube, TikTok, Instagram, X, SoundCloud or other yt-dlp link; identify from 3 samples, at a timestamp, or scan the whole video into timestamped song ranges, with request throttling, 429 backoff, clear link errors, Copy result, and Save cover art; file results also get Save cover art and Write to tags.
+- **Known limits:** QSV is not exercised on Intel hardware here. The scan is throttled for Shazam's rate limit, so a 1 h mix takes several minutes; the unofficial recognition endpoint can still rate-limit or change. `TOOLS.md` was regenerated (141 tools, same counts).
+
 ## Release notes (Kit 0.9.0)
 - **141 tools** (Video 28, Images 20): Annotate Screenshot merged into **Screenshot** (which now opens, pastes and drops images to annotate), Color Picker into **Color Tools** (screen eyedropper + history), Compress to Size into **Compress Video** (Quality / Target size mode). Old names still find the merged tools.
 - **"Uses Internet" / "Internet optional"** pills derived from a new required registry `network` field, with globe icons on cards, headers, sidebar favorites and palette results, a tooltip note, and an inline offline message on tools that need the internet. Network Speed Test's separate ONLINE badge is gone; Web Page→PDF is marked Internet optional; "Update yt-dlp" carries the pill.
@@ -179,13 +195,18 @@ node scripts/system-test.mjs            # 22 Phase 3 system checks (layout overf
 node scripts/changes-test.mjs           # 12 Changes-round checks: Base64/URL, Organize Folder, watermark preview, annotate/redact, ExifTool
 node scripts/bulk-metadata-test.mjs     # 8 Bulk Remove Metadata checks: presets All/Standard/AI Only on JPEG/PNG/WebP/TIFF/HEIC + corrupt file,
                                         #   overwrite + backup, cancel, leftovers; verified with the ExifTool CLI and PIL
-node scripts/song-id-test.mjs           # 25 Song Identifier checks; 10 REAL Shazam recognitions (mp3 with correct/wrong/no tags, 5 s clip,
-                                        #   middle section of a WAV, FLAC/M4A/OGG/Opus, noise → no match) + local test server for
-                                        #   429/503/403/garbage/timeout/unreachable/cancel and the exact request payload (needs internet)
+node scripts/song-id-test.mjs           # 31 Song Identifier checks: file mode (25) + link mode (6: invalid URL, local mock metadata +
+                                        #   identification, no match, 429 backoff/retry, scan merging/skipping, real YouTube link) —
+                                        #   10 real recognitions (9 files + 1 YouTube link; needs internet) + local test server for
+                                        #   429/503/403/garbage/timeout/unreachable/cancel and the exact request payload
+node scripts/phase4b-test.mjs           # 10 Phase 4B checks: encoder detection/Settings, GPU + CPU-only jobs and notes, per-tool override,
+                                        #   all five live previews, video size estimate within ±15 %
 node scripts/changes-shots.mjs          # review screenshots → test/shots/changes/ (no screen capture)
 node scripts/phase4a-shots.mjs          # Phase 4A review screenshots → test/shots/phase4a/
+node scripts/phase4b-shots.mjs          # Phase 4B review screenshots → test/shots/phase4b/
 for t in scripts/unit/*.test.ts; do node $t; done   # pure-logic unit tests: batch-a 59, batch-b 127, batch-c 138, changes 151,
-                                        #   metastrip 165, p2b-media 17, songid 122, system 83, search/migration
+                                        #   metastrip 165, p2b-media 17, songid 123, system 83, search/migration, encoder/videoplan,
+                                        #   songidlink
 (cd src-tauri && cargo test --lib)      # Rust unit tests (11: songid hosts, storage tree/pattern, clipboard DIB checks, netspeed base,
                                         #   registry round-trip, hotkey accelerator parsing)
 node scripts/gen-tools-md.mjs           # regenerate ../TOOLS.md from the registry
@@ -197,11 +218,11 @@ Test output goes to `test/out` (git-ignored); your real output-folder setting is
 
 ## Build the installer
 ```bash
-npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.9.0_x64-setup.exe (≈93 MiB)
+npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.10.0_x64-setup.exe (≈93 MiB)
 # smoke-test the release exe (no dev hooks): start it with CDP, then
 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 src-tauri/target/release/kit.exe &
 node scripts/release-smoke.mjs       # engines, a real conversion, print-to-PDF, ExifTool 13.69 read/write + Metadata Viewer UI,
-                                     #   141 tools + sidebar counts (Video 28, Images 20, System 16), version 0.9.0 (settings + installer + app getVersion),
+                                     #   141 tools + sidebar counts (Video 28, Images 20, System 16), version 0.10.0 (settings + installer + app getVersion),
                                      #   Song Identifier / Bulk Remove Metadata / Screenshot / Color Tools / Compress Video / system tools open
                                      #   without console errors, bin/exiftool.exe + exiftool_files/exiftool.pl bundled; restores settings
 ```

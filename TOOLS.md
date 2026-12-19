@@ -65,7 +65,7 @@ Every tool in Kit, grouped by the sidebar categories. Generated from the tool re
 | **Fade In / Out** | Smoothly fade the start and end of songs and recordings |  |
 | **Make Ringtone** | Cut the best part of a song into an iPhone or Android ringtone |  |
 | **Record Audio** | Record from your microphone to MP3, M4A, WAV or FLAC |  |
-| **Song Identifier** | Find out which song is playing in an audio file (online, via Shazam) | **Uses Internet** |
+| **Song Identifier** | Find out which song is playing in an audio file or video link (online, via Shazam) | **Uses Internet** |
 | **Tag Editor** | Edit song titles, artists, albums and cover art |  |
 
 ## Images

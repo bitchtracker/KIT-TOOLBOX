@@ -3,7 +3,7 @@
 // for service errors, timeouts, cancel and the exact request payload. Needs `tauri dev` with
 // --remote-debugging-port=9333 and internet.
 // Usage: node scripts/song-id-test.mjs [filter]
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
@@ -15,6 +15,7 @@ const FIX = join(ROOT, "test", "fixtures", "song-id");
 const OUT = join(ROOT, "test", "out", "song-id – ä & [x]");
 const REVIEW = join(ROOT, "test", "out", "review");
 const FFMPEG = join(ROOT, "src-tauri", "bin", "ffmpeg.exe");
+const FFPROBE = join(ROOT, "src-tauri", "bin", "ffprobe.exe");
 const filter = process.argv[2];
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
@@ -28,6 +29,21 @@ const ff = (...args) => execFileSync(FFMPEG, ["-hide_banner", "-v", "error", "-y
 // ---------- test audio (derived from the CC BY fixtures, see test/fixtures/song-id/SOURCE.md) ----------
 const MONKEYS = join(FIX, "Kevin MacLeod - Monkeys Spinning Monkeys (excerpt).mp3");
 const CAREFREE = join(FIX, "Kevin MacLeod - Carefree (excerpt).mp3");
+const LONG_MP3 = join(OUT, "songlink-long.mp3");
+ff("-stream_loop", "2", "-i", MONKEYS, "-t", "70", "-map_metadata", "-1", "-c:a", "libmp3lame", "-b:a", "128k", LONG_MP3);
+const MONKEYS_BYTES = readFileSync(MONKEYS);
+const LONG_BYTES = readFileSync(LONG_MP3);
+const linkMatch = (title, artist) => J({
+  matches: [{ offset: 12 }],
+  track: {
+    title, subtitle: artist, url: "https://www.shazam.com/track/123",
+    sections: [{ type: "SONG", metadata: [{ title: "Album", text: "Test Album" }, { title: "Released", text: "2020" }] }],
+    genres: { primary: "Test Pop" },
+    hub: { options: [{ actions: [{ uri: "https://music.apple.com/us/album/x/1?i=2" }] }], providers: [{ type: "SPOTIFY", actions: [{ uri: "spotify:search:x" }] }] },
+    albumadamid: "1",
+  },
+});
+const linkCounts = {};
 const F = {
   tagged: join(OUT, "Monkeys Spinning Monkeys.mp3"),
   wrongTags: join(OUT, "Kevin MacLeod - Carefree [wrong tags].mp3"),
@@ -66,10 +82,21 @@ writeFileSync(F.unknown, "not audio");
 // ---------- local test server for service errors / payload capture ----------
 let captured = null;
 const server = createServer((req, res) => {
+  const route0 = req.url.split("?")[0].split("/").filter(Boolean)[0];
+  if (route0 === "media-song") { res.writeHead(200, { "content-type": "audio/mpeg", "content-length": MONKEYS_BYTES.length }); return res.end(MONKEYS_BYTES); }
+  if (route0 === "media-long") { res.writeHead(200, { "content-type": "audio/mpeg", "content-length": LONG_BYTES.length }); return res.end(LONG_BYTES); }
   let body = "";
   req.on("data", (c) => (body += c));
   req.on("end", () => {
     const route = req.url.split("/")[1];
+    if (route && route.startsWith("link")) {
+      linkCounts[route] = (linkCounts[route] || 0) + 1;
+      if (route === "linkflaky" && linkCounts[route] === 1) { res.writeHead(429, { "content-type": "text/html" }); return res.end("429 Too Many Requests"); }
+      res.writeHead(200, { "content-type": "application/json" });
+      if (route === "linknomatch") return res.end(J({ matches: [], tagid: "X" }));
+      if (route === "linkscan") return res.end(linkMatch(linkCounts[route] === 1 ? "Song One" : "Song Two", `Artist ${linkCounts[route]}`));
+      return res.end(linkMatch("Monkeys Spinning Monkeys", "Kevin MacLeod"));
+    }
     if (route === "capture") {
       captured = { url: req.url, headers: req.headers, body };
       res.writeHead(200, { "content-type": "application/json" });
@@ -96,6 +123,19 @@ const results = [];
 const recognised = [];
 let realCalls = 0;
 
+async function waitNode(fn, ms = 20000, what = "file") {
+  const t0 = Date.now();
+  for (;;) {
+    const v = fn();
+    if (v) return v;
+    if (Date.now() - t0 > ms) throw new Error(`timeout waiting for ${what}`);
+    await sleep(150);
+  }
+}
+async function setVal(sel, val) {
+  await ev(`(() => { const el = document.querySelector(${J(sel)}); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set; set.call(el, ${J(val)}); el.dispatchEvent(new Event("input", { bubbles: true })); el.dispatchEvent(new Event("change", { bubbles: true })); return true; })()`);
+  await sleep(80);
+}
 async function waitFor(expr, ms = 20000, what = expr) {
   const t0 = Date.now();
   for (;;) {
@@ -249,6 +289,18 @@ try {
     await ev(`document.querySelector("#songid-result").scrollIntoView({ block: "start" })`);
     await sleep(300);
     await k.screenshot(join(REVIEW, "songid-4-result.png"));
+    // Save cover art + Write to tags (file mode)
+    const nowD = new Date();
+    const outDay = join(ROOT, "test", "out", `${nowD.getFullYear()}-${String(nowD.getMonth() + 1).padStart(2, "0")}-${String(nowD.getDate()).padStart(2, "0")}`);
+    const outFiles = () => (existsSync(outDay) ? readdirSync(outDay) : []);
+    const beforeFiles = new Set(outFiles());
+    await click("#songid-save-cover");
+    const coverFile = await waitNode(() => outFiles().find((n) => / - cover( \(\d+\))?\.jpg$/.test(n) && !beforeFiles.has(n)), 20000, "saved cover art");
+    assert(readFileSync(join(outDay, coverFile)).length > 1000, "cover art file has image bytes");
+    await click("#songid-write-tags");
+    const taggedFile = await waitNode(() => outFiles().find((n) => /-tagged( \(\d+\))?\.mp3$/.test(n) && !beforeFiles.has(n)), 20000, "tagged copy");
+    const tags = JSON.parse(execFileSync(FFPROBE, ["-v", "error", "-show_entries", "format_tags=title,artist", "-of", "json", join(outDay, taggedFile)], { encoding: "utf8" })).format.tags;
+    assert(/Monkeys Spinning Monkeys/.test(tags?.title ?? "") && /Kevin MacLeod/.test(tags?.artist ?? ""), `tagged copy tags ${J(tags)}`);
   });
 
   await test("wrong / misleading tags are ignored", async () => {
@@ -441,6 +493,155 @@ try {
     await ev(`(() => { document.querySelector("#songid-reset").click(); return true; })()`);
     await waitFor(`!!document.querySelector("#songid-drop")`, 3000, "reset to empty state");
     assert(!tempLeftovers().length, `no temp files: ${J(tempLeftovers())}`);
+  });
+
+  // ---------------------------------------------------------------- link mode
+  async function openLinkTab() {
+    await openTool();
+    await ev(`(() => { document.querySelector("#songid-tab-link")?.click(); return true; })()`);
+    await sleep(120);
+    if (await ev(`!!document.querySelector("#songid-link-reset")`)) {
+      await ev(`(() => { document.querySelector("#songid-link-reset").click(); return true; })()`);
+      await sleep(100);
+    }
+    await waitFor(`!!document.querySelector("#songid-link-url")`, 5000, "link input");
+  }
+  async function linkCheck(url, hook) {
+    await setVal("#songid-link-url", url);
+    await ev(`(() => { window.__songidTest = ${hook ? J(hook) : "undefined"}; return true; })()`);
+    await ev(`(() => { document.querySelector("#songid-link-check").click(); return true; })()`);
+    await waitFor(`!!document.querySelector("#songid-link-meta") || !!document.querySelector("#songid-link-error")`, 45000, "link checked");
+    return ev(`document.querySelector("#songid-link-error")?.dataset.code ?? ""`);
+  }
+  async function linkIdentifyWait(ms = 60000) {
+    await ev(`(() => { document.querySelector("#songid-link-identify").click(); return true; })()`);
+    await waitFor(`!document.querySelector("#songid-link-progress") && !!(document.querySelector("#songid-link-results .link-result") || document.querySelector("#songid-link-nomatch") || document.querySelector("#songid-link-error"))`, ms, "link identify finished");
+  }
+  async function testLink(name, fn) {
+    if (filter && !name.includes(filter)) return;
+    const t0 = Date.now();
+    try {
+      await openLinkTab();
+      await fn();
+      results.push({ name, ok: true });
+      console.log(`PASS ${name} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+    } catch (e) {
+      results.push({ name, ok: false, err: e.message });
+      console.log(`FAIL ${name}: ${e.message}`);
+      await k.screenshot(join(REVIEW, `songid-fail-${name.replace(/[^a-z0-9]+/gi, "-")}.png`)).catch(() => {});
+    } finally {
+      await ev(`(() => { window.__songidTest = undefined; document.querySelector("#songid-link-reset")?.click(); return true; })()`).catch(() => {});
+      await sleep(100);
+      await ev(`(() => { document.querySelector("#songid-tab-file")?.click(); return true; })()`).catch(() => {});
+      await sleep(100);
+      await ev(`(() => { document.querySelector("#songid-reset")?.click(); return true; })()`).catch(() => {});
+      await sleep(100);
+    }
+  }
+
+  await testLink("link: invalid URL message", async () => {
+    const code = await linkCheck("not a link", undefined);
+    assert(code === "invalid", `error code ${code}`);
+    assert(/valid link/.test(await ev(`document.querySelector("#songid-link-error p")?.textContent ?? ""`)), "clear invalid link message");
+    assert(!(await ev(`!!document.querySelector("#songid-link-meta")`)), "no metadata for invalid URL");
+  });
+
+  await testLink("link: local URL metadata + identification (mock service)", async () => {
+    const code = await linkCheck(`http://127.0.0.1:${PORT}/media-song/song.mp3`, { base: `http://127.0.0.1:${PORT}/linkmock`, throttle_ms: 20, backoff_ms: 50 });
+    assert(!code, `check error ${code}`);
+    const meta = await ev(`document.querySelector("#songid-link-meta")?.innerText ?? ""`);
+    assert(/song/.test(meta), `metadata title: ${meta}`);
+    await linkIdentifyWait();
+    assert(await ev(`!!document.querySelector("#songid-link-results .link-result")`), "result card shown");
+    const r = await ev(`(() => { const r = document.querySelector("#songid-link-results .link-result"); return { title: r.querySelector(".link-title")?.textContent, artist: r.querySelector(".link-artist")?.textContent,
+      time: r.querySelector(".found-at")?.textContent, fields: Object.fromEntries([...r.querySelectorAll(".field-row")].map(x => [x.dataset.key, x.querySelector(".val")?.textContent])),
+      links: [...r.querySelectorAll(".links .link")].map(x => x.dataset.key) }; })()`);
+    assert(r.title === "Monkeys Spinning Monkeys" && r.artist === "Kevin MacLeod", `result ${J(r)}`);
+    assert(/Matched at 0:09/.test(r.time ?? ""), `matched time ${r.time}`);
+    assert(r.fields.album === "Test Album" && r.fields.year === "2020" && r.fields.genre === "Test Pop", `fields ${J(r.fields)}`);
+    for (const kk of ["shazam", "apple", "spotify", "youtube", "youtubemusic"]) assert(r.links.includes(kk), `link ${kk} ${J(r.links)}`);
+    await ev(`(() => { window.__copied = []; document.querySelector("#songid-link-results .link-copy").click(); return true; })()`);
+    await sleep(150);
+    const copied = await ev(`window.__copied[0] ?? ""`);
+    assert(/Title: Monkeys Spinning Monkeys/.test(copied) && /Matched at: 0:09/.test(copied), `copy result ${J(copied)}`);
+    await sleep(400);
+    assert(!tempLeftovers().length, `temp audio removed: ${J(tempLeftovers())}`);
+  });
+
+  await testLink("link: no match message (no guessed result)", async () => {
+    const code = await linkCheck(`http://127.0.0.1:${PORT}/media-song/song.mp3`, { base: `http://127.0.0.1:${PORT}/linknomatch`, throttle_ms: 20, backoff_ms: 50 });
+    assert(!code, `check error ${code}`);
+    await linkIdentifyWait();
+    assert(await ev(`!!document.querySelector("#songid-link-nomatch")`), "no-match panel shown");
+    const txt = await ev(`document.querySelector("#songid-link-nomatch")?.innerText ?? ""`);
+    assert(/Couldn't identify a song/.test(txt) && /timestamp/.test(txt), `no-match text ${J(txt)}`);
+    assert(!(await ev(`!!document.querySelector("#songid-link-results")`)), "no result card");
+  });
+
+  await testLink("link: 429 waits with backoff and retries", async () => {
+    const code = await linkCheck(`http://127.0.0.1:${PORT}/media-song/song.mp3`, { base: `http://127.0.0.1:${PORT}/linkflaky`, throttle_ms: 20, backoff_ms: 900 });
+    assert(!code, `check error ${code}`);
+    linkCounts.linkflaky = 0;
+    await ev(`(() => { document.querySelector("#songid-link-identify").click(); return true; })()`);
+    let sawWait = false;
+    for (let i = 0; i < 60; i++) {
+      const st = await ev(`document.querySelector("#songid-link-status")?.textContent ?? ""`);
+      if (/Waiting for the service/.test(st)) sawWait = true;
+      if (await ev(`!document.querySelector("#songid-link-progress") && !!document.querySelector("#songid-link-results .link-result")`)) break;
+      await sleep(100);
+    }
+    assert(sawWait, "showed Waiting for the service…");
+    await waitFor(`!document.querySelector("#songid-link-progress") && !!document.querySelector("#songid-link-results .link-result")`, 15000, "retry result");
+    assert(linkCounts.linkflaky === 2, `requests: ${linkCounts.linkflaky}`);
+    assert(/Monkeys Spinning Monkeys/.test(await ev(`document.querySelector("#songid-link-results .link-title")?.textContent ?? ""`)), "result after retry");
+  });
+
+  await testLink("link: scan merges songs, skips samples, shows ranges", async () => {
+    const code = await linkCheck(`http://127.0.0.1:${PORT}/media-long/song.mp3`, { base: `http://127.0.0.1:${PORT}/linkscan`, throttle_ms: 20, backoff_ms: 50 });
+    assert(!code, `check error ${code}`);
+    await ev(`(() => { document.querySelector("#songid-mode-scan").click(); return true; })()`);
+    await sleep(120);
+    assert((await ev(`document.querySelector("#songid-scan-eta")?.textContent ?? ""`)).length > 0, "scan ETA shown");
+    linkCounts.linkscan = 0;
+    await linkIdentifyWait(90000);
+    const rows = await ev(`[...document.querySelectorAll("#songid-link-results .link-result")].map(x => ({ title: x.querySelector(".link-title")?.textContent, time: x.querySelector(".found-at")?.textContent }))`);
+    assert(rows.length === 2 && rows[0].title === "Song One" && rows[1].title === "Song Two", `scan rows ${J(rows)}`);
+    assert(/In the video: 0:00–0:15/.test(rows[0].time ?? "") && /In the video: 0:55–1:10/.test(rows[1].time ?? ""), `ranges ${J(rows)}`);
+    assert(linkCounts.linkscan === 2, `skipped a sample after the first match (requests ${linkCounts.linkscan})`);
+  });
+
+  await testLink("link: real YouTube identification (needs internet)", async () => {
+    const code = await linkCheck("https://www.youtube.com/watch?v=dQw4w9WgXcQ", undefined);
+    assert(!code, `check error ${code}`);
+    const meta = await ev(`document.querySelector("#songid-link-meta")?.innerText ?? ""`);
+    assert(/Never Gonna Give You Up/.test(meta) && /3:33/.test(meta), `meta ${J(meta)}`);
+    await ev(`(() => { document.querySelector("#songid-mode-scan").click(); return true; })()`);
+    await sleep(100);
+    const eta = await ev(`document.querySelector("#songid-scan-eta")?.textContent ?? ""`);
+    assert(/About/.test(eta) && /samples/.test(eta), `scan ETA before starting ${J(eta)}`);
+    await ev(`(() => { document.querySelector("#songid-mode-at").click(); return true; })()`);
+    await sleep(100);
+    await setVal("#songid-link-at", "1:00");
+    await linkIdentifyWait(120000);
+    const err = await ev(`document.querySelector("#songid-link-error")?.innerText ?? ""`);
+    if (/Too many requests|limiting requests/i.test(err)) {
+      console.log("   (rate limited by the service, waiting 70 s and retrying once)");
+      await sleep(70000);
+      await ev(`(() => { document.querySelector("#songid-link-reset")?.click(); return true; })()`);
+      await sleep(100);
+      openLinkTab;
+    }
+    if (!err) {
+      const title = await ev(`document.querySelector("#songid-link-results .link-title")?.textContent ?? ""`);
+      assert(/Never Gonna Give You Up/.test(title), `real link title ${J(title)}`);
+      assert(/Rick Astley/.test(await ev(`document.querySelector("#songid-link-results .link-artist")?.textContent ?? ""`)), "real link artist");
+      assert(/Matched at 1:00/.test(await ev(`document.querySelector("#songid-link-results .found-at")?.textContent ?? ""`)), "timestamp shown");
+      recognised.push("YouTube link (Rick Astley)");
+      await k.screenshot(join(REVIEW, "songid-7-link-result.png"));
+    } else {
+      assert(!/Download failed|unexpected/i.test(err), `real link error: ${err}`);
+      console.log(`   (real link result: ${err.replace(/\s+/g, " ").slice(0, 120)})`);
+    }
   });
 } finally {
   await ev(`(() => { window.__songidTest = undefined; window.__kit.state.nav.view = "home"; return true; })()`).catch(() => {});

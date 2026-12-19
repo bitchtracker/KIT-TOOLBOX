@@ -4,16 +4,22 @@
   import Icon from "../Icon.svelte";
   import ToolHeader from "../ToolHeader.svelte";
   import {
-    baseName, extOf, fileSize, newProcId, readFile, removeFile, runCapture, songidAnalyze, songidCancel, songidLookup,
-    songidOpen, songidRecognize, songidSample, tempDir, uniquePath, type SongIdTestHook,
+    baseName, cancelProcess, engines, extOf, fileSize, listDir, makeDir, makeOutputDir, newProcId, readFile, removeFile, runCapture, runProcess,
+    songidAnalyze, songidCancel, songidLookup, songidOpen, songidRecognize, songidSample, stemOf, tempDir, uniquePath, writeFile, type SongIdTestHook,
   } from "../../lib/backend";
   import { AUDIO_EXT, VIDEO_EXT, fmtBytes, lastLines, parseTime } from "../../lib/media";
+  import { settings, toast } from "../../lib/state.svelte";
   import { makeSignature, pcmFromBytes, peakCount, signatureUri, SAMPLE_RATE } from "../../lib/songsig";
   import {
     checkReply, clampSection, copyAllText, decodeError, defaultSection, ERROR_TITLES, fmtDuration, isSupportedName, lookupUrl,
     mapBackendError, mergeItunes, MAX_SECONDS, MIN_SECONDS, parseRecognition, SongIdError, type SongMatch,
   } from "../../lib/songid";
   import { copyText, onDrop } from "../../lib/toolkit";
+  import {
+    atSample, backoffMs, defaultLinkSamples, estimateScanSeconds, fmtEta, fmtPos, LINK_SAMPLE_SECS, linkCopyText, linkUrlError, mapYtdlpError,
+    mergeScanHit, mergeTimedMatch, parseYtdlpInfo, scanSamples, DEFAULT_BACKOFF_MS, DEFAULT_THROTTLE_MS,
+    type LinkMatch, type LinkSample,
+  } from "../../lib/songidplan";
   import type { ToolDef } from "../../lib/types";
 
   let { tool }: { tool: ToolDef } = $props();
@@ -378,12 +384,415 @@
   }
 
   const matchedAt = $derived(result?.offset !== undefined ? fmtDuration(result.offset) : "");
+
+  // ---------------------------------------------------------------- result actions (file + link)
+  let savingCover = $state(false);
+  let savingTags = $state(false);
+
+  async function saveCover(m: SongMatch) {
+    if (!m.artwork) {
+      toast("This result has no cover art.");
+      return;
+    }
+    savingCover = true;
+    try {
+      const r = await fetch(m.artwork);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      const dir = await makeOutputDir(settings.outputRoot);
+      const safe = `${m.title} - ${m.artist}`.replace(/[\\/:*?"<>|]/g, "_").slice(0, 120).trim() || "cover";
+      const path = await uniquePath(dir, `${safe} - cover.jpg`);
+      await writeFile(path, bytes);
+      toast(`Cover art saved: ${baseName(path)}`);
+    } catch (e) {
+      toast(`Could not save the cover art: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      savingCover = false;
+    }
+  }
+
+  /** Write the recognised fields to a copy of the local file (Tag Editor's ffmpeg-copy approach). */
+  async function writeTags(m: SongMatch, srcPath: string) {
+    if (!srcPath) return;
+    savingTags = true;
+    try {
+      const ext = extOf(srcPath);
+      const dir = await makeOutputDir(settings.outputRoot);
+      const out = await uniquePath(dir, `${stemOf(baseName(srcPath))}-tagged.${ext}`);
+      const val = (key: string) => m.fields.find((f) => f.key === key)?.value ?? "";
+      const meta: string[] = [];
+      const pairs: [string, string][] = [
+        ["title", m.title], ["artist", m.artist], ["album", val("album")], ["date", val("date") || val("year")], ["genre", val("genre")],
+      ];
+      for (const [k, v] of pairs) if (v) meta.push("-metadata", `${k}=${v}`);
+      const r = await runCapture("ffmpeg", [
+        "-hide_banner", "-v", "error", "-y", "-i", srcPath, "-map", "0", "-map_metadata", "0", "-c", "copy",
+        ...meta, ...(ext === "mp3" ? ["-id3v2_version", "3"] : []), out,
+      ]);
+      if (r.code !== 0) throw new Error(lastLines(r.stderr) || "ffmpeg could not write the tags");
+      toast(`Tagged copy saved: ${baseName(out)}`);
+    } catch (e) {
+      toast(`Could not write the tags: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      savingTags = false;
+    }
+  }
+
+  // ---------------------------------------------------------------- link mode
+  type LinkTab = "samples" | "at" | "scan";
+  let tab = $state<"file" | "link">("file");
+  let linkUrl = $state("");
+  let linkInfo = $state<{ title: string; duration: number; uploader: string; thumbnail: string; isLive: boolean } | null>(null);
+  let linkInfoUrl = $state("");
+  let linkChecking = $state(false);
+  let linkError = $state<SongIdError | null>(null);
+  let linkMode = $state<LinkTab>("samples");
+  let linkAt = $state("0:10");
+  let linkInterval = $state(30);
+  let linkBusy = $state(false);
+  let linkStatus = $state("");
+  let linkDone = $state(0);
+  let linkTotal = $state(0);
+  let linkHits = $state<LinkMatch[]>([]);
+  let linkNoMatch = $state(false);
+  let linkGen = 0;
+  let linkDlId = "";
+  let linkLastReqAt = 0;
+  const linkReqIds = new Set<string>();
+
+  const linkInfoCurrent = $derived(linkInfo && linkInfoUrl === linkUrl.trim() ? linkInfo : null);
+  const linkSamplesPreview = $derived.by(() => {
+    const info = linkInfoCurrent;
+    if (!info || !(info.duration > 0)) return [] as LinkSample[];
+    return linkMode === "scan" ? scanSamples(info.duration, linkInterval) : linkMode === "at" ? atSample(info.duration, parseTime(linkAt) ?? 0) : defaultLinkSamples(info.duration);
+  });
+  const scanEta = $derived.by(() => {
+    if (linkMode !== "scan" || !linkInfoCurrent) return "";
+    if (!(linkInfoCurrent.duration > 0)) return "Length is unknown until the audio is read; the clip is fetched once, then spot-checked.";
+    const n = linkSamplesPreview.length;
+    return `About ${fmtEta(estimateScanSeconds(n, import.meta.env.DEV ? ((window as any).__songidTest?.throttle_ms ?? DEFAULT_THROTTLE_MS) : DEFAULT_THROTTLE_MS))} for ${n} sample${n === 1 ? "" : "s"} (requests are spaced about ${Math.round((import.meta.env.DEV ? ((window as any).__songidTest?.throttle_ms ?? DEFAULT_THROTTLE_MS) : DEFAULT_THROTTLE_MS) / 100) / 10} s apart).`;
+  });
+
+  function linkHook(): SongIdTestHook | undefined {
+    return import.meta.env.DEV ? ((window as any).__songidTest as SongIdTestHook | undefined) : undefined;
+  }
+
+  async function checkLink() {
+    if (linkBusy) return;
+    const u = linkUrl.trim();
+    const bad = linkUrlError(u);
+    if (bad) {
+      linkError = bad;
+      linkInfo = null;
+      linkInfoUrl = "";
+      return;
+    }
+    linkChecking = true;
+    linkError = null;
+    linkInfo = null;
+    linkInfoUrl = "";
+    linkHits = [];
+    linkNoMatch = false;
+    try {
+      if (!navigator.onLine) throw new SongIdError("offline", "You seem to be offline. Connect to the internet and try again.");
+      const r = await runCapture("yt-dlp", ["-J", "--no-warnings", "--no-playlist", "--ignore-config", u]);
+      if (r.code !== 0) throw mapYtdlpError(r.stderr, navigator.onLine);
+      let j: unknown;
+      try { j = JSON.parse(r.stdout); } catch { throw new SongIdError("unexpected", "yt-dlp sent a response Kit doesn't understand."); }
+      const info = parseYtdlpInfo(j, u);
+      if (info.isLive) throw new SongIdError("live", "Live streams can't be identified. Wait until the video is a normal recording.");
+      linkInfo = info;
+      linkInfoUrl = u;
+    } catch (e) {
+      linkError = e instanceof SongIdError ? e : new SongIdError("download", e instanceof Error ? e.message : String(e));
+    } finally {
+      linkChecking = false;
+    }
+  }
+
+  function cancelLink() {
+    linkGen++;
+    if (linkDlId) { void cancelProcess(linkDlId); linkDlId = ""; }
+    for (const id of linkReqIds) void songidCancel(id);
+    linkReqIds.clear();
+    linkBusy = false;
+    linkStatus = "";
+    linkDone = 0;
+  }
+
+  function linkReset() {
+    if (linkBusy || linkChecking) cancelLink();
+    linkUrl = "";
+    linkInfo = null;
+    linkInfoUrl = "";
+    linkError = null;
+    linkHits = [];
+    linkNoMatch = false;
+    linkChecking = false;
+    linkDone = 0;
+    linkTotal = 0;
+  }
+
+  function switchTab(t: "file" | "link") {
+    if (t === tab) return;
+    if (busy || phase === "details") cancel();
+    if (linkBusy || linkChecking) cancelLink();
+    tab = t;
+  }
+
+  function linkAlive(my: number) {
+    if (my !== linkGen) throw new SongIdError("cancelled", "");
+  }
+
+  function sleepAbortable(ms: number, my: number, tick: (left: number) => void): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const end = Date.now() + ms;
+      const check = () => {
+        if (my !== linkGen) {
+          clearInterval(iv);
+          reject(new SongIdError("cancelled", ""));
+          return;
+        }
+        const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+        tick(left);
+        if (Date.now() >= end) {
+          clearInterval(iv);
+          resolve();
+        }
+      };
+      const iv = setInterval(check, 200);
+      check();
+    });
+  }
+
+  async function downloadLinkClip(my: number, url: string, sample: LinkSample, dir: string, label: string): Promise<string> {
+    const sub = await uniquePath(dir, "clip");
+    await makeDir(sub);
+    const bin = (await engines()).bin_dir;
+    const id = newProcId("songid-dl");
+    linkDlId = id;
+    const args = ["--no-warnings", "--no-playlist", "--ignore-config", "--no-mtime", "--no-colors", "--newline", "--ffmpeg-location", bin, "-P", sub, "-o", "audio.%(ext)s", "-f", "ba/b"];
+    if (!sample.whole) args.push("--download-sections", `*${sample.start.toFixed(2)}-${(sample.start + sample.length).toFixed(2)}`, "--force-keyframes-at-cuts");
+    args.push(url);
+    linkStatus = label;
+    const r = await runProcess("yt-dlp", args, {
+      id,
+      onLine: (line) => {
+        const m = /\[download\]\s+([\d.]+)%/.exec(line);
+        if (m) linkStatus = `${label} ${Math.floor(Number(m[1]))}%`;
+      },
+    });
+    if (linkDlId === id) linkDlId = "";
+    linkAlive(my);
+    if (r.cancelled) throw new SongIdError("cancelled", "");
+    if (r.code !== 0) throw mapYtdlpError(r.stderr, navigator.onLine);
+    const files = (await listDir(sub)).filter((e) => !e.is_dir && !/\.(part|ytdl|temp)$/i.test(e.name));
+    linkAlive(my);
+    if (!files.length) throw mapYtdlpError(r.stderr || "no output file", navigator.onLine);
+    return files[0].path;
+  }
+
+  async function recognizeClip(my: number, path: string, start: number, length: number, reqId: string, label: string, test?: SongIdTestHook): Promise<SongMatch | null> {
+    linkAlive(my);
+    if (!(length >= MIN_SECONDS - 0.05)) return null;
+    let bytes: Uint8Array<ArrayBuffer>;
+    try {
+      bytes = await songidSample(reqId, path, start, length);
+    } catch (e) {
+      const m = mapBackendError(e);
+      if (m.code === "corrupt" || m.code === "unsupported") return null;
+      throw m;
+    }
+    linkAlive(my);
+    const pcm = pcmFromBytes(bytes);
+    const secs = pcm.length / SAMPLE_RATE;
+    if (secs < MIN_SECONDS - 0.05) return null;
+    let peak = 0;
+    for (let i = 0; i < pcm.length; i++) peak = Math.max(peak, Math.abs(pcm[i]));
+    if (peak < 100) return null;
+    linkStatus = `${label}: making the audio fingerprint…`;
+    const sig = makeSignature(pcm);
+    if (peakCount(sig) < 10) return null;
+    linkStatus = `${label}: asking the recognition service…`;
+    let reply;
+    try {
+      reply = await songidRecognize(reqId, signatureUri(sig), Math.round((sig.samples / SAMPLE_RATE) * 1000), test);
+    } catch (e) {
+      throw mapBackendError(e);
+    }
+    linkAlive(my);
+    return parseRecognition(checkReply(reply));
+  }
+
+  async function recognizeWithRetry(my: number, path: string, start: number, length: number, reqId: string, label: string, test?: SongIdTestHook): Promise<SongMatch | null> {
+    const throttle = test?.throttle_ms ?? DEFAULT_THROTTLE_MS;
+    const baseBackoff = test?.backoff_ms ?? DEFAULT_BACKOFF_MS;
+    for (let attempt = 0; ; attempt++) {
+      linkAlive(my);
+      const waitMs = Math.max(0, linkLastReqAt + throttle - Date.now());
+      if (waitMs > 0) {
+        linkStatus = `Next request in ${Math.ceil(waitMs / 1000)} s…`;
+        await sleepAbortable(waitMs, my, (left) => (linkStatus = `Next request in ${left} s…`));
+      }
+      linkAlive(my);
+      linkLastReqAt = Date.now();
+      try {
+        return await recognizeClip(my, path, start, length, reqId, label, test);
+      } catch (e) {
+        if (e instanceof SongIdError && e.code === "ratelimit" && attempt < 4) {
+          const wait = backoffMs(attempt + 1, baseBackoff);
+          linkStatus = `Waiting for the service… retrying in ${Math.ceil(wait / 1000)} s`;
+          await sleepAbortable(wait, my, (left) => (linkStatus = `Waiting for the service… retrying in ${left} s`));
+          continue;
+        }
+        throw e;
+      }
+    }
+  }
+
+  async function identifyLink() {
+    if (linkBusy || linkChecking) return;
+    const info = linkInfoCurrent;
+    const bad = linkUrlError(linkUrl);
+    if (!info) {
+      linkError = new SongIdError("invalid", "Check the link first so Kit can read its title and length.");
+      return;
+    }
+    if (bad) {
+      linkError = bad;
+      return;
+    }
+    const url = linkUrl.trim();
+    const atTime = parseTime(linkAt);
+    if (linkMode === "at" && (atTime === null || atTime < 0)) {
+      linkError = new SongIdError("invalid", "Enter the time to identify at (for example 0:12 or 1:05).");
+      return;
+    }
+    if (linkMode === "at" && info.duration > 0 && atTime! >= info.duration) {
+      linkError = new SongIdError("invalid", `The video is only ${fmtPos(info.duration)} long.`);
+      return;
+    }
+    const test = linkHook();
+    const my = ++linkGen;
+    linkBusy = true;
+    linkError = null;
+    linkHits = [];
+    linkNoMatch = false;
+    linkDone = 0;
+    linkTotal = 0;
+    linkLastReqAt = 0;
+    linkStatus = "Preparing…";
+    let tmpRoot = "";
+    try {
+      if (!navigator.onLine) throw new SongIdError("offline", "You seem to be offline. Connect to the internet and try again.");
+      tmpRoot = await uniquePath(await tempDir(), "kit-songid-link");
+      await makeDir(tmpRoot);
+      let duration = info.duration;
+      let wholeLocal = "";
+      const makeSamples = (dur: number) => linkMode === "scan" ? scanSamples(dur, linkInterval) : linkMode === "at" ? atSample(dur, atTime ?? 0) : defaultLinkSamples(dur);
+      let samples: LinkSample[] = makeSamples(duration);
+      if (!(duration > 0) || samples.some((s) => s.whole)) {
+        wholeLocal = await downloadLinkClip(my, url, { start: 0, length: duration, whole: true, fpOffset: 0, fpLength: 0 }, tmpRoot, "Downloading the audio…");
+        linkAlive(my);
+        if (!(duration > 0)) {
+          linkStatus = "Reading the audio length…";
+          const aid = newProcId("songid-len");
+          linkReqIds.add(aid);
+          const a = await songidAnalyze(aid, wholeLocal, 32);
+          linkReqIds.delete(aid);
+          linkAlive(my);
+          if (!(a.duration > 0)) throw new SongIdError("corrupt", "The downloaded audio couldn't be decoded.");
+          duration = a.duration;
+          samples = makeSamples(duration);
+        }
+        if (duration < MIN_SECONDS) throw new SongIdError("short", `The audio is only ${duration.toFixed(1)} s long. Song recognition needs at least ${MIN_SECONDS} seconds.`);
+      }
+      linkTotal = samples.length;
+      for (let i = 0; i < samples.length; ) {
+        linkAlive(my);
+        const sample = samples[i];
+        linkDone = i;
+        const tLabel = fmtPos(sample.whole && linkMode !== "scan" ? sample.fpOffset : sample.start);
+        const label = `Sample ${i + 1} of ${samples.length} at ${tLabel}`;
+        let path: string;
+        if (wholeLocal) {
+          path = wholeLocal;
+        } else {
+          linkStatus = `${label}: downloading…`;
+          path = await downloadLinkClip(my, url, sample, tmpRoot, `${label}: downloading…`);
+        }
+        linkAlive(my);
+        const fpStart = wholeLocal ? (sample.whole ? sample.fpOffset : sample.start + sample.fpOffset) : sample.fpOffset;
+        const fpLen = Math.max(0, Math.min(sample.fpLength || LINK_SAMPLE_SECS, duration > 0 ? duration - fpStart : sample.fpLength));
+        const reqId = newProcId("songid-req");
+        linkReqIds.add(reqId);
+        let match: SongMatch | null = null;
+        try {
+          match = await recognizeWithRetry(my, path, fpStart, fpLen, reqId, label, test);
+        } catch (e) {
+          linkReqIds.delete(reqId);
+          if (e instanceof SongIdError && (e.code === "nomatch" || e.code === "silent" || e.code === "short")) match = null;
+          else throw e;
+        }
+        linkReqIds.delete(reqId);
+        linkAlive(my);
+        if (!wholeLocal) await removeFile(path).catch(() => {});
+        if (match) {
+          const time = sample.whole ? (linkMode === "scan" ? 0 : sample.fpOffset) : sample.start;
+          if (linkMode === "scan") mergeScanHit(linkHits, time, sample.whole ? duration : sample.length, match);
+          else mergeTimedMatch(linkHits, time, match);
+          i += linkMode === "scan" ? 2 : 1;
+        } else {
+          i += 1;
+        }
+        linkAlive(my);
+        if (i > samples.length) i = samples.length;
+        linkDone = Math.min(i, samples.length);
+      }
+      if (!linkHits.length) {
+        linkNoMatch = true;
+      } else {
+        linkStatus = "Looking up more details…";
+        for (const hit of linkHits) {
+          linkAlive(my);
+          const u = lookupUrl(hit.match);
+          if (!u) continue;
+          const did = newProcId("songid-detail");
+          linkReqIds.add(did);
+          try {
+            const r = await songidLookup(did, u);
+            if (r.status === 200) hit.match = mergeItunes(hit.match, JSON.parse(r.body));
+          } catch { /* extra details are optional */ }
+          linkReqIds.delete(did);
+        }
+      }
+    } catch (e) {
+      if (my === linkGen) {
+        if (e instanceof SongIdError && e.code === "cancelled") { /* cancelled */ }
+        else linkError = e instanceof SongIdError ? e : mapBackendError(e);
+      }
+    } finally {
+      if (my === linkGen) {
+        linkBusy = false;
+        linkStatus = "";
+        linkDone = 0;
+        linkTotal = 0;
+      }
+      linkDlId = "";
+      if (tmpRoot) await removeFile(tmpRoot).catch(() => {});
+    }
+  }
 </script>
 
 <svelte:window bind:devicePixelRatio={dpr} />
 <ToolHeader />
 <div class="scroll pad" id="songid-root">
   <div class="songid">
+    <div class="tabs seg" role="tablist" aria-label="Input type">
+      <button id="songid-tab-file" role="tab" aria-selected={tab === "file"} class:on={tab === "file"} onclick={() => switchTab("file")}>File</button>
+      <button id="songid-tab-link" role="tab" aria-selected={tab === "link"} class:on={tab === "link"} onclick={() => switchTab("link")}>Link</button>
+    </div>
+    {#if tab === "file"}
     {#if !file}
       <button class="drop" id="songid-drop" onclick={pick} disabled={!!loading}>
         <Icon name="songid" size={28} />
@@ -465,7 +874,11 @@
               <h2 id="songid-title">{result.title}</h2>
               {#if result.artist}<p class="artist" id="songid-artist">{result.artist}</p>{/if}
             </div>
-            <button class="primary" id="songid-copyall" onclick={() => copyText(copyAllText(result!), "Song information copied")}><Icon name="copy" size={14} />Copy All Information</button>
+            <div class="flex result-actions">
+              <button class="primary" id="songid-copyall" onclick={() => copyText(copyAllText(result!), "Song information copied")}><Icon name="copy" size={14} />Copy All Information</button>
+              {#if result.artwork}<button id="songid-save-cover" disabled={savingCover} onclick={() => saveCover(result!)}><Icon name="folder" size={14} />Save cover art</button>{/if}
+              {#if file}<button id="songid-write-tags" disabled={savingTags} onclick={() => writeTags(result!, file!.path)}><Icon name="file" size={14} />Write to tags</button>{/if}
+            </div>
           </div>
           <dl id="songid-fields">
             {#each result.fields as f (f.key)}
@@ -498,21 +911,157 @@
         and sends just that fingerprint to Shazam's recognition service: no audio, file name, tags or location. If a song is found, its cover
         image and extra details are loaded from Apple. Nothing is saved, and there is no history.</span>
     </p>
+    {:else}
+      {#if !linkInfoCurrent}
+        <section class="panel stack">
+          <label for="songid-link-url"><strong>Video link</strong> <small>YouTube, TikTok, Instagram, X, SoundCloud… anything Download Video supports</small></label>
+          <div class="flex">
+            <div class="field grow"><Icon name="link" /><input id="songid-link-url" placeholder="https://…" bind:value={linkUrl}
+              onkeydown={(e) => { if (e.key === "Enter") void checkLink(); }}
+              onpaste={() => setTimeout(() => { if (linkUrl.trim()) void checkLink(); }, 60)}
+              spellcheck="false" autocomplete="off" disabled={linkBusy} /></div>
+            <button id="songid-link-check" class="outline" disabled={!linkUrl.trim() || linkChecking || linkBusy} onclick={checkLink}>{linkChecking ? "Checking…" : "Check link"}</button>
+          </div>
+          <small>Kit downloads only short audio sections and sends just their fingerprints to Shazam. Temporary audio is deleted afterwards.</small>
+        </section>
+      {:else}
+        <section class="panel flex" id="songid-link-meta">
+          {#if linkInfoCurrent.thumbnail}<img class="thumb" src={linkInfoCurrent.thumbnail} alt="" referrerpolicy="no-referrer" />{:else}<div class="thumb"><Icon name="play" /></div>{/if}
+          <div class="grow">
+            <strong class="cut" id="songid-link-title">{linkInfoCurrent.title}</strong>
+            <small>{linkInfoCurrent.uploader}{linkInfoCurrent.duration ? ` · ${fmtDuration(linkInfoCurrent.duration)}` : " · length unknown"}</small>
+          </div>
+          <button onclick={linkReset} disabled={linkBusy}>Change link</button>
+        </section>
+        <section class="panel stack" id="songid-link-options">
+          <div class="between">
+            <strong>What to identify</strong>
+            <div class="seg" role="radiogroup" aria-label="What to identify">
+              <button id="songid-mode-samples" class:on={linkMode === "samples"} onclick={() => (linkMode = "samples")} disabled={linkBusy}>3 samples</button>
+              <button id="songid-mode-at" class:on={linkMode === "at"} onclick={() => (linkMode = "at")} disabled={linkBusy}>Identify at…</button>
+              <button id="songid-mode-scan" class:on={linkMode === "scan"} onclick={() => (linkMode = "scan")} disabled={linkBusy}>Scan whole video</button>
+            </div>
+          </div>
+          {#if linkMode === "at"}
+            <div class="flex controls"><label class="inline-opts">Time <input id="songid-link-at" type="text" bind:value={linkAt} placeholder="0:12" disabled={linkBusy} spellcheck="false" /></label><small>Start of the section to identify</small></div>
+          {/if}
+          {#if linkMode === "scan"}
+            <div class="flex controls"><label class="inline-opts">Every <input id="songid-link-interval" type="number" min="5" max="600" step="5" bind:value={linkInterval} disabled={linkBusy} /> s</label><small id="songid-scan-eta">{scanEta}</small></div>
+          {/if}
+          {#if linkMode === "samples"}<small>Checks about 20%, 50% and 80% into the video. Short clips (under 30 s) are fetched whole.</small>{/if}
+          {#if linkMode === "at"}<small>Downloads one ~15 s section at that time and identifies it.</small>{/if}
+          {#if linkMode === "scan"}<small>Samples every {linkInterval} s and merges consecutive matches of the same song. Requests are throttled to avoid rate limits.</small>{/if}
+        </section>
+      {/if}
+      {#if linkError}
+        <section class="panel error" id="songid-link-error" data-code={linkError.code} class:soft={linkError.code === "cancelled" || linkError.code === "nomatch"} role="alert">
+          <Icon name="alert" size={18} />
+          <div class="grow">
+            <strong>{ERROR_TITLES[linkError.code]}</strong>
+            <p>{linkError.message}</p>
+          </div>
+        </section>
+      {/if}
+      {#if linkBusy}
+        <section class="panel progress" id="songid-link-progress" aria-live="polite">
+          <div class="flex">
+            <span class="spinner" aria-hidden="true"></span>
+            <strong class="grow" id="songid-link-status">{linkStatus || "Working…"}</strong>
+            {#if linkTotal > 0}<small class="muted">Sample {Math.min(linkDone + 1, linkTotal)} of {linkTotal}</small>{/if}
+            <button id="songid-link-cancel" onclick={cancelLink}>Cancel</button>
+          </div>
+          <progress max={linkTotal || 1} value={Math.min(linkDone, linkTotal)}></progress>
+        </section>
+      {/if}
+      {#if linkNoMatch}
+        <section class="panel error soft" id="songid-link-nomatch" role="status">
+          <Icon name="info" size={18} />
+          <div class="grow">
+            <strong>Couldn't identify a song</strong>
+            <p>No match was found in the checked parts. The music may be too quiet under speech, or the song may not be in Shazam's catalogue. Try "Identify at…" with a timestamp where the music is clear.</p>
+          </div>
+        </section>
+      {/if}
+      {#if linkHits.length}
+        <div id="songid-link-results" class="stack">
+          {#each linkHits as hit, hi (hi)}
+            <section class="panel result link-result" data-index={hi}>
+              <div class="art">
+                {#if hit.match.artwork}<img src={hit.match.artwork} alt={`Cover of ${hit.match.title}`} referrerpolicy="no-referrer" onerror={(e) => ((e.target as HTMLImageElement).style.display = "none")} />{/if}
+                <Icon name="music" size={40} />
+              </div>
+              <div class="info">
+                <div class="flex titlebar">
+                  <div class="grow">
+                    <h2 class="link-title">{hit.match.title}</h2>
+                    {#if hit.match.artist}<p class="artist link-artist">{hit.match.artist}</p>{/if}
+                  </div>
+                  <div class="flex result-actions">
+                    <button class="primary link-copy" onclick={() => copyText(linkCopyText(hit, linkInfoCurrent?.title ?? linkUrl), "Song information copied")}><Icon name="copy" size={14} />Copy result</button>
+                    {#if hit.match.artwork}<button class="link-save-cover" disabled={savingCover} onclick={() => saveCover(hit.match)}><Icon name="folder" size={14} />Save cover art</button>{/if}
+                  </div>
+                </div>
+                {#if linkMode === "scan" && hit.ranges.length}
+                  <p class="found-at" id={hi === 0 ? "songid-link-times" : undefined}>In the video: {hit.ranges.map((r) => `${fmtPos(r.start)}–${fmtPos(r.end)}`).join(", ")}</p>
+                {:else if hit.times.length}
+                  <p class="found-at" id={hi === 0 ? "songid-link-times" : undefined}>Matched at {hit.times.map(fmtPos).join(", ")}</p>
+                {/if}
+                <dl class="link-fields">
+                  {#each hit.match.fields as f (f.key)}
+                    <div class="field-row" data-key={f.key}>
+                      <dt>{f.label}</dt>
+                      <dd><span class="val" class:mono={f.key === "isrc"}>{f.value}</span>{#if f.source !== "Shazam"}<small class="src">{f.source}</small>{/if}</dd>
+                      <button class="icon copy" aria-label={`Copy ${f.label}`} title={`Copy ${f.label}`} onclick={() => copyText(f.value, `${f.label} copied`)}><Icon name="copy" size={14} /></button>
+                    </div>
+                  {/each}
+                </dl>
+                <div class="links">
+                  {#each hit.match.links as l (l.key)}
+                    <button class="link" data-key={l.key} title={l.url} onclick={() => openLink(l.url)}><Icon name={l.search ? "search" : "open"} size={14} />{l.label}{#if l.search}<small>search</small>{/if}</button>
+                  {/each}
+                </div>
+              </div>
+            </section>
+          {/each}
+        </div>
+      {/if}
+      <p class="privacy" id="songid-link-privacy">
+        <Icon name="globe" size={14} />
+        <span><b>Online recognition.</b> Kit reads the link's title and length with yt-dlp, downloads only short audio sections, turns each into an audio
+          fingerprint locally and sends just that fingerprint to Shazam's recognition service: no audio, link, tags or location. If a song is found, its
+          cover image and extra details are loaded from Apple. Temporary audio files are deleted afterwards, and there is no history.</span>
+      </p>
+    {/if}
   </div>
 </div>
 <footer>
-  <div class="flex grow"><Icon name="songid" /><span>{file ? (result ? `Found: ${result.title}` : `Section ${fmtClock(selStart)}–${fmtClock(selStart + selLen)}`) : "No file yet"}</span></div>
-  {#if file || result || error}<button id="songid-reset" onclick={reset}><Icon name="reset" size={14} />Reset</button>{/if}
-  {#if result}<button id="songid-another" onclick={() => { reset(); void pick(); }}>Identify another song</button>{/if}
-  {#if busy}
-    <button class="primary" onclick={cancel}>Cancel</button>
+  {#if tab === "file"}
+    <div class="flex grow"><Icon name="songid" /><span>{file ? (result ? `Found: ${result.title}` : `Section ${fmtClock(selStart)}–${fmtClock(selStart + selLen)}`) : "No file yet"}</span></div>
+    {#if file || result || error}<button id="songid-reset" onclick={reset}><Icon name="reset" size={14} />Reset</button>{/if}
+    {#if result}<button id="songid-another" onclick={() => { reset(); void pick(); }}>Identify another song</button>{/if}
+    {#if busy}
+      <button class="primary" onclick={cancel}>Cancel</button>
+    {:else}
+      <button class="primary" id="songid-identify" disabled={!file || !!loading} onclick={identify}>Identify Song <Icon name="songid" size={14} /></button>
+    {/if}
   {:else}
-    <button class="primary" id="songid-identify" disabled={!file || !!loading} onclick={identify}>Identify Song <Icon name="songid" size={14} /></button>
+    <div class="flex grow"><Icon name="songid" /><span>{linkBusy ? (linkStatus || "Working…") : linkHits.length ? `Found ${linkHits.length} song${linkHits.length === 1 ? "" : "s"}` : linkNoMatch ? "No match" : linkInfoCurrent ? linkInfoCurrent.title : "No link checked"}</span></div>
+    {#if linkUrl || linkInfo || linkHits.length || linkError}<button id="songid-link-reset" onclick={linkReset}><Icon name="reset" size={14} />Reset</button>{/if}
+    {#if linkBusy}
+      <button class="primary" onclick={cancelLink}>Cancel</button>
+    {:else}
+      <button class="primary" id="songid-link-identify" disabled={!linkInfoCurrent || linkChecking} onclick={identifyLink}>{linkMode === "scan" ? "Scan whole video" : "Identify Song"} <Icon name="songid" size={14} /></button>
+    {/if}
   {/if}
 </footer>
 
 <style>
   .songid { display: grid; gap: var(--l); max-width: 1100px; }
+  .tabs { justify-self: start; }
+  .result-actions { flex-wrap: wrap; justify-content: flex-end; }
+  .thumb { width: 128px; height: 72px; object-fit: cover; border-radius: var(--r); background: var(--base); flex: none; }
+  div.thumb { display: grid; place-items: center; color: var(--muted); }
+  .found-at { margin: 0; color: var(--accent); font-weight: 500; }
   .drop { height: clamp(150px, 28vh, 240px); gap: var(--s); }
   .drop small { color: var(--muted); }
   .player { display: grid; gap: var(--m); }
