@@ -86,6 +86,9 @@ export const listDir = (path: string) => invoke<DirEntry[]>("list_dir", { path }
 export const recycle = (paths: string[]) => invoke<number>("recycle", { paths });
 export const recycleBinEnabled = (path: string) => invoke<boolean>("recycle_bin_enabled", { path });
 
+/** Run the bundled ExifTool (arguments go through a UTF-8 argument file, never a shell). */
+export const exiftoolRun = (args: string[], timeoutSecs?: number) =>
+  invoke<{ code: number; stdout: string; stderr: string }>("exiftool_run", { args, timeoutSecs });
 export const procWrite = (id: string, data: string) => invoke<void>("proc_write", { id, data });
 export const listCaptureDevices = () => invoke<string[]>("list_capture_devices");
 export interface PrintOpts { paper: "a4" | "letter"; landscape: boolean; backgrounds: boolean; margin: number; wait_ms: number }

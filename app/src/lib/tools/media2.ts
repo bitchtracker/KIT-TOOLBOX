@@ -3,6 +3,9 @@ import { writeText, extOf, runCapture, readFile, writeFile } from "../backend";
 import { outName } from "../jobs.svelte";
 import { probe, fmtTime, fmtBytes, lastLines, VIDEO_EXT, AUDIO_EXT, IMAGE_EXT } from "../media";
 import { encodeImage, sameFmt, QUALITY } from "./images";
+import { canvasBytes, loadImagePath } from "../imaging";
+import { placeWatermark, renderWatermarkLayer, type WatermarkOpts } from "../watermark";
+import WatermarkPreview from "../../components/WatermarkPreview.svelte";
 import type { InFile, Opt, RunCtx, ToolDef } from "../types";
 
 const STILL_EXT = IMAGE_EXT.filter((e) => e !== "gif");
@@ -65,6 +68,12 @@ const watermarkOptions: Opt[] = [
   POS,
   { key: "size", label: "Size", type: "seg", default: "m", choices: [{ value: "s", label: "Small" }, { value: "m", label: "Medium" }, { value: "l", label: "Large" }] },
   { key: "opacity", label: "Opacity", type: "number", default: 70, min: 5, max: 100, step: 5, suffix: "%" },
+];
+/** Watermark Images: same options, but the position is set by dragging in the live preview (fx/fy, see watermark.ts). */
+const imageWatermarkOptions: Opt[] = [
+  ...watermarkOptions.filter((o) => o.key !== "pos"),
+  { key: "fx", label: "Horizontal position", type: "number", default: 1, show: () => false },
+  { key: "fy", label: "Vertical position", type: "number", default: 1, show: () => false },
 ];
 const validateWatermark = (_f: InFile[], o: Record<string, any>) =>
   o.kind === "image" ? (o.image ? null : "Choose a logo image.") : String(o.text ?? "").trim() ? null : "Enter the watermark text.";
@@ -234,17 +243,28 @@ export const mediaTools2: ToolDef[] = [
     accept: STILL_EXT,
     batch: "each",
     keywords: "logo brand copyright text overlay photo",
-    options: watermarkOptions,
+    options: imageWatermarkOptions,
+    preview: WatermarkPreview,
+    note: "Drag the watermark in the preview to place it. Other images get it at the same relative spot.",
     validate: validateWatermark,
     async runEach(f, ctx) {
       const p = await probe(f.path);
-      const graph = await watermarkGraph(ctx, p.dispW, p.dispH);
+      if (!p.dispW || !p.dispH) throw new Error("Could not read the image size.");
+      // The watermark is drawn by the same canvas code as the live preview (at this image's resolution),
+      // then composited by ffmpeg at a numeric position, so the export matches the preview exactly.
+      const o = ctx.opts as WatermarkOpts;
+      const logo = o.kind === "image" ? await loadImagePath(ctx.opts.image) : undefined;
+      const layer = renderWatermarkLayer(o, p.dispW, p.dispH, logo);
+      const { x, y } = placeWatermark(p.dispW, p.dispH, layer.width, layer.height, Number(o.fx), Number(o.fy));
+      const wm = await ctx.tmp("watermark.png");
+      await writeFile(wm, await canvasBytes(layer, "png"));
       const fmt = sameFmt(f);
       const enc = encodeImage(fmt, QUALITY.high);
+      const graph = `[1:v]format=rgba[_wm];[0:v:0][_wm]overlay=x=${x}:y=${y}:format=auto[wm_out]`;
       const full = enc.pre.length ? `${graph};[wm_out]${enc.pre.join(",")}[img]` : graph;
       const out = await ctx.out(outName(f, "-watermarked", fmt));
       await ctx.ffmpeg([
-        "-i", f.path, ...(ctx.opts.kind === "image" ? ["-i", ctx.opts.image] : []),
+        "-i", f.path, "-i", wm,
         "-filter_complex", full, "-map", enc.pre.length ? "[img]" : "[wm_out]", ...enc.args, "-frames:v", "1", "-update", "1", out,
       ]);
       ctx.addOutput(out);

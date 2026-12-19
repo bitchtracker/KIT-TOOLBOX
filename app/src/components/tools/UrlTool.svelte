@@ -6,22 +6,23 @@
   let mode = $state<"encode" | "decode">("encode");
   let component = $state(true);
   let input = $state("");
-  let error = $state("");
 
-  const output = $derived.by(() => {
-    error = "";
-    if (!input) return "";
+  // Output and its error are derived together: writing $state inside $derived throws
+  // `state_unsafe_mutation` in Svelte 5, which aborted mounting the whole tool.
+  const result = $derived.by((): { out: string; err: string } => {
+    if (!input) return { out: "", err: "" };
     try {
-      if (mode === "encode") return component ? encodeURIComponent(input) : encodeURI(input);
-      return decodeURIComponent(input.replace(/\+/g, " "));
+      if (mode === "encode") return { out: component ? encodeURIComponent(input) : encodeURI(input), err: "" };
+      return { out: decodeURIComponent(input.replace(/\+/g, " ")), err: "" };
     } catch {
-      error = "Contains an invalid % sequence.";
-      return "";
+      return { out: "", err: mode === "encode" ? "Contains an unpaired surrogate character." : "Contains an invalid % sequence." };
     }
   });
+  const output = $derived(result.out);
+  const error = $derived(result.err);
 
   const parsed = $derived.by(() => {
-    const src = mode === "decode" ? input.trim() : input.trim();
+    const src = input.trim();
     try {
       const u = new URL(src);
       return { u, params: [...u.searchParams.entries()] };

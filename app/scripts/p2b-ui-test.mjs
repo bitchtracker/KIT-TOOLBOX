@@ -89,8 +89,9 @@ const tests = {
   },
   "exif-viewer": async () => {
     await drop(join(FX, "p2b", "Urlaub Berlin [exif].jpg"));
-    await waitFor(`!!document.querySelector('#exif-summary td[data-key="Make"]')?.innerText.trim()`);
-    const lat = await text('#exif-gps td[data-key="Latitude"]');
+    // ExifTool-based viewer/editor (Changes.md round): summary rows are keyed by their label
+    await waitFor(`!!document.querySelector('#exif-summary td[data-key="Camera / device"]')?.innerText.trim()`, 20000);
+    const lat = await text('#exif-gps [data-key="Latitude"]');
     assert(/52\.52/.test(lat) && (await ev(`!!document.querySelector("#exif-privacy")`)), `lat ${lat}`);
   },
   "sqlite-viewer": async () => {

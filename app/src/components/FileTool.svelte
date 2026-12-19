@@ -113,6 +113,9 @@
           {/each}
           {#if tool.ordered && st.files.length > 1}<small class="hintline">Files are joined in this order.</small>{/if}
         </div>
+        {#if tool.preview && st.files.length}
+          <tool.preview files={st.files} opts={st.opts} />
+        {/if}
       </section>
       <section class="panel options">
         <h2>Options</h2>

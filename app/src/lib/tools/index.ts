@@ -15,7 +15,7 @@ import CidrTool from "../../components/tools/CidrTool.svelte";
 import DataConvertTool from "../../components/tools/DataConvertTool.svelte";
 import CodeFormatTool from "../../components/tools/CodeFormatTool.svelte";
 import ColorToolsTool from "../../components/tools/ColorToolsTool.svelte";
-import ExifViewerTool from "../../components/tools/ExifViewerTool.svelte";
+import MetadataTool from "../../components/tools/MetadataTool.svelte";
 import SqliteViewerTool from "../../components/tools/SqliteViewerTool.svelte";
 import WordCounterTool from "../../components/tools/WordCounterTool.svelte";
 import CaseTool from "../../components/tools/CaseTool.svelte";
@@ -72,7 +72,7 @@ const customTools: ToolDef[] = [
   { id: "csv-json", name: "CSV ⇄ JSON", desc: "Convert spreadsheets to JSON and back", cat: "Developer", icon: "table", kind: "custom", component: CsvJsonTool, keywords: "csv json convert table spreadsheet excel" },
   { id: "batch-rename", name: "Batch Rename", desc: "Rename many files at once with find/replace, numbering and case", cat: "Files", icon: "rename", kind: "custom", component: BatchRenameTool, keywords: "rename files bulk mass numbering replace extension" , acceptsDrop: true },
   { id: "find-duplicates", name: "Find Duplicates", desc: "Find identical files and free up space safely", cat: "Files", icon: "duplicate", kind: "custom", component: DuplicatesTool, keywords: "duplicate files same identical clean space dedupe" , acceptsDrop: true },
-  { id: "organize-downloads", name: "Organize Downloads", desc: "Sort a messy folder by type, website or month", cat: "Files", icon: "sort", kind: "custom", component: OrganizeTool, keywords: "organize sort tidy downloads folder clean website source" , acceptsDrop: true },
+  { id: "organize-downloads", name: "Organize Folder", desc: "Sort any messy folder (Downloads, Desktop…) by type, website or month", cat: "Files", icon: "sort", kind: "custom", component: OrganizeTool, keywords: "organize sort tidy downloads folder clean website source" , acceptsDrop: true },
   // Phase 2B: visual editors
   { id: "organize-pdf", name: "Organize PDF", desc: "Reorder, rotate, delete, duplicate and extract pages visually", cat: "PDF", icon: "pages", kind: "custom", component: PdfOrganizeTool, acceptsDrop: true, keywords: "reorder pages sort rearrange extract move delete combine thumbnails" },
   { id: "crop-pdf", name: "Crop PDF", desc: "Trim margins or cut pages down to an area", cat: "PDF", icon: "crop", kind: "custom", component: PdfCropTool, acceptsDrop: true, keywords: "crop trim margins whitespace cut area cropbox" },
@@ -100,7 +100,7 @@ const customTools: ToolDef[] = [
   { id: "data-converter", name: "Data Converter", desc: "Convert between JSON, YAML, XML and TOML", cat: "Developer", icon: "convert", kind: "custom", component: DataConvertTool, keywords: "json yaml yml xml toml convert config transform data serialize" },
   { id: "code-formatter", name: "Code Formatter / Minifier", desc: "Beautify or minify JS, TS, JSON, HTML, CSS, XML, YAML, Markdown and SQL", cat: "Developer", icon: "braces", kind: "custom", component: CodeFormatTool, keywords: "format beautify prettify minify uglify prettier terser javascript typescript json html css scss less xml yaml markdown sql indent" },
   { id: "color-tools", name: "Color Tools", desc: "Convert colors, check contrast, build palettes and gradients", cat: "Developer", icon: "Images", kind: "custom", component: ColorToolsTool, keywords: "color colour hex rgb hsl hwb oklch oklab lab cmyk contrast wcag apca palette tint shade harmony gradient css" },
-  { id: "exif-viewer", name: "EXIF / Metadata Viewer", desc: "See camera, lens, date, GPS location and all EXIF, IPTC, XMP and ICC tags of a photo", cat: "Images", icon: "info", kind: "custom", component: ExifViewerTool, acceptsDrop: true, keywords: "exif metadata gps location camera lens iptc xmp icc photo info heic tags viewer privacy" },
+  { id: "exif-viewer", name: "Metadata Viewer & Editor", desc: "Read and edit every EXIF, XMP, IPTC, GPS, ICC, MakerNote and AI-prompt tag with ExifTool", cat: "Images", icon: "info", kind: "custom", component: MetadataTool, acceptsDrop: true, keywords: "exif exiftool metadata edit editor gps location camera lens iptc xmp icc makernotes png text ai prompt stable diffusion parameters photo info heic raw tags viewer privacy remove" },
   { id: "sqlite-viewer", name: "SQLite Viewer", desc: "Browse tables, schema and run read-only queries on SQLite database files", cat: "Developer", icon: "table", kind: "custom", component: SqliteViewerTool, acceptsDrop: true, keywords: "sqlite sqlite3 db database sql query table schema viewer browser csv export read-only" },
   { id: "coordinate-picker", name: "Coordinate Picker", desc: "Click a map to get coordinates, or look up a place (online)", cat: "Developer", icon: "globe", kind: "custom", component: CoordinateTool, keywords: "gps coordinates latitude longitude map location openstreetmap geocode address" },
 ];

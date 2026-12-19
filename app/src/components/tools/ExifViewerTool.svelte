@@ -8,6 +8,9 @@
   import { copyText, onDrop, saveAndShow } from "../../lib/toolkit";
   import * as X from "../../lib/exifview";
 
+  // Basic exifr-based viewer: used by the metadata tool as a read-only fallback when ExifTool can't run.
+  let { notice = "" }: { notice?: string } = $props();
+
   let path = $state("");
   let groups = $state.raw<X.MetaGroups>({});
   let preview = $state(""); // blob URL
@@ -104,6 +107,7 @@
 
 <ToolHeader />
 <div class="pad ttool" id="exif-root">
+  {#if notice}<p class="notice" id="exif-fallback">{notice}</p>{/if}
   {#if path}
     <div class="bar">
       <div class="flex">
@@ -201,5 +205,6 @@
   .privacy { display: flex; gap: var(--m); align-items: center; padding: var(--s) var(--m); border: 1px solid color-mix(in srgb, var(--sand) 45%, transparent); background: color-mix(in srgb, var(--sand) 10%, transparent); border-radius: var(--r); color: var(--sand); }
   .search { width: 200px; height: 34px; padding: 0 var(--m); border: 1px solid var(--edge); border-radius: var(--r); background: var(--rail); }
   .search:focus-visible { outline: none; border-color: var(--accent); }
+  .notice { color: var(--sand); font-size: var(--sm); }
   @media (max-width: 760px) { .exif-top { grid-template-columns: 1fr; } }
 </style>

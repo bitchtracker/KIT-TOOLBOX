@@ -32,7 +32,13 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
-    "resources": { "bin/*": "bin/" },
+    "resources": {
+      "bin/*.exe": "bin/",
+      "bin/*.dll": "bin/",
+      "bin/*.txt": "bin/",
+      "bin/*.rnnn": "bin/",
+      "bin/exiftool_files/": "bin/exiftool_files/"
+    },
     "windows": {
       "nsis": { "installMode": "currentUser" }
     }

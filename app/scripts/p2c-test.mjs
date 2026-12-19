@@ -107,7 +107,7 @@ const tests = {
     await click("#wp-go");
     await waitFor(`!document.querySelector("#wp-go").disabled && document.querySelector("#wp-go").textContent.includes("Save")`, 60000);
     const f = newest("^example\\.com.*\\.pdf$");
-    const t = execFileSync("python", ["-W", "ignore", "-c", `import fitz; print(fitz.open(r'''${f}''')[0].get_text())`]).toString();
+    const t = execFileSync("python", ["-X", "utf8", "-W", "ignore", "-c", `import fitz; print(fitz.open(r'''${f}''')[0].get_text())`]).toString();
     assert(existsSync(f) && /documentation examples/.test(t), `${f}: ${t.slice(0, 80)}`);
   },
   async "coordinate-picker"() {

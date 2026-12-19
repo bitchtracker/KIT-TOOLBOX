@@ -71,6 +71,8 @@ export interface ToolDef {
   runEach?(f: InFile, ctx: RunCtx): Promise<void>;
   runAll?(files: InFile[], ctx: RunCtx): Promise<void>;
   component?: Component<any>;
+  /** file tools: live preview shown under the file list (gets `files` and the bindable `opts`) */
+  preview?: Component<{ files: InFile[]; opts: Record<string, any> }>;
   /** custom tools that take dropped files/folders (delivered as a "kit-drop" window event) */
   acceptsDrop?: boolean;
   /** short hint shown under the options */

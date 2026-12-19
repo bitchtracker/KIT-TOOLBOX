@@ -25,7 +25,7 @@ function ffprobe(p) {
 const qpdf = (args) => spawnSync(join(BIN, "qpdf.exe"), args, { encoding: "utf8" });
 const pages = (p) => Number(qpdf(["--show-npages", p]).stdout.trim());
 const near = (a, b, tol) => Math.abs(a - b) <= tol;
-const py = (code) => execFileSync("python", ["-c", code]).toString().trim();
+const py = (code) => execFileSync("python", ["-X", "utf8", "-W", "ignore", "-c", code]).toString().trim();
 const exifInfo = (p) => JSON.parse(py(`
 from PIL import Image; import json
 im=Image.open(r'''${p}'''); ex=im.getexif()
@@ -156,8 +156,8 @@ print(tot/3)`));
     assert(d > 2 && d > top * 3, `bottom-right diff ${d.toFixed(2)}, top-left ${top.toFixed(2)}`);
   }],
   ["watermark-video", ["video2.mp4"], { kind: "image", image: fx("logo-alpha.png"), pos: "tl", opacity: 80 }, ([o]) => { const d = frameDiff(fx("video2.mp4"), o, 1, [0, 0, 0.3, 0.3]); assert(d > 2 && ffprobe(o).hasA, `logo diff ${d.toFixed(2)}`); }],
-  ["watermark-image", ["photo-rotated.jpg"], { kind: "text", text: "© Example", pos: "c", size: "l", opacity: 90 }, ([o]) => { const e = exifInfo(o); const d = frameDiff(fx("photo-rotated.jpg"), o, -1, [0.3, 0.4, 0.7, 0.6]); assert(o.endsWith(".jpg") && e.w === 1200 && e.h === 1600 && d > 2, `${JSON.stringify(e)} diff ${d.toFixed(2)}`); }],
-  ["watermark-image", ["pic.webp"], { kind: "image", image: fx("logo-alpha.png"), pos: "br" }, ([o]) => { assert(o.endsWith(".webp") && ffprobe(o).hasV, o); }],
+  ["watermark-image", ["photo-rotated.jpg"], { kind: "text", text: "© Example", fx: 0.5, fy: 0.5, size: "l", opacity: 90 }, ([o]) => { const e = exifInfo(o); const d = frameDiff(fx("photo-rotated.jpg"), o, -1, [0.3, 0.4, 0.7, 0.6]); assert(o.endsWith(".jpg") && e.w === 1200 && e.h === 1600 && d > 2, `${JSON.stringify(e)} diff ${d.toFixed(2)}`); }],
+  ["watermark-image", ["pic.webp"], { kind: "image", image: fx("logo-alpha.png"), fx: 1, fy: 1 }, ([o]) => { assert(o.endsWith(".webp") && ffprobe(o).hasV, o); }],
   // ---------- Phase 2: documents ----------
   ["office-to-pdf", ["phase2 & more/Bericht Q4 (final).docx"], {}, ([o]) => { assert(/Bericht Q4 \(final\)( \(\d+\))?\.pdf$/.test(o) && pages(o) === 1 && /Kit Office conversion test/.test(pdfText(o)), o); }],
   ["office-to-pdf", ["phase2 & more/Zahlen & Daten.xlsx", "phase2 & more/Präsentation 2026.pptx"], {}, ([a, b]) => { assert(pages(a) >= 1 && /Äpfel/.test(pdfText(a)) && pages(b) === 2, `${pages(a)} ${pages(b)}`); }],

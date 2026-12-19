@@ -10,7 +10,7 @@
   let urlSafe = $state(false);
   let wrap = $state(false);
   let input = $state("");
-  let error = $state("");
+  let saveError = $state("");
   let fileNote = $state("");
 
   function bytesToB64(b: Uint8Array) {
@@ -30,26 +30,28 @@
     return out;
   }
 
-  const output = $derived.by(() => {
-    error = "";
-    if (!input) return "";
+  // Output and its error are derived together: writing $state inside $derived throws
+  // `state_unsafe_mutation` in Svelte 5, which aborted mounting the whole tool.
+  const result = $derived.by((): { out: string; err: string } => {
+    if (!input) return { out: "", err: "" };
     try {
-      if (mode === "encode") return bytesToB64(new TextEncoder().encode(input));
+      if (mode === "encode") return { out: bytesToB64(new TextEncoder().encode(input)), err: "" };
       const bytes = b64ToBytes(input);
-      const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      return text;
-    } catch (e) {
+      return { out: new TextDecoder("utf-8", { fatal: true }).decode(bytes), err: "" };
+    } catch {
       if (mode === "decode") {
         try {
           const n = b64ToBytes(input).length;
-          return `(binary data, ${fmtBytes(n)}: use "Save as file")`;
+          return { out: `(binary data, ${fmtBytes(n)}: use "Save as file")`, err: "" };
         } catch {
-          error = "This isn't valid Base64.";
+          return { out: "", err: "This isn't valid Base64." };
         }
       }
-      return "";
+      return { out: "", err: "This text could not be encoded." };
     }
   });
+  const output = $derived(result.out);
+  const error = $derived(saveError || result.err);
 
   async function encodeFile() {
     const p = await open({});
@@ -63,6 +65,7 @@
     toast("Base64 copied to clipboard");
   }
   async function saveDecoded() {
+    saveError = "";
     try {
       const bytes = b64ToBytes(input);
       const p = await save({ defaultPath: "decoded.bin" });
@@ -71,7 +74,7 @@
         toast("Saved");
       }
     } catch {
-      error = "This isn't valid Base64.";
+      saveError = "This isn't valid Base64.";
     }
   }
   async function copy() {
@@ -100,7 +103,7 @@
   {#if fileNote}<small>{fileNote}</small>{/if}
   {#if error}<p class="err">✗ {error}</p>{/if}
   <div class="panes">
-    <section><small>{mode === "encode" ? "Text" : "Base64"}</small><textarea bind:value={input} spellcheck="false"></textarea></section>
+    <section><small>{mode === "encode" ? "Text" : "Base64"}</small><textarea bind:value={input} oninput={() => (saveError = "")} spellcheck="false"></textarea></section>
     <section><small>{mode === "encode" ? "Base64" : "Text"}</small><textarea readonly value={output} spellcheck="false"></textarea></section>
   </div>
 </div>

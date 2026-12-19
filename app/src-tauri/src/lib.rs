@@ -7,6 +7,7 @@ mod printpdf;
 mod native;
 mod extra;
 mod pdfimg;
+mod exiftool;
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -579,6 +580,7 @@ pub fn run() {
             extra::read_head,
             extra::split_file,
             extra::join_files,
+            exiftool::exiftool_run,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kit");

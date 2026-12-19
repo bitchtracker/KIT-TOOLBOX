@@ -1,6 +1,7 @@
 // Smoke test for a RELEASE build (no dev hooks): checks the bundled engines resolve and one real
 // conversion works through the Rust backend. Start the release exe with
 // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 first.
+import { rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { connect } from "./cdp.mjs";
 
@@ -29,6 +30,10 @@ const ev = async (x) => {
 
 const src = join(ROOT, "test", "fixtures", "video2.mp4");
 const out = join(ROOT, "test", "out", "release-smoke.mp3");
+// Bundled ExifTool: a non-ASCII fixture name exercises the UTF-8 argument file.
+const etSrc = join(ROOT, "test", "fixtures", "metadata", "Urlaub 2024 – Café & Strand.jpg");
+const etOut = join(ROOT, "test", "out", "release-metadata.jpg");
+rmSync(etOut, { force: true });
 const r = await ev(`(async () => {
   const inv = window.__TAURI_INTERNALS__.invoke;
   const first = (s) => s.split("\\n")[0].trim();
@@ -49,14 +54,48 @@ const r = await ev(`(async () => {
   const pdfBytes = await inv("file_size", { path: pdf });
   const bin = await inv("recycle_bin_enabled", { path: ${JSON.stringify("C:\\")} });
   const mics = await inv("list_capture_devices");
+  const toolsCount = document.querySelectorAll(".tool").length;
+  const etVer = await inv("exiftool_run", { args: ["-ver"], timeoutSecs: 30 }).then((r) => r.stdout.trim(), (e) => "ERR " + e);
+  // No -overwrite_original here: combined with -o it makes ExifTool delete the SOURCE file after writing the copy.
+  const etWrite = await inv("exiftool_run", { args: ["-o", ${JSON.stringify(etOut)}, "-Artist=Kit Release", ${JSON.stringify(etSrc)}], timeoutSecs: 60 }).then((r) => r.code, (e) => "ERR " + e);
+  const etRead = await inv("exiftool_run", { args: ["-j", "-Artist", ${JSON.stringify(etOut)}], timeoutSecs: 30 }).then((r) => r.stdout, (e) => "ERR " + e);
+  let etArtist = "";
+  try { etArtist = JSON.parse(etRead)[0].Artist ?? ""; } catch {}
+  // Open the metadata tool through the real UI: it must show the ExifTool version, not the fallback viewer.
+  const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+  let uiVersion = "", uiFallback = false, uiHeading = "";
+  const inp = document.querySelector('input[aria-label="Search tools"]');
+  if (inp) {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(inp, "metadata");
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+    await sleep(400);
+    const card = [...document.querySelectorAll(".tool")].find((t) => t.textContent.includes("Metadata Viewer"));
+    if (card) {
+      card.querySelector("button").click();
+      await sleep(500);
+      uiHeading = document.querySelector("main h1")?.textContent ?? "";
+      // kit-drop is the app's normal drop channel (not dev-only); the version line only shows once a file is loaded.
+      window.dispatchEvent(new CustomEvent("kit-drop", { detail: { paths: [${JSON.stringify(etSrc)}] } }));
+      for (let i = 0; i < 80; i++) {
+        await sleep(250);
+        const t = document.querySelector("main")?.textContent ?? "";
+        uiFallback = t.includes("ExifTool is not available");
+        const m = /ExifTool ([0-9]+[.][0-9]+)/.exec(t);
+        if (m) { uiVersion = m[1]; break; }
+        if (uiFallback) break;
+      }
+    }
+  }
   return { bin: e.bin_dir, soffice: e.soffice, ffmpeg: first(f.stdout), qpdf: first(q.stdout), ytdlp: first(y.stdout), ocr: o.map((l) => l.tag),
-    convert: c.code, mp3Bytes: size, tools: document.querySelectorAll(".tool").length, notAllowed: bad,
-    sevenZip: sz.stdout.split("\\n").map((l) => l.trim()).find((l) => l.startsWith("7-Zip")) ?? "", printed, pdfBytes, recycleBinOnC: bin, mics: mics.length };
+    convert: c.code, mp3Bytes: size, tools: toolsCount, notAllowed: bad,
+    sevenZip: sz.stdout.split("\\n").map((l) => l.trim()).find((l) => l.startsWith("7-Zip")) ?? "", printed, pdfBytes, recycleBinOnC: bin, mics: mics.length,
+    etVer, etWrite, etArtist, uiVersion, uiFallback, uiHeading };
 })()`);
 console.log(JSON.stringify(r, null, 2));
 await send("Page.captureScreenshot", { format: "png" }).then((s) =>
   import("node:fs").then((fs) => fs.writeFileSync(join(ROOT, "test", "release.png"), Buffer.from(s.data, "base64"))));
 ws.close();
-const ok = r.convert === 0 && r.mp3Bytes > 1000 && r.tools > 80 && /ffmpeg version/.test(r.ffmpeg) && /qpdf/.test(r.qpdf) && r.notAllowed.startsWith("rejected") && /7-Zip/.test(r.sevenZip) && r.printed === "ok" && r.pdfBytes > 1000;
+const ok = r.convert === 0 && r.mp3Bytes > 1000 && r.tools > 80 && /ffmpeg version/.test(r.ffmpeg) && /qpdf/.test(r.qpdf) && r.notAllowed.startsWith("rejected") && /7-Zip/.test(r.sevenZip) && r.printed === "ok" && r.pdfBytes > 1000
+  && /^[0-9]+[.][0-9]+$/.test(r.etVer) && r.etWrite === 0 && r.etArtist === "Kit Release" && r.uiVersion === r.etVer && !r.uiFallback && /Metadata Viewer/.test(r.uiHeading);
 console.log(ok ? "RELEASE SMOKE: PASS" : "RELEASE SMOKE: FAIL");
 process.exit(ok ? 0 : 1);

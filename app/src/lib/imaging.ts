@@ -1,6 +1,7 @@
 // Image editing core for Annotate / Redact Image / Beautify Screenshot: loading, rendering, saving.
 import { extOf, makeOutputDir, readFile, removeFile, runCapture, tempDir, uniquePath, writeFile } from "./backend";
 import { settings } from "./state.svelte";
+import { arrowGeometry, blurSigma, clipRect, detectBackground, gaussianBlurRect, toHex, type Rect } from "./markup";
 
 const BROWSER_OK = ["png", "jpg", "jpeg", "jfif", "webp", "gif", "bmp", "avif", "ico", "svg"];
 
@@ -66,23 +67,42 @@ export async function copyCanvas(c: HTMLCanvasElement) {
 }
 
 // ---------- markup (annotate + redact) ----------
-export type ShapeKind = "arrow" | "rect" | "ellipse" | "line" | "highlight" | "text" | "step" | "redact" | "pixelate" | "blur" | "pen";
-export interface Shape { kind: ShapeKind; x1: number; y1: number; x2: number; y2: number; color: string; width: number; text?: string; n?: number; points?: [number, number][] }
+export type ShapeKind = "arrow" | "rect" | "ellipse" | "line" | "highlight" | "text" | "step" | "redact" | "match" | "pixelate" | "blur" | "pen";
+/** `match` = Match Background censor: `color` is the opaque fill, `auto` the colour detected around the area. */
+export interface Shape { kind: ShapeKind; x1: number; y1: number; x2: number; y2: number; color: string; width: number; text?: string; n?: number; points?: [number, number][]; auto?: string }
 
 const norm = (s: Shape) => ({ x: Math.min(s.x1, s.x2), y: Math.min(s.y1, s.y2), w: Math.abs(s.x2 - s.x1), h: Math.abs(s.y2 - s.y1) });
+export const PRIVACY: ShapeKind[] = ["redact", "match", "pixelate", "blur"];
+const isPrivacy = (s: Shape) => PRIVACY.includes(s.kind);
 
-/** Draw the image plus all shapes onto `c` at full image resolution. */
-export function renderMarkup(c: HTMLCanvasElement, img: CanvasImageSource & { width: number; height: number }, shapes: Shape[]) {
+// The image with every privacy shape burned in is cached, so live drawing (pointer moves) doesn't redo
+// the blur on every frame. Keyed by the image and the privacy shapes.
+const baseCache = new WeakMap<object, { key: string; canvas: HTMLCanvasElement }>();
+function privacyKey(shapes: Shape[]) {
+  return JSON.stringify(shapes.filter(isPrivacy).map((s) => [s.kind, Math.round(s.x1), Math.round(s.y1), Math.round(s.x2), Math.round(s.y2), s.kind === "match" ? s.color : 0]));
+}
+
+/** The image with the privacy shapes applied to its pixels (in drawing order). */
+export function privacyBase(img: CanvasImageSource & { width: number; height: number }, shapes: Shape[]): HTMLCanvasElement {
+  const key = privacyKey(shapes);
+  const hit = baseCache.get(img);
+  if (hit && hit.key === key && hit.canvas.width === img.width && hit.canvas.height === img.height) return hit.canvas;
+  const c = document.createElement("canvas");
   c.width = img.width;
   c.height = img.height;
-  const ctx = c.getContext("2d")!;
+  const ctx = c.getContext("2d", { willReadFrequently: true })!;
   ctx.drawImage(img, 0, 0);
-  // privacy shapes first, from the ORIGINAL pixels, so nothing drawn later can leak through
   for (const s of shapes) {
+    if (!isPrivacy(s)) continue;
     const { x, y, w, h } = norm(s);
     if (w < 2 || h < 2) continue;
     if (s.kind === "redact") {
       ctx.fillStyle = "#000";
+      ctx.fillRect(x, y, w, h);
+    } else if (s.kind === "match") {
+      // solid, fully opaque fill in the surrounding background colour
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = s.color;
       ctx.fillRect(x, y, w, h);
     } else if (s.kind === "pixelate") {
       const cell = Math.max(8, Math.round(Math.min(img.width, img.height) / 60));
@@ -95,20 +115,54 @@ export function renderMarkup(c: HTMLCanvasElement, img: CanvasImageSource & { wi
       ctx.drawImage(tmp, 0, 0, tmp.width, tmp.height, x, y, w, h);
       ctx.imageSmoothingEnabled = true;
     } else if (s.kind === "blur") {
-      // strong blur via downscale + filter; a light blur can be reversed, so keep it heavy
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x, y, w, h);
-      ctx.clip();
-      ctx.filter = `blur(${Math.max(12, Math.round(Math.min(img.width, img.height) / 40))}px)`;
-      const tmp = document.createElement("canvas");
-      tmp.width = Math.max(1, Math.round(w / 6));
-      tmp.height = Math.max(1, Math.round(h / 6));
-      tmp.getContext("2d")!.drawImage(c, x, y, w, h, 0, 0, tmp.width, tmp.height);
-      ctx.drawImage(tmp, 0, 0, tmp.width, tmp.height, x - 20, y - 20, w + 40, h + 40);
-      ctx.restore();
+      // real Gaussian blur of the underlying pixels, only inside the area (see markup.ts)
+      const sigma = blurSigma(img.width, img.height, w, h);
+      const pad = Math.ceil(sigma * 3);
+      const r = clipRect({ x: x - pad, y: y - pad, w: w + 2 * pad, h: h + 2 * pad }, c.width, c.height);
+      if (!r) continue;
+      const id = ctx.getImageData(r.x, r.y, r.w, r.h);
+      gaussianBlurRect(id.data, r.w, r.h, { x: x - r.x, y: y - r.y, w, h }, sigma);
+      ctx.putImageData(id, r.x, r.y);
     }
   }
+  baseCache.set(img, { key, canvas: c });
+  return c;
+}
+
+/** Background colour around `rect` on the image as it currently looks (earlier censoring included). */
+export function detectMatchColor(img: CanvasImageSource & { width: number; height: number }, shapes: Shape[], rect: Rect): string {
+  const base = privacyBase(img, shapes);
+  const pad = 8;
+  const r = clipRect({ x: rect.x - pad, y: rect.y - pad, w: rect.w + 2 * pad, h: rect.h + 2 * pad }, base.width, base.height);
+  if (!r) return "#ffffff";
+  const id = base.getContext("2d", { willReadFrequently: true })!.getImageData(r.x, r.y, r.w, r.h);
+  return toHex(detectBackground(id.data, r.w, r.h, { x: rect.x - r.x, y: rect.y - r.y, w: rect.w, h: rect.h }));
+}
+
+const TEXT_FONT = (size: number) => `600 ${size}px "Segoe UI", system-ui, sans-serif`;
+export const textSize = (s: Shape) => Math.max(12, s.width * 6);
+let measureCtx: CanvasRenderingContext2D | null = null;
+/** Bounding box of a text annotation in image pixels (for clicking/selecting/moving it). */
+export function textBox(s: Shape): Rect {
+  measureCtx ??= document.createElement("canvas").getContext("2d")!;
+  const size = textSize(s);
+  measureCtx.font = TEXT_FONT(size);
+  const lines = (s.text ?? "").split("\n");
+  const w = Math.max(...lines.map((l) => measureCtx!.measureText(l).width), size * 0.5);
+  const pad = Math.max(2, size / 7);
+  return { x: s.x1 - pad, y: s.y1 - pad, w: w + pad * 2, h: lines.length * size * 1.2 + pad };
+}
+
+/**
+ * Draw the image plus all shapes onto `c` at full image resolution. `selected` draws an editor-only
+ * selection outline around that shape (never pass it when exporting).
+ */
+export function renderMarkup(c: HTMLCanvasElement, img: CanvasImageSource & { width: number; height: number }, shapes: Shape[], selected: number | null = null) {
+  c.width = img.width;
+  c.height = img.height;
+  const ctx = c.getContext("2d")!;
+  // privacy shapes first, from the ORIGINAL pixels, so nothing drawn later can leak through
+  ctx.drawImage(privacyBase(img, shapes), 0, 0);
   for (const s of shapes) {
     const { x, y, w, h } = norm(s);
     ctx.strokeStyle = s.color;
@@ -126,21 +180,26 @@ export function renderMarkup(c: HTMLCanvasElement, img: CanvasImageSource & { wi
         ctx.stroke();
         break;
       case "line":
-      case "arrow": {
         ctx.beginPath();
         ctx.moveTo(s.x1, s.y1);
         ctx.lineTo(s.x2, s.y2);
         ctx.stroke();
-        if (s.kind === "arrow") {
-          const a = Math.atan2(s.y2 - s.y1, s.x2 - s.x1);
-          const L = Math.max(12, s.width * 4.5);
-          ctx.beginPath();
-          ctx.moveTo(s.x2, s.y2);
-          ctx.lineTo(s.x2 - L * Math.cos(a - 0.45), s.y2 - L * Math.sin(a - 0.45));
-          ctx.lineTo(s.x2 - L * Math.cos(a + 0.45), s.y2 - L * Math.sin(a + 0.45));
-          ctx.closePath();
-          ctx.fill();
-        }
+        break;
+      case "arrow": {
+        // straight butt-capped shaft + sharp filled head pointing at the drag's end point
+        const g = arrowGeometry(s.x1, s.y1, s.x2, s.y2, s.width);
+        ctx.lineCap = "butt";
+        ctx.beginPath();
+        ctx.moveTo(s.x1, s.y1);
+        ctx.lineTo(g.shaftEnd[0], g.shaftEnd[1]);
+        ctx.stroke();
+        ctx.lineJoin = "miter";
+        ctx.beginPath();
+        ctx.moveTo(g.head[0][0], g.head[0][1]);
+        ctx.lineTo(g.head[1][0], g.head[1][1]);
+        ctx.lineTo(g.head[2][0], g.head[2][1]);
+        ctx.closePath();
+        ctx.fill();
         break;
       }
       case "highlight":
@@ -157,8 +216,8 @@ export function renderMarkup(c: HTMLCanvasElement, img: CanvasImageSource & { wi
         }
         break;
       case "text": {
-        const size = Math.max(12, s.width * 6);
-        ctx.font = `600 ${size}px "Segoe UI", system-ui, sans-serif`;
+        const size = textSize(s);
+        ctx.font = TEXT_FONT(size);
         ctx.textBaseline = "top";
         ctx.lineWidth = Math.max(2, size / 7);
         ctx.strokeStyle = "rgba(0,0,0,.55)";
@@ -183,6 +242,20 @@ export function renderMarkup(c: HTMLCanvasElement, img: CanvasImageSource & { wi
         break;
       }
     }
+  }
+  const sel = selected != null ? shapes[selected] : undefined;
+  if (sel) {
+    const b = sel.kind === "text" ? textBox(sel) : norm(sel);
+    const u = Math.max(1, Math.round(Math.max(img.width, img.height) / 900)); // ~1 screen px at typical zoom
+    ctx.save();
+    ctx.lineWidth = u * 1.5;
+    ctx.setLineDash([u * 5, u * 4]);
+    ctx.strokeStyle = "rgba(255,255,255,0.95)";
+    ctx.strokeRect(b.x - u * 2, b.y - u * 2, b.w + u * 4, b.h + u * 4);
+    ctx.lineDashOffset = u * 5;
+    ctx.strokeStyle = "rgba(10,132,255,0.95)";
+    ctx.strokeRect(b.x - u * 2, b.y - u * 2, b.w + u * 4, b.h + u * 4);
+    ctx.restore();
   }
 }
 

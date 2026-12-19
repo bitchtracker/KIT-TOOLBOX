@@ -1,4 +1,4 @@
-//! File operations for the tools that change files in place (Batch Rename, Organize Downloads,
+//! File operations for the tools that change files in place (Batch Rename, Organize Folder,
 //! Find Duplicates). Rules: never overwrite an existing file, and deleting goes to the Recycle Bin.
 
 use std::path::Path;
