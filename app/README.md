@@ -72,9 +72,64 @@ A new **System** category with 16 Windows tools. Everything is implemented nativ
 - **Windows Tweaks** (`windows-tweaks`): 6 curated switches — file extensions, hidden files, classic right-click menu, seconds in the taskbar clock, "End task" in the taskbar menu, hide Widgets. Each remembers the original registry value the first time you flip it; Undo puts back exactly that (or removes the value if there was none). "Restart Explorer" button (with confirmation) for changes Explorer picks up only then.
 - **Display Control (DDC/CI)** (`display-control`): `EnumDisplayMonitors` → `GetPhysicalMonitorsFromHMONITOR` → `GetVCPFeatureAndVCPFeatureReply` / `SetVCPFeature` for brightness (VCP 0x10) and contrast (0x12); sliders per monitor with range from the monitor itself (current/max). Monitors without DDC/CI are listed with an explanation.
 - **Mouse Settings** (`mouse-settings`): pointer speed (1–20), Enhance pointer precision (acceleration thresholds, previous values remembered when switched off), scroll lines per wheel notch (incl. "one whole screen"), swap primary/secondary buttons — via `SystemParametersInfoW` (SPI_GET/SETMOUSESPEED, SPI_GET/SETMOUSE, SPI_GET/SETWHEELSCROLLLINES, SPI_SETMOUSEBUTTONSWAP; the swap state is read from `HKCU\Control Panel\Mouse\SwapMouseButtons`). Reset to defaults button.
-- **Tests:** `scripts/unit/system.test.ts` (79 checks: Wi-Fi XML/QR escaping, zone parsing, formatting, squarify layout, leftover matching, startup sorting), `scripts/system-test.mjs` (22 checks through the real webview: every tool opens cleanly; every System tool's layout has no sideways overflow and no panel shrunk below its content; each state change is applied → verified (incl. registry) → restored; local + real Cloudflare speed tests; clipboard capture verified against PowerShell's clipboard; Startup Items tested with a temporary Run value). Rust unit tests for storage tree/pattern, clipboard DIB, registry round-trip, netspeed base.
-- **Verified manually:** none — Eject All Drives only has its list tested here (no removable drive was attached; ejection itself was not exercised), and Uninstall App's "Uninstall…" button was not run in the automated test (it would launch a real uninstaller).
+- **Tests:** `scripts/unit/system.test.ts` (83 checks: Wi-Fi XML/QR escaping, zone parsing, formatting, squarify layout, leftover matching, startup sorting), `scripts/system-test.mjs` (22 checks through the real webview: every tool opens cleanly; every System tool's layout has no sideways overflow and no panel shrunk below its content; each state change is applied → verified (incl. registry) → restored; local + real Cloudflare speed tests; clipboard capture verified against PowerShell's clipboard; Startup Items tested with a temporary Run value). Rust unit tests for storage tree/pattern, clipboard DIB, registry round-trip, netspeed base.
+- **Verified manually:** Eject All Drives only has its list tested here (no removable drive was attached; ejection itself was not exercised), and Uninstall App's "Uninstall…" button was not run in the automated test (it would launch a real uninstaller). Review-round probes through the real hooks/APIs: Esc tap does nothing and holding Esc 2 s unlocks Clean Keyboard; a `REG_EXPAND_SZ` Run value keeps its type and `%…%` text through disable/enable; the Dead Pixel window opens repeatedly; the Beautify shadow leaves transparent pixels transparent around the image; clicking the command palette's padding keeps it open while the backdrop closes it.
 - **Testing rule learned the hard way (do not repeat):** never probe Win32 `SystemParametersInfo` (or similar "action code" APIs) with bare numeric constants from an ad-hoc script. One numeric table covers ~200 actions, a "GET" constant guessed wrong is a **SET** — `0x20` is `SPI_SETDOUBLECLICKTIME`, `0x21` is `SPI_SETMOUSEBUTTONSWAP`, `0x22` is `SPI_SETICONTITLELOGFONT`. A throwaway probe that passed a 4-byte integer where a 92-byte `LOGFONT` is expected corrupted the desktop icon-title font (pixelated, italic, underlined) in `HKCU\Control Panel\Desktop\WindowMetrics\IconFont`. Use the named constants from the `windows` crate (grep `SYSTEM_PARAMETERS_INFO_ACTION(...)` in the crate source before use), change Windows settings only through the app's typed commands (`src/lib/system.ts` → Rust, with read-back and restore in `finally`), and when a GET doesn't exist (mouse button swap), read the registry value (`HKCU\Control Panel\Mouse\SwapMouseButtons`) instead of guessing. The fix was verified by comparing `IconFont` with its untouched sibling `MenuFont` (byte-identical default Segoe UI 9 pt). Conventions confirmed: `SPI_SETMOUSESPEED` takes the speed as the `pvParam` value, `SPI_SETWHEELSCROLLLINES` and `SPI_SETMOUSEBUTTONSWAP` take it in `uiParam`.
+
+## Code review round (2026-12-19): whole-program audit, fixes 1–39
+
+After round 8 the whole program was reviewed read-only — the Rust core (`lib.rs`, `native.rs`, `fsops.rs`, `extra.rs`, `exiftool.rs`, `pdfimg.rs`, `printpdf.rs`, `songid.rs`, `system.rs`, `storage.rs`, `netspeed.rs`, `clipboard.rs`), the tool registry, every `src/lib/*` logic module, the app shell and the tool components — and the 39 findings were fixed in two commits: `b9d73f5` (1–34) and `3252b74` (35–39). Pure-logic fixes have regression tests in the unit suites; native and UI fixes were checked in the running app.
+
+**Higher severity (fixed)**
+1. **Clean Keyboard** unlock: Esc is tracked from the low-level hook's own key events (a key the hook swallows never reaches `GetAsyncKeyState`) — a tap does nothing, holding Esc for 2 s unlocks; the watchdog only enforces the timer and that 2 s hold.
+2. **Startup Items** keep the registry value type: `REG_EXPAND_SZ` commands round-trip as `REG_EXPAND_SZ` (the backup value stores the type too), and `RegGetValueW` is called with `RRF_NOEXPAND` so `%LOCALAPPDATA%` is not baked in.
+3. **Eject All Drives** flushes the volume and requests a lock + dismount (best effort, without admin) before `CM_Request_Device_EjectW`.
+4. **Bulk Remove Metadata**: the *All* preset no longer reports an upright photo (`Orientation = 1`) as partially cleaned — an orientation of 1 is not copied back and not expected back.
+5. **SQL minifier** handles backslash-escaped quotes and line-start `#` comments, and leaves PostgreSQL `#>`-style operators alone.
+6. **JSON minify** strips whitespace textually instead of `JSON.parse` → `JSON.stringify`, so long numbers keep all digits.
+7. **HTML minify** no longer squeezes spaces around `=` inside quoted attribute values.
+8. **Find Duplicates**: Recycle Bin state is resolved at click time (not from a stale async map), a failed folder expansion always resets `scanning`, and partial failures keep already-processed items removed.
+9. **Clean Links**: malformed redirect wrappers (`href.li`, Google/Bing) are left untouched instead of throwing.
+10. **URL Encode/Decode**: a malformed `%` escape in the path is shown as-is instead of crashing the page.
+11. **Subtitles**: a separator line containing only spaces no longer merges two cues.
+12. **ffmpeg filter paths** are escaped for both filtergraph levels, so apostrophes and commas in folder names work (`'` cannot be escaped inside a quoted filter string).
+13. **File Type Detector** tells Java class files from Mach-O (both start `CAFEBABE`; Java major ≥ 45) and recognises little-endian Mach-O.
+14. **Command palette**: Esc closes only the palette (it no longer also navigates Home).
+15. **Wi-Fi**: WEP networks that use open authentication are labelled WEP (password kept), not "open".
+16. **Startup Items**: 64-bit and 32-bit all-users registry entries no longer interleave their groups.
+17. Heavy filesystem/registry work runs on worker threads: `zone_list`/`zone_unblock`, `leftover_folders`, `dir_size`, `expand_paths`, `list_dir`, `read_file`, `read_text`, `file_size`.
+18. `remove_file` rejects `..` components before checking the temp-folder prefix.
+19. **Disk Speed Test** random reads stay inside the bytes the file actually holds.
+20. **Audio filters** on a video whose format has no video container output (e.g. `.wmv`) map audio only; Change Speed keeps the video picture.
+21. **imaging**: the image loader revokes its object URL.
+22. **Song Identifier**: loading another file during "more details" cancels that lookup, so its result can't land on the new file.
+23. **Song Identifier**: a converted preview that still fails to play stops after one attempt instead of converting in a loop.
+24. Stuck busy/loading states fixed: Find Duplicates, Organize Folder (load/apply/revert), Batch Rename (keep undo on partial failure), QR reader (temp file always removed), recording countdown errors, Web Page→PDF re-entry, Download Video start.
+25. **Organize Folder** completion toast reports the real folder count.
+26. **JWT Decoder** ignores a stale verification result.
+27. **Diff** shows the original text when *Ignore case* / *Ignore spacing* is on (line mode compares normalised lines, renders originals; the options are hidden in word/char mode).
+28. **Settings**: toggling "Keep the PC awake while jobs run" applies immediately.
+29. **Data Converter** keeps `__proto__` keys as own data; **Color Tools** rejects inherited keys with its normal error.
+30. **Extractor** CSV export neutralises spreadsheet formulas (leading `'` for cells starting with `= + - @`).
+31. **Cron Explainer** handles day-of-week `7` with a step (`7/1` → Sunday).
+32. **Text Lines** does not count the final newline as an empty line; regex mode falls back to non-Unicode flags for patterns like `\-`.
+33. **File Type Detector** recognises UTF-16 text; text extensions include tsx/jsx/mjs/cjs/vue/svelte/php/scss/sass/less/html/htm/tex/rst/asm/s.
+34. **Unblock Downloaded File**: "Remove from list" works for files found inside a chosen folder; Unblock only touches the listed files.
+
+**Lower severity (also fixed)**
+35. **Beautify** draws the shadow on a scratch canvas with the image rectangle punched out, so transparent PNGs get no black box; Copy checks for a null blob.
+36. **Card masking** puts a space before the last four digits of a 15-digit card; hex-looking hashtags (`#cafe`, `#face`, `#decade`) stay hashtags when the colour kind is off; subtitle plain text decodes `&amp;` last.
+37. **PDF**: page-number total no longer depends on "Start at"; Extract Text checks cancel per page; Fill Form gives a clear message for non-WinAnsi characters instead of pdf-lib's raw error.
+38. **Native details**: Network Speed Test removes its cancel token on every path (RAII guard) and reuses one HTTP client for ping; Clipboard resets `skip_next` if Kit's own write fails; JSON state files are written atomically; percent decoding is byte-safe; process cancel uses one lock order (no stale flag); dropped folders skip junctions/symlinks; the Dead Pixel window is reused instead of closed and recreated; SQLite Viewer blocks function-style `PRAGMA x(y)` assignments (metadata readers allowed).
+39. **UI details**: guarded `localStorage` reads (Coordinate Picker, Color Picker); file-open errors are toasts (Word Counter, CSV⇄JSON, JSON, Base64, Diff); Settings guards engine detection; the command palette backdrop closes only outside the dialog; PDF page drag-down drops before the marker.
+
+**Checks after the fixes:** svelte-check 0 errors; unit tests batch-a 59, batch-b 127, batch-c 138, changes 151, metastrip 165, p2b-media 17, songid 122, system 83; `cargo test --lib` 8; open-all-tools 144/144; system-test 22; changes-test 12; bulk-metadata-test 8; song-id-test 25 (10 real Shazam recognitions); ui-test 21; p2-tools-test 14; p2b-test 7; p2b-ui-test 13; reveal-test 6; e2e 137. Installer rebuilt (`Kit_0.8.0_x64-setup.exe`) and `release-smoke.mjs` passed.
+
+## Release notes (Kit 0.8.0)
+- **New: System category (16 tools)** — Keep Awake, Presentation Mode, Clean Keyboard, Dead Pixel Test, Wi-Fi Passwords + QR, Storage Explorer, Disk Speed Test, Network Speed Test (online), Clipboard History (local, opt-in), Startup Items, Eject All Drives, Uninstall App, Unblock Downloaded File, Windows Tweaks, Display Control (DDC/CI), Mouse Settings.
+- **144 tools** in total. Everything is offline except Download Video, Web Page→PDF, Coordinate Picker, "Update yt-dlp", Song Identifier and Network Speed Test.
+- **Reliability pass**: 39 findings from a whole-program review fixed (see "Code review round" above) — no user-visible behaviour changes outside the fixed cases.
+- **Known limits**: Eject All Drives and Uninstall App's uninstaller launch are not exercised by the automated tests (no removable drive attached; launching real uninstallers would change the machine).
 
 ## Stack
 Tauri 2 (Rust) + Svelte 5. The engines are bundled in `src-tauri/bin` (free/open source): FFmpeg 9.1 (GPL build), qpdf 12.4, yt-dlp, 7-Zip 26.06, ExifTool 13.69 (Perl Artistic/GPL; its `exiftool_files/` folder includes the Strawberry Perl runtime and its licences), and an RNNoise speech model (public-domain weights) for Smart noise reduction. `scripts/fetch-engines.sh` downloads all of them and verifies checksums where upstream publishes them.
@@ -110,8 +165,8 @@ node scripts/song-id-test.mjs           # 25 Song Identifier checks; 10 REAL Sha
                                         #   middle section of a WAV, FLAC/M4A/OGG/Opus, noise → no match) + local test server for
                                         #   429/503/403/garbage/timeout/unreachable/cancel and the exact request payload (needs internet)
 node scripts/changes-shots.mjs          # review screenshots → test/shots/changes/ (no screen capture)
-for t in scripts/unit/*.test.ts; do node $t; done   # pure-logic unit tests: batch-a 53, batch-b 120, batch-c 136, changes 151,
-                                        #   metastrip 163, p2b-media 16, songid 122, system 79
+for t in scripts/unit/*.test.ts; do node $t; done   # pure-logic unit tests: batch-a 59, batch-b 127, batch-c 138, changes 151,
+                                        #   metastrip 165, p2b-media 17, songid 122, system 83
 (cd src-tauri && cargo test --lib)      # Rust unit tests (8: songid hosts, storage tree/pattern, clipboard DIB checks, netspeed base, registry round-trip)
 python scripts/make-fixtures-p2b-media.py   # Phase 2b fixtures
 python scripts/make-fixtures-p2.py && python scripts/make-fixtures-p2b.py   # Phase 2 fixtures
