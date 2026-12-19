@@ -117,27 +117,29 @@
     </section>
   {/if}
 
-  <section class="panel stack">
-    {#each filtered as e (e.id)}
-      <div class="line" data-clip-id={e.id} style="align-items: flex-start">
-        <div class="grow" style="min-width: 0">
-          {#if e.kind === "text"}
-            <div class="clip-text">{e.text}</div>
-          {:else if thumbs[e.id]}
-            <img class="clip-img" src={thumbs[e.id]} alt="Copied image" />
-          {:else}
-            <small>Image…</small>
-          {/if}
-          <small>{when(e.time)}{e.source ? ` · ${e.source}` : ""}{e.pinned ? " · pinned" : ""}</small>
+  {#if filtered.length}
+    <section class="panel stack">
+      {#each filtered as e (e.id)}
+        <div class="line" data-clip-id={e.id} style="align-items: flex-start">
+          <div class="grow" style="min-width: 0">
+            {#if e.kind === "text"}
+              <div class="clip-text">{e.text}</div>
+            {:else if thumbs[e.id]}
+              <img class="clip-img" src={thumbs[e.id]} alt="Copied image" />
+            {:else}
+              <small>Image…</small>
+            {/if}
+            <small>{when(e.time)}{e.source ? ` · ${e.source}` : ""}{e.pinned ? " · pinned" : ""}</small>
+          </div>
+          <div class="flex" style="flex: none">
+            <button class="outline" onclick={() => copyAgain(e)}>Copy</button>
+            <button class="outline" onclick={() => pin(e)}>{e.pinned ? "Unpin" : "Pin"}</button>
+            <button class="outline" onclick={() => del(e)}>Delete</button>
+          </div>
         </div>
-        <div class="flex" style="flex: none">
-          <button class="outline" onclick={() => copyAgain(e)}>Copy</button>
-          <button class="outline" onclick={() => pin(e)}>{e.pinned ? "Unpin" : "Pin"}</button>
-          <button class="outline" onclick={() => del(e)}>Delete</button>
-        </div>
-      </div>
-    {/each}
-  </section>
+      {/each}
+    </section>
+  {/if}
 </div>
 
 <style>

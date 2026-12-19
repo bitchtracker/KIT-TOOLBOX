@@ -93,6 +93,30 @@ await check("all 16 System tools open in the UI without console errors", async (
   if (bad.length) throw new Error(J(bad).slice(0, 500));
 });
 
+await check("System tool layouts: no sideways overflow, no panel shrunk below its content", async () => {
+  const ids = await ev(`window.__kit.TOOLS.filter((t) => t.cat === "System").map((t) => t.id)`);
+  const bad = [];
+  for (const id of ids) {
+    await ev(`(() => { window.__kit.state.nav.view = "home"; return true; })()`);
+    await sleep(60);
+    await ev(`(() => { window.__kit.state.openTool(${J(id)}); return true; })()`);
+    await sleep(id === "startup-items" || id === "uninstall-app" || id === "wifi-passwords" || id === "display-control" ? 1400 : 500);
+    const r = await ev(`(() => {
+      const tt = document.querySelector(".ttool");
+      if (!tt) return { ok: true };
+      const clipped = [];
+      for (const sec of tt.querySelectorAll(":scope > section")) {
+        if (sec.scrollHeight > sec.clientHeight + 3) clipped.push({ h: sec.clientHeight, sh: sec.scrollHeight });
+      }
+      return { ok: tt.scrollWidth <= tt.clientWidth + 1 && !clipped.length, sw: tt.scrollWidth, cw: tt.clientWidth, clipped };
+    })()`);
+    if (!r.ok) bad.push({ id, ...r });
+  }
+  await ev(`(() => { window.__kit.state.nav.view = "home"; return true; })()`);
+  if (bad.length) throw new Error(J(bad).slice(0, 500));
+  return true;
+});
+
 // ---------- 2. Keep Awake ----------
 await check("Keep Awake: start (1 min, screen on) → active with countdown → stop → inactive", async () => {
   await S("keepAwakeSet", false, null, false);

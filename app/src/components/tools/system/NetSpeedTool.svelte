@@ -47,7 +47,7 @@
       <div>
         <b>Network Speed Test</b>
         <span class="online-badge">ONLINE</span>
-        <div class="sub">Measures your internet connection with Cloudflare's speed test servers (speed.cloudflare.com). This is the one System tool that goes online: data is sent to and received from Cloudflare, and your IP address is visible to them, as with any website.</div>
+        <div class="sub" style="white-space: normal; overflow-wrap: anywhere">Measures your internet connection with Cloudflare's speed test servers (speed.cloudflare.com). This is the one System tool that goes online: data is sent to and received from Cloudflare, and your IP address is visible to them, as with any website.</div>
       </div>
     </div>
     <div class="flex">
