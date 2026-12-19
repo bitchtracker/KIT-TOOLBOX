@@ -131,6 +131,8 @@ export const mediaTools2: ToolDef[] = [
         ctx.addOutput(out);
       }
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "replace-audio",
@@ -170,6 +172,8 @@ export const mediaTools2: ToolDef[] = [
       ], p.duration);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "burn-subtitles",
@@ -211,6 +215,8 @@ export const mediaTools2: ToolDef[] = [
       await ctx.ffmpeg(["-i", f.path, "-map", "0:v:0", "-map", "0:a:0?", "-vf", filter, "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart", out], p.duration);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "watermark-video",
@@ -236,6 +242,8 @@ export const mediaTools2: ToolDef[] = [
       ], p.duration);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "watermark-image",
@@ -273,5 +281,7 @@ export const mediaTools2: ToolDef[] = [
       ]);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
 ];

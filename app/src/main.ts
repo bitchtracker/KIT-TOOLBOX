@@ -7,6 +7,7 @@ import "./app.css";
 import { mount } from "svelte";
 import App from "./App.svelte";
 import { initSettings } from "./lib/state.svelte";
+import { initHotkey } from "./lib/hotkey";
 import { initTools } from "./lib/tools";
 
 // Block the webview's own context menu and file-open-on-drop; keep text fields usable.
@@ -20,9 +21,10 @@ if (pixelMode) {
   const PixelTest = (await import("./components/PixelTest.svelte")).default;
   mount(PixelTest, { target: document.getElementById("root")! });
 } else {
-  await initSettings();
-  await initTools();
-  mount(App, { target: document.getElementById("root")! });
+await initSettings();
+await initTools();
+mount(App, { target: document.getElementById("root")! });
+void initHotkey();
 
   // Dev-only hook used by scripts/e2e.mjs to drive tools through the real backend.
   if (import.meta.env.DEV) {

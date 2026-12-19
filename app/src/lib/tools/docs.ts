@@ -133,6 +133,8 @@ export const docTools: ToolDef[] = [
         ctx.addOutput(h);
       }
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "office-to-pdf",
@@ -150,6 +152,8 @@ export const docTools: ToolDef[] = [
       await soffice(f, ctx, "pdf", "pdf", out);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "convert-documents",
@@ -180,6 +184,8 @@ export const docTools: ToolDef[] = [
       if (t.ext === "csv") ctx.note("CSV export contains the first sheet only.");
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "create-archive",
@@ -221,6 +227,8 @@ export const docTools: ToolDef[] = [
       if (r.code === 1) ctx.note("Some files were skipped (in use by another program?).");
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "extract-archive",
@@ -255,6 +263,8 @@ export const docTools: ToolDef[] = [
       }
       ctx.addOutput(dest);
     },
+    network: "none",
+    aliases: [],
   },
 ];
 

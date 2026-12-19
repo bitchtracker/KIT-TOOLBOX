@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
-  import { openTool, settings, ui } from "../lib/state.svelte";
+  import NetworkBadge from "./NetworkBadge.svelte";
+  import { openTool, settings, toggleFavorite, ui } from "../lib/state.svelte";
   import { TOOLS, fuzzy, toolById } from "../lib/tools";
   import type { ToolDef } from "../lib/types";
 
@@ -10,13 +11,28 @@
   let q = $state("");
   let idx = $state(0);
 
-  const list = $derived.by(() => {
-    if (!q.trim()) {
-      const recent = settings.recent.map(toolById).filter(Boolean) as ToolDef[];
-      return [...recent, ...TOOLS.filter((t) => !recent.includes(t))];
+  const favs = $derived(settings.favorites.map(toolById).filter(Boolean) as ToolDef[]);
+  const recents = $derived(settings.recent.map(toolById).filter(Boolean) as ToolDef[]);
+
+  const sections = $derived.by(() => {
+    if (q.trim()) {
+      const found = TOOLS.map((t) => [t, fuzzy(q, t)] as const).filter(([, s]) => s >= 0).sort((a, b) => b[1] - a[1]).map(([t]) => t);
+      return found.length ? [{ title: "Results", start: 0, tools: found }] : [];
     }
-    return TOOLS.map((t) => [t, fuzzy(q, t)] as const).filter(([, s]) => s >= 0).sort((a, b) => b[1] - a[1]).map(([t]) => t);
+    const seen = new Set<string>();
+    const out: { title: string; start: number; tools: ToolDef[] }[] = [];
+    let start = 0;
+    const add = (title: string, tools: ToolDef[]) => {
+      out.push({ title, start, tools });
+      start += tools.length;
+      for (const t of tools) seen.add(t.id);
+    };
+    add("Favorites", favs.filter((t) => !seen.has(t.id)));
+    if (recents.length) add("Recent", recents.filter((t) => !seen.has(t.id)));
+    add("All tools", TOOLS.filter((t) => !seen.has(t.id)));
+    return out;
   });
+  const list = $derived(sections.flatMap((s) => s.tools));
 
   $effect(() => {
     dlg.showModal();
@@ -26,6 +42,9 @@
     q;
     idx = 0;
   });
+  $effect(() => {
+    if (idx >= list.length) idx = 0;
+  });
 
   function close() {
     ui.palette = false;
@@ -34,14 +53,22 @@
     close();
     openTool(t.id);
   }
+  function toggle(t: ToolDef) {
+    toggleFavorite(t.id);
+  }
   function key(e: KeyboardEvent) {
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); return; }
+    if (e.ctrlKey && e.key.toLowerCase() === "d") {
+      e.preventDefault();
+      if (list[idx]) toggle(list[idx]);
+      return;
+    }
     if (!list.length) return;
-    if (e.key === "Enter") go(list[idx]);
+    if (e.key === "Enter") go(list[Math.min(idx, list.length - 1)]);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       idx = (idx + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length;
-      const el = results.children[idx] as HTMLElement | undefined;
+      const el = results.querySelectorAll(".pal-row")[idx] as HTMLElement | undefined;
       el?.scrollIntoView({ block: "nearest" });
     }
   }
@@ -65,13 +92,26 @@
     <kbd>Esc</kbd>
   </div>
   <div id="results" bind:this={results}>
-    {#each list as t, k (t.id)}
-      <button class="line" class:selected={k === idx} onclick={() => go(t)} onmousemove={() => (idx = k)}>
-        <Icon name={t.icon ?? t.cat} /><span class="grow">{t.name}</span><small>{t.cat}</small>
-      </button>
-    {:else}
-      <p class="pad">No matches</p>
+    {#each sections as sec (sec.title)}
+      <div class="pal-sec cap">{sec.title}</div>
+      {#each sec.tools as t, i (t.id)}
+        {@const k = sec.start + i}
+        <div class="pal-row" class:selected={k === idx} onmousemove={() => (idx = k)}>
+          <button class="pal-open" onclick={() => go(t)}>
+            <Icon name={t.icon ?? t.cat} /><span class="grow cut">{t.name}</span>
+            {#if t.network !== "none"}<NetworkBadge network={t.network} note={t.networkNote} iconOnly />{/if}
+            <small>{t.cat}</small>
+          </button>
+          <button class="icon star" class:mark={settings.favorites.includes(t.id)}
+            aria-label={settings.favorites.includes(t.id) ? `Remove ${t.name} from Favorites` : `Add ${t.name} to Favorites`}
+            title={settings.favorites.includes(t.id) ? "Remove from Favorites" : "Add to Favorites"}
+            onclick={(e) => { e.stopPropagation(); toggle(t); }}><Icon name="Favorites" /></button>
+        </div>
+      {:else}
+        {#if sec.title === "Favorites" && !q.trim()}<p class="pal-empty">Star a tool to keep it here.</p>{/if}
+      {/each}
     {/each}
+    {#if !list.length}<p class="pad">No matches</p>{/if}
   </div>
-  <div class="hint flex">↑ ↓&ensp;Navigate&emsp;&emsp;Enter&ensp;Open</div>
+  <div class="hint flex">↑ ↓&ensp;Navigate&emsp;&emsp;Enter&ensp;Open&emsp;&emsp;Ctrl+D&ensp;Favorite</div>
 </dialog>

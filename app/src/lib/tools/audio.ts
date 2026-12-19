@@ -100,6 +100,8 @@ export const audioTools: ToolDef[] = [
       ], p.duration);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "trim-audio",
@@ -127,6 +129,8 @@ export const audioTools: ToolDef[] = [
       await ctx.ffmpeg(["-ss", String(start), "-to", String(end), "-i", f.path, "-map", "0:a:0", "-map", "0:v?", "-c", "copy", "-map_metadata", "0", out], end - start);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "merge-audio",
@@ -160,6 +164,8 @@ export const audioTools: ToolDef[] = [
       await ctx.ffmpeg([...args, "-filter_complex", parts.join(";"), "-map", "[a]", ...encodeArgs(fmt, ctx.opts.bitrate), out], total);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "clean-up-audio",
@@ -196,6 +202,8 @@ export const audioTools: ToolDef[] = [
       } else chain.push(`afftdn=nr=${nr}:nf=-40:tn=1`);
       await filterAudio(f, ctx, chain.join(","), "-cleaned");
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "normalize-volume",
@@ -233,6 +241,8 @@ export const audioTools: ToolDef[] = [
       ctx.addOutput(out);
       ctx.note(`${f.name}: ${Number(j.input_i).toFixed(1)} → ${I} LUFS`);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "change-volume",
@@ -254,6 +264,8 @@ export const audioTools: ToolDef[] = [
       const v = ctx.opts.unit === "db" ? `${Number(ctx.opts.db)}dB` : String(Number(ctx.opts.pct) / 100);
       await filterAudio(f, ctx, `volume=${v}${ctx.opts.limit ? ",alimiter=limit=0.97:level=false" : ""}`, "-volume");
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "change-audio-speed",
@@ -281,5 +293,7 @@ export const audioTools: ToolDef[] = [
       await ctx.ffmpeg(["-i", f.path, ...mapForOutput(f, enc), "-af", af, ...enc, "-map_metadata", "0", out], p.duration / s);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
 ];

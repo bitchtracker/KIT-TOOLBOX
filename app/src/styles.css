@@ -587,13 +587,57 @@ dialog.drawer::backdrop {
   overflow: auto;
   margin-top: var(--s);
 }
-#results button {
-  width: 100%;
-  height: auto;
-  text-align: left;
-  justify-content: start;
-  padding: var(--s);
+#results .pal-sec {
+  padding: var(--s) var(--s) 2px;
+  margin-top: var(--s);
+}
+#results .pal-sec:first-child {
+  margin-top: 0;
+}
+#results .pal-empty {
+  padding: 2px var(--s) var(--s);
+  color: var(--muted);
+  font-size: var(--sm);
+}
+#results .pal-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   border-radius: var(--r);
+}
+#results .pal-row.selected,
+#results .pal-row:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+#results .pal-open {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  height: 38px;
+  text-align: left;
+  justify-content: flex-start;
+  padding: 0 var(--s);
+  gap: var(--s);
+  border-radius: var(--r);
+}
+#results .pal-open:hover {
+  background: transparent;
+}
+#results .pal-row .star {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  opacity: 0.5;
+}
+#results .pal-row .star.mark {
+  opacity: 1;
+}
+#results .pal-row .neticon {
+  margin-left: auto;
+}
+#results .pal-open small {
+  flex: none;
 }
 #toast,
 #drag {

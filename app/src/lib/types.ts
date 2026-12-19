@@ -59,6 +59,8 @@ export interface RunCtx {
   isCancelled(): boolean;
 }
 
+export type NetworkMode = "none" | "optional" | "required";
+
 export interface ToolDef {
   id: string;
   name: string;
@@ -66,6 +68,11 @@ export interface ToolDef {
   cat: Category;
   icon?: string;
   keywords?: string;
+  /** Extra names the search and command palette should find (old names, common nicknames). */
+  aliases: string[];
+  /** none: never touches the network. optional: online features, works offline. required: needs the internet. */
+  network: NetworkMode;
+  networkNote?: string;
   /** file: drop files → options → Start. custom: own component (text tools, downloader). */
   kind: "file" | "custom";
   accept?: string[];

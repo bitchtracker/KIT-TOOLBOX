@@ -198,7 +198,7 @@ print(json.dumps(dict(a=a,b=b,diff=d/n)))`, outA, outB, prevPng));
 const tests2 = {
 
   async "annotate: selection box right edge"() {
-    await open("annotate-image");
+    await open("screenshot");
     await drop([join(FIX, "text.png")]);
     await waitFor(`!!document.querySelector(".ttool canvas")`);
     // The right end of the selection box: the last button's end padding was pulled back from 22px to 14px
@@ -245,7 +245,7 @@ const tests2 = {
   },
 
   async "annotate: arrow, movable text, undo, export"() {
-    await open("annotate-image");
+    await open("screenshot");
     const blank = join(WORK, "blank canvas.png");
     py(`from PIL import Image\nImage.new("RGB",(1000,600),(255,255,255)).save(r"${blank}")`);
     await drop([blank]);
@@ -311,7 +311,7 @@ print(json.dumps(dict(old=cnt(90,90,250,80,red), new=cnt(590,390,250,80,red), se
   },
 
   async "annotate: text rotation (handle, angle input, reset, move, edit, delete, undo, export)"() {
-    await open("annotate-image");
+    await open("screenshot");
     const blank = join(WORK, "rotate canvas.png");
     py(`from PIL import Image\nImage.new("RGB",(1000,600),(255,255,255)).save(r"${blank}")`);
     await drop([blank]);
@@ -514,7 +514,7 @@ print(json.dumps(dict(e=stats(pe),p=stats(pp),blue=sum(1 for y in range(H) for x
   },
 
   async "annotate: text resizing (handles, rotated frame, font-size input, undo, move/rotate/edit/delete, export)"() {
-    await open("annotate-image");
+    await open("screenshot");
     const blank = join(WORK, "resize canvas.png");
     py(`from PIL import Image\nImage.new("RGB",(1000,600),(255,255,255)).save(r"${blank}")`);
     await drop([blank]);

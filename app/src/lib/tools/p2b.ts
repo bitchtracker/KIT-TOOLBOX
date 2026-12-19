@@ -63,51 +63,6 @@ const SIZE_CHOICES = [{ value: "s", label: "Small" }, { value: "m", label: "Medi
 // =====================================================================================
 const videoTools: ToolDef[] = [
   {
-    id: "compress-to-size",
-    name: "Compress to Size",
-    desc: "Make a video fit a size limit, like Discord's 10 MB or email's 25 MB",
-    cat: "Video",
-    icon: "compress",
-    kind: "file",
-    accept: VIDEO_EXT,
-    batch: "each",
-    keywords: "target size mb discord email whatsapp limit fit two-pass bitrate",
-    options: [
-      { key: "target", label: "Target size", type: "seg", default: "10", choices: [
-        { value: "10", label: "10 MB (Discord)" }, { value: "25", label: "25 MB (email)" }, { value: "50", label: "50 MB" }, { value: "100", label: "100 MB" }, { value: "custom", label: "Custom" }] },
-      { key: "custom", label: "Size", type: "number", default: 16, min: 1, max: 4000, step: 1, suffix: "MB", show: (o) => o.target === "custom" },
-      { key: "audio", label: "Audio", type: "seg", default: "96k", choices: [{ value: "64k", label: "Low" }, { value: "96k", label: "Normal" }, { value: "160k", label: "High" }, { value: "none", label: "Remove" }] },
-    ],
-    note: "Uses two passes so the result lands just under the limit. Resolution is lowered automatically when needed.",
-    async runEach(f, ctx) {
-      const p = await probe(f.path);
-      if (!p.hasVideo || !(p.duration > 0)) throw new Error("No video stream with a known length found.");
-      const mb = ctx.opts.target === "custom" ? Number(ctx.opts.custom) : Number(ctx.opts.target);
-      if (f.size && f.size <= mb * 1e6 * 0.98) ctx.note(`${f.name} was already under ${mb} MB; it was re-encoded anyway.`);
-      const audioK = ctx.opts.audio === "none" || !p.hasAudio ? 0 : parseInt(ctx.opts.audio);
-      // 1 MB = 1,000,000 bytes (what Discord/mail clients count); keep 4% for container overhead
-      const totalK = (mb * 1e6 * 8 * 0.96) / 1000 / p.duration;
-      const videoK = Math.floor(totalK - audioK);
-      if (videoK < 60) throw new Error(`This video is too long to fit in ${mb} MB with watchable quality (${Math.round(totalK)} kb/s available). Trim it first or pick a bigger size.`);
-      // pick a resolution that suits the bitrate
-      const short = Math.min(p.dispW, p.dispH);
-      const cap = videoK < 400 ? 360 : videoK < 900 ? 480 : videoK < 2000 ? 720 : videoK < 4500 ? 1080 : 0;
-      const vf = cap && short > cap ? [p.dispW >= p.dispH ? `scale=-2:${cap}` : `scale=${cap}:-2`] : [];
-      const dir = await tmpDir(ctx, "pass");
-      const log = `${dir}\\x264`;
-      const common = ["-map", "0:v:0", ...(vf.length ? ["-vf", vf.join(",")] : []), "-c:v", "libx264", "-preset", "medium", "-b:v", `${videoK}k`, "-maxrate", `${Math.round(videoK * 1.5)}k`, "-bufsize", `${videoK * 2}k`, "-pix_fmt", "yuv420p", "-passlogfile", log];
-      ctx.status("Pass 1 of 2…");
-      await ctx.ffmpeg(["-i", f.path, ...common, "-pass", "1", "-an", "-f", "null", "NUL"], p.duration, [0, 0.45]);
-      ctx.status("Pass 2 of 2…");
-      const out = await ctx.out(outName(f, `-${mb}MB`, "mp4"));
-      await ctx.ffmpeg(["-i", f.path, ...common, "-pass", "2", ...(audioK ? ["-map", "0:a:0", ...aac(`${audioK}k`)] : ["-an"]), ...faststart, out], p.duration, [0.45, 1]);
-      const size = await fileSize(out);
-      if (size > mb * 1e6) ctx.note(`${baseName(out)} came out at ${fmtBytes(size)}, slightly over ${mb} MB. Try a smaller target.`);
-      if (vf.length) ctx.note(`Resolution lowered to ${cap}p to keep it sharp at this size.`);
-      ctx.addOutput(out);
-    },
-  },
-  {
     id: "split-video",
     name: "Split Video",
     desc: "Cut a video into equal parts, pieces of a set length, or at chosen times",
@@ -155,6 +110,8 @@ const videoTools: ToolDef[] = [
       ctx.note(`${f.name}: ${n} parts.`);
       ctx.addOutput(dir);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "stabilize-video",
@@ -186,6 +143,8 @@ const videoTools: ToolDef[] = [
         ...x264(20), "-c:a", "copy", ...faststart, out], p.duration, [0.45, 1]);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "loop-video",
@@ -224,6 +183,8 @@ const videoTools: ToolDef[] = [
       }
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "gif-to-video",
@@ -253,6 +214,8 @@ const videoTools: ToolDef[] = [
         ...(webm ? ["-c:v", "libvpx-vp9", "-b:v", "0", "-crf", "34", "-row-mt", "1"] : [...x264(22), ...faststart]), out], p.duration * reps);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "add-text-video",
@@ -301,6 +264,8 @@ const videoTools: ToolDef[] = [
       await ctx.ffmpeg(["-i", f.path, "-map", "0:v:0", "-map", "0:a:0?", "-vf", vf, ...x264(20), "-c:a", "copy", ...faststart, out], p.duration);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "photos-to-slideshow",
@@ -367,6 +332,8 @@ const videoTools: ToolDef[] = [
         "-t", total.toFixed(3), ...x264(21), "-r", "30", ...faststart, out], total);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "subtitle-tools",
@@ -417,6 +384,8 @@ const videoTools: ToolDef[] = [
       }
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
 ];
 
@@ -445,6 +414,8 @@ const audioTools: ToolDef[] = [
       const s = Number(ctx.opts.semitones);
       await filterAudio(f, ctx, `rubberband=pitch=${ratio}:pitchq=quality${ctx.opts.formant ? ":formant=preserved" : ""}`, `-pitch${s > 0 ? "+" : ""}${s}`);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "reverse-audio",
@@ -461,6 +432,8 @@ const audioTools: ToolDef[] = [
       if (p.duration > 3600) throw new Error("Reversing works for files up to 1 hour.");
       await filterAudio(f, ctx, "areverse", "-reversed");
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "fade-audio",
@@ -484,6 +457,8 @@ const audioTools: ToolDef[] = [
       const chain = [fin > 0 ? `afade=t=in:st=0:d=${fin}` : "", fout > 0 ? `afade=t=out:st=${(p.duration - fout).toFixed(3)}:d=${fout}` : ""].filter(Boolean);
       await filterAudio(f, ctx, chain.join(","), "-faded");
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "make-ringtone",
@@ -517,6 +492,8 @@ const audioTools: ToolDef[] = [
         ctx.addOutput(out);
       }
     },
+    network: "none",
+    aliases: [],
   },
 ];
 
@@ -570,6 +547,8 @@ const imageTools: ToolDef[] = [
       }
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "collage",
@@ -642,6 +621,8 @@ const imageTools: ToolDef[] = [
       }
       await saveCanvasTo(c, ctx, `Collage.${o.format}`, o.format, 0.92);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "split-image",
@@ -676,6 +657,8 @@ const imageTools: ToolDef[] = [
       }
       ctx.addOutput(dir);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "adjust-image",
@@ -725,6 +708,8 @@ const imageTools: ToolDef[] = [
       await ctx.ffmpeg(["-i", f.path, "-filter_complex", `[0:v:0]${[...vf, ...enc.pre].join(",")}`, ...enc.args, ...one, "-map_metadata", "-1", out]);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "icon-maker",
@@ -786,6 +771,8 @@ const imageTools: ToolDef[] = [
         '<link rel="manifest" href="/site.webmanifest">', ""].join("\r\n"));
       ctx.addOutput(dir);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "svg-to-png",
@@ -815,6 +802,8 @@ const imageTools: ToolDef[] = [
         await saveCanvasTo(c2, ctx, `${stemOf(f.name)}.${fmt}`, fmt);
       } else await saveCanvasTo(c, ctx, `${stemOf(f.name)}.${fmt}`, fmt);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "image-to-svg",
@@ -854,6 +843,8 @@ const imageTools: ToolDef[] = [
       ctx.note(`${f.name}: ${fmtBytes(svg.length)} SVG.`);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
 ];
 
@@ -932,6 +923,8 @@ const pdfTools: ToolDef[] = [
       ctx.note(warnings ? `${f.name}: fixed ${warnings} problem${warnings === 1 ? "" : "s"}.` : `${f.name}: no damage found; saved a clean copy.`);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "optimize-pdf-web",
@@ -951,6 +944,8 @@ const pdfTools: ToolDef[] = [
       ctx.note(`${f.name}: ${fmtBytes(f.size)} → ${fmtBytes(b)}.`);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "remove-pdf-metadata",
@@ -967,6 +962,8 @@ const pdfTools: ToolDef[] = [
       await qpdfRun(ctx, ["--remove-info", "--remove-metadata", f.path, out], "Cleaning");
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "extract-pdf-images",
@@ -987,6 +984,8 @@ const pdfTools: ToolDef[] = [
       ctx.note(`${f.name}: ${r.saved.length} images saved${r.skipped ? `, ${r.skipped} skipped (tiny or unusual format)` : ""}.`);
       ctx.addOutput(dir);
     },
+    network: "none",
+    aliases: [],
   },
 ];
 
@@ -1028,6 +1027,8 @@ const fileTools: ToolDef[] = [
         ctx.addOutput(out);
       }
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "split-file",
@@ -1054,6 +1055,8 @@ const fileTools: ToolDef[] = [
       ctx.note(`${f.name}: ${parts.length} parts of up to ${mb} MB.`);
       ctx.addOutput(dir);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "join-files",
@@ -1091,6 +1094,8 @@ const fileTools: ToolDef[] = [
       ctx.note(`Joined ${parts.length} parts.`);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "convert-archive",
@@ -1133,6 +1138,8 @@ const fileTools: ToolDef[] = [
       }
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "encrypt-file",
@@ -1179,6 +1186,8 @@ const fileTools: ToolDef[] = [
         }
       }
     },
+    network: "none",
+    aliases: [],
   },
 ];
 
@@ -1265,6 +1274,8 @@ const docTools: ToolDef[] = [
         if (made.length > 1) ctx.note(`${f.name}: ${made.length} sheets, one CSV each.`);
       }
     },
+    network: "none",
+    aliases: [],
   },
 ];
 

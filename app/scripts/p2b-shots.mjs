@@ -74,7 +74,7 @@ await sleep(300);
 await clickText("IBANs");
 await shot("05-redact");
 
-await open("annotate-image");
+await open("screenshot");
 await drop([join(FX, "photo-rotated.jpg")]);
 await sleep(800);
 await drag("main canvas", [0.2, 0.2], [0.5, 0.45]);
@@ -88,7 +88,7 @@ await open("beautify-screenshot");
 await drop([join(ROOT, "test", "shots", "01-search.png")]);
 await shot("07-beautify");
 
-await open("color-picker");
+await open("color-tools");
 await shot("08-color");
 await ev(`(() => { window.__kit.state.nav.view = "home"; return true; })()`);
 console.log(errors.length ? "TOAST ERRORS:\n" + errors.join("\n") : "no error toasts");

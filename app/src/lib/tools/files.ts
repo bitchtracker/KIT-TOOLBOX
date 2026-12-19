@@ -38,5 +38,7 @@ export const fileTools: ToolDef[] = [
         ctx.addOutput(out);
       }
     },
+    network: "none",
+    aliases: [],
   },
 ];

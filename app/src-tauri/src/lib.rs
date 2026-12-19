@@ -13,6 +13,7 @@ mod storage;
 mod netspeed;
 mod clipboard;
 mod system;
+mod hotkey;
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -596,6 +597,11 @@ pub fn run() {
     clipboard::spawn_watcher();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let hk = hotkey::spawn(app.handle().clone());
+            app.manage(hk);
+            Ok(())
+        })
         .manage(Arc::new(Procs::default()))
         .manage(Awake(awake))
         .manage(Arc::new(songid::SongId::default()))
@@ -693,6 +699,7 @@ pub fn run() {
             system::leftover_folders,
             system::startup_list,
             system::startup_set,
+            hotkey::hotkey_set,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Kit")

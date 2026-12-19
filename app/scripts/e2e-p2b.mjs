@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 
-const IDS = ["compress-to-size", "split-video", "stabilize-video", "loop-video", "gif-to-video", "add-text-video", "photos-to-slideshow", "subtitle-tools",
+const IDS = ["split-video", "stabilize-video", "loop-video", "gif-to-video", "add-text-video", "photos-to-slideshow", "subtitle-tools",
   "change-pitch", "reverse-audio", "fade-audio", "make-ringtone", "clean-up-audio", "gif-tools", "collage", "split-image", "adjust-image", "icon-maker",
   "svg-to-png", "image-to-svg", "repair-pdf", "optimize-pdf-web", "remove-pdf-metadata", "extract-pdf-images", "file-type", "split-file", "join-files",
   "convert-archive", "encrypt-file", "spreadsheet-convert"];

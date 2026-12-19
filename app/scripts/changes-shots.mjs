@@ -31,7 +31,7 @@ await sleep(200);
 await k.screenshot(join(SHOTS, "1-watermark-preview.png"));
 
 // 2. annotate: arrows, text selected
-await open("annotate-image");
+await open("screenshot");
 await drop([join(WORK, "chat screenshot.png")]);
 await sleep(1200);
 const r = await ev(`(() => { const r = document.querySelector(".ttool canvas").getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width }; })()`);

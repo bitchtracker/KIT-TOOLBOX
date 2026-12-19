@@ -1,5 +1,6 @@
 // Persistent user settings + UI state shared across components.
 import { defaultOutputRoot } from "./backend";
+import { migrateSettings } from "./migrate";
 
 const KEY = "kit.settings.v1";
 
@@ -21,6 +22,9 @@ interface Settings {
   favorites: string[];
   recent: string[];
   toolOptions: Record<string, Record<string, any>>;
+  /** Global hotkey that opens the command palette ("Ctrl+Shift+Space"). */
+  hotkey: string;
+  hotkeyEnabled: boolean;
 }
 
 const defaults: Settings = {
@@ -33,11 +37,13 @@ const defaults: Settings = {
   favorites: [],
   recent: [],
   toolOptions: {},
+  hotkey: "Ctrl+Shift+Space",
+  hotkeyEnabled: true,
 };
 
 function load(): Settings {
   try {
-    return { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+    return migrateSettings({ ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") });
   } catch {
     return { ...defaults };
   }
@@ -72,7 +78,7 @@ export function toggleFavorite(id: string) {
 export function touchRecent(id: string) {
   const r = settings.recent.filter((x) => x !== id);
   r.unshift(id);
-  settings.recent = r.slice(0, 12);
+  settings.recent = r.slice(0, 8);
   saveSettings();
 }
 

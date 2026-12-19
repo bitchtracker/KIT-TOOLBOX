@@ -1,13 +1,17 @@
 <script lang="ts">
+  import { open } from "@tauri-apps/plugin-dialog";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Icon from "../Icon.svelte";
   import ToolHeader from "../ToolHeader.svelte";
   import BoxLayer, { type LBox } from "../BoxLayer.svelte";
-  import { baseName, removeFile, reveal, runCapture, tempDir, uniquePath } from "../../lib/backend";
-  import { copyCanvas, loadImagePath, saveCanvas } from "../../lib/imaging";
+  import MarkupEditor from "../MarkupEditor.svelte";
+  import { baseName, removeFile, reveal, runCapture, stemOf, tempDir, uniquePath } from "../../lib/backend";
+  import { copyCanvas, imageFromClipboardEvent, loadImagePath, saveCanvas } from "../../lib/imaging";
   import { listScreens, type Screen } from "../../lib/screens";
-  import { openTool, toast } from "../../lib/state.svelte";
+  import { toast } from "../../lib/state.svelte";
+  import { onDrop } from "../../lib/toolkit";
 
+  const IMAGE_EXT = ["png", "jpg", "jpeg", "webp", "bmp", "gif", "heic", "heif", "avif", "tif", "tiff"];
   let screens = $state<Screen[]>([]);
   let screen = $state(0);
   let delay = $state(0);
@@ -15,7 +19,27 @@
   let busy = $state(false);
   let img = $state<HTMLImageElement | null>(null);
   let boxes = $state<LBox[]>([]);
+  let editing = $state<{ img: HTMLImageElement; name: string } | null>(null);
   $effect(() => { listScreens().then((s) => (screens = s)); });
+  $effect(() => onDrop((paths) => { if (!editing && paths[0]) void openPath(paths[0]); }));
+
+  async function openPath(p: string) {
+    try {
+      const i = await loadImagePath(p);
+      editing = { img: i, name: stemOf(baseName(p)) };
+    } catch (e) {
+      toast(String(e instanceof Error ? e.message : e));
+    }
+  }
+  async function openImage() {
+    const sel = await open({ multiple: false, filters: [{ name: "Image", extensions: IMAGE_EXT }] });
+    if (typeof sel === "string") await openPath(sel);
+  }
+  async function onPaste(e: ClipboardEvent) {
+    if (editing) return;
+    const i = await imageFromClipboardEvent(e);
+    if (i) editing = { img: i, name: "screenshot" };
+  }
 
   async function capture() {
     busy = true;
@@ -58,42 +82,51 @@
   }
   async function annotate() {
     const p = await saveCanvas(cropped(), `Screenshot ${stamp()}`, "png");
-    openTool("annotate-image");
-    setTimeout(() => window.dispatchEvent(new CustomEvent("kit-drop", { detail: { paths: [p] } })), 300);
+    const i = await loadImagePath(p);
+    editing = { img: i, name: stemOf(baseName(p)) };
   }
 </script>
 
+<svelte:window onpaste={onPaste} />
+
 <ToolHeader />
-<div class="pad ttool">
-  <div class="bar">
-    <div class="flex">
-      {#if screens.length > 1}<select bind:value={screen} aria-label="Screen">{#each screens as s, i}<option value={i}>{s.label}</option>{/each}</select>{/if}
-      <div class="seg">{#each [0, 3, 5, 10] as d}<button class:on={delay === d} onclick={() => (delay = d)}>{d ? `${d} s delay` : "Now"}</button>{/each}</div>
-      <label class="inline-opts"><input type="checkbox" bind:checked={hide} /> Hide Kit while capturing</label>
-    </div>
-    <button id="shot-go" class="primary" disabled={busy} onclick={capture}><Icon name="Images" />{img ? "Capture again" : "Take screenshot"}</button>
-  </div>
-  {#if img}
+{#if editing}
+  <MarkupEditor redact={false} initial={editing.img} initialName={editing.name} onback={() => (editing = null)} />
+{:else}
+  <div class="pad ttool">
     <div class="bar">
-      <small>Drag over the image to keep only part of it (optional).</small>
       <div class="flex">
-        {#if boxes.length}<button onclick={() => (boxes = [])}>Whole image</button>{/if}
-        <button onclick={async () => { await copyCanvas(cropped()); toast("Copied. Paste with Ctrl+V"); }}><Icon name="copy" />Copy</button>
-        <button onclick={annotate}>Annotate…</button>
-        <button id="shot-save" class="primary" onclick={save}>Save PNG</button>
+        {#if screens.length > 1}<select bind:value={screen} aria-label="Screen">{#each screens as s, i}<option value={i}>{s.label}</option>{/each}</select>{/if}
+        <div class="seg">{#each [0, 3, 5, 10] as d}<button class:on={delay === d} onclick={() => (delay = d)}>{d ? `${d} s delay` : "Now"}</button>{/each}</div>
+        <label class="inline-opts"><input type="checkbox" bind:checked={hide} /> Hide Kit while capturing</label>
+      </div>
+      <div class="flex">
+        <button id="shot-open" onclick={openImage}><Icon name="file" />Open image…</button>
+        <button id="shot-go" class="primary" disabled={busy} onclick={capture}><Icon name="Images" />{img ? "Capture again" : "Take screenshot"}</button>
       </div>
     </div>
-    <div class="stage">
-      <div class="wrap" style={`aspect-ratio: ${img.width} / ${img.height}`}>
-        <img src={img.src} alt="Screenshot" draggable="false" />
-        <BoxLayer bind:boxes single style="crop" />
+    {#if img}
+      <div class="bar">
+        <small>Drag over the image to keep only part of it (optional).</small>
+        <div class="flex">
+          {#if boxes.length}<button onclick={() => (boxes = [])}>Whole image</button>{/if}
+          <button onclick={async () => { await copyCanvas(cropped()); toast("Copied. Paste with Ctrl+V"); }}><Icon name="copy" />Copy</button>
+          <button onclick={annotate}>Annotate…</button>
+          <button id="shot-save" class="primary" onclick={save}>Save PNG</button>
+        </div>
       </div>
-    </div>
-    <small>{img.width} × {img.height} px</small>
-  {:else}
-    <p class="muted">Captures the {screens.length > 1 ? "chosen screen" : "screen"} as a PNG. Kit hides itself for the moment of the shot.</p>
-  {/if}
-</div>
+      <div class="stage">
+        <div class="wrap" style={`aspect-ratio: ${img.width} / ${img.height}`}>
+          <img src={img.src} alt="Screenshot" draggable="false" />
+          <BoxLayer bind:boxes single style="crop" />
+        </div>
+      </div>
+      <small>{img.width} × {img.height} px</small>
+    {:else}
+      <p class="muted">Captures the {screens.length > 1 ? "chosen screen" : "screen"} as a PNG. Kit hides itself for the moment of the shot. You can also open an image (Open image…), paste one with Ctrl+V, or drop one here to annotate it.</p>
+    {/if}
+  </div>
+{/if}
 
 <style>
   .stage { display: flex; justify-content: center; }

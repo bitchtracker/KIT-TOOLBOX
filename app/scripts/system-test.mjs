@@ -72,9 +72,9 @@ const regHasValue = (key, value) => regQuery(key, value) !== null;
 const prev = await useTestSettings(k, OUT);
 
 // ---------- 1. registry + tool count ----------
-await check("144 tools, System has 16 in registry", async () => {
+await check("141 tools, System has 16 in registry", async () => {
   const r = await ev(`(() => { const T = window.__kit.TOOLS; const c = {}; for (const t of T) c[t.cat] = (c[t.cat] || 0) + 1; return { total: T.length, sys: c.System, all: c }; })()`);
-  return r.total === 144 && r.sys === 16;
+  return r.total === 141 && r.sys === 16;
 });
 
 await check("all 16 System tools open in the UI without console errors", async () => {
@@ -316,11 +316,12 @@ await check("Disk list: C: fixed drive with sizes", async () => {
     if (up.bytes !== 20000 || !(up.mbps > 0)) throw new Error("bad real upload " + J(up));
     return true;
   });
-  await check("Network Speed Test UI: online badge, start button, results", async () => {
+  await check("Network Speed Test UI: shared Uses Internet pill, start button, results", async () => {
     await ev(`(() => { window.__kit.state.nav.view = "home"; window.__kit.state.openTool("network-speed-test"); return true; })()`);
     await sleep(400);
-    const badge = await ev(`document.querySelector("main .online-badge")?.textContent?.trim() ?? ""`);
-    if (badge !== "ONLINE") throw new Error("no online badge");
+    const badge = await ev(`document.querySelector("main .netpill")?.textContent?.trim() ?? ""`);
+    if (badge !== "Uses Internet") throw new Error("missing shared Uses Internet pill: " + badge);
+    if (await ev(`!!document.querySelector("main .online-badge")`)) throw new Error("old ONLINE badge still present");
     await ev(`(() => { document.querySelector("#ns-run").click(); return true; })()`);
     const done = await waitFor(() => ev(`!!document.querySelector('[data-stat="upload"]') && !document.querySelector("#ns-run")?.disabled`), 45000, 300);
     if (!done) throw new Error("test did not finish");

@@ -112,6 +112,8 @@ export const imageTools: ToolDef[] = [
       }
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "convert-images",
@@ -136,6 +138,8 @@ export const imageTools: ToolDef[] = [
       await imageOp(f, ctx, [], fmt, Number(ctx.opts.quality) || 90, out);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "resize-images",
@@ -180,6 +184,8 @@ export const imageTools: ToolDef[] = [
       await imageOp(f, ctx, [vf], fmt, 92, out);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "crop-images",
@@ -218,6 +224,8 @@ export const imageTools: ToolDef[] = [
       await imageOp(f, ctx, [vf], fmt, 93, out);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "rotate-images",
@@ -241,6 +249,8 @@ export const imageTools: ToolDef[] = [
       await imageOp(f, ctx, [vf], fmt, 94, out);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "remove-metadata",
@@ -329,6 +339,8 @@ export const imageTools: ToolDef[] = [
         for (const c of cleanup) if (await pathExists(c).catch(() => false)) await removeFile(c).catch(() => {});
       }
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "images-to-gif",
@@ -365,6 +377,8 @@ export const imageTools: ToolDef[] = [
       await ctx.ffmpeg([...args, "-filter_complex", parts.join(";"), "-loop", ctx.opts.loop ? "0" : "-1", out], d * files.length);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "extract-text-images",
@@ -397,5 +411,7 @@ export const imageTools: ToolDef[] = [
         ctx.addOutput(out);
       }
     },
+    network: "none",
+    aliases: ["ocr", "text recognition", "scan text"],
   },
 ];

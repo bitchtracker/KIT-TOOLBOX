@@ -98,6 +98,36 @@
       toast(`Couldn't export: ${(e as Error).message ?? e}`);
     }
   }
+  // Color Picker's screen eyedropper and history (stored under the old key so existing history carries over).
+  const STORE = "kit.colors.v1";
+  function loadHistory(): string[] {
+    try {
+      const v = JSON.parse(localStorage.getItem(STORE) ?? "[]");
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+  let history = $state<string[]>(loadHistory());
+  const canEyedrop = typeof (window as any).EyeDropper === "function";
+  function remember(h: string) {
+    history = [h, ...history.filter((x) => x !== h)].slice(0, 16);
+    localStorage.setItem(STORE, JSON.stringify(history));
+  }
+  async function pickScreen() {
+    try {
+      const r = await new (window as any).EyeDropper().open();
+      const h = String(r.sRGBHex).toLowerCase();
+      text = h;
+      remember(h);
+    } catch {
+      /* cancelled */
+    }
+  }
+  function clearHistory() {
+    history = [];
+    localStorage.removeItem(STORE);
+  }
   const copyHex = (h: string) => copyText(h, `Copied ${h}`);
   const fmt = (n: number, d = 2) => (Math.round(n * 10 ** d) / 10 ** d).toString();
 </script>
@@ -106,10 +136,14 @@
 <div class="pad ttool ct">
   <div class="bar">
     <div class="flex pick">
-      <input type="color" aria-label="Pick a color" value={hex6} oninput={(e) => (text = (e.currentTarget as HTMLInputElement).value)} />
+      {#if canEyedrop}<button class="primary" id="ct-eyedrop" onclick={pickScreen}><Icon name="search" />Pick from screen</button>{/if}
+      <input type="color" aria-label="Pick a color" value={hex6} oninput={(e) => (text = (e.currentTarget as HTMLInputElement).value)} onchange={(e) => remember(e.currentTarget.value)} />
       <input id="ct-input" class="txt" type="text" bind:value={text} spellcheck="false" placeholder="#3b82f6, rgb(), hsl(), oklch(), rebeccapurple…" />
     </div>
-    <div class="flex"><button onclick={() => copyText(toHex(color))}><Icon name="copy" />Copy hex</button></div>
+    <div class="flex">
+      <button onclick={() => remember(hex6)}>Save to history</button>
+      <button onclick={() => copyText(toHex(color))}><Icon name="copy" />Copy hex</button>
+    </div>
   </div>
   {#if main.error}<p class="err" id="ct-error">✗ {main.error}</p>{/if}
 
@@ -166,6 +200,14 @@
       <div class="row"><small>{hm.name[0].toUpperCase() + hm.name.slice(1)}</small><div class="sw">{#each hm.colors as h}<button class="chip wide" style:background={h} title="{h} — click to copy" onclick={() => copyHex(h)}><span style:color={contrastRatio(parseColor(h), parseColor("#000")) > 7 ? "#000" : "#fff"}>{h}</span></button>{/each}</div></div>
     {/each}
   </div>
+
+  {#if history.length}
+    <h2>History</h2>
+    <div class="hist">
+      {#each history as h}<button class="chip sm" style:background={h} title={h} aria-label={h} onclick={() => (text = h)}></button>{/each}
+      <button class="outline" id="ct-history-clear" onclick={clearHistory}>Clear history</button>
+    </div>
+  {/if}
 
   <h2>Gradient</h2>
   <div class="grad">
@@ -233,6 +275,7 @@
   .row { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: var(--m); }
   .row small { color: var(--muted); }
   .sw { display: flex; gap: 4px; flex-wrap: wrap; }
+  .hist { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   .chip { width: 40px; height: 32px; padding: 0; border-radius: 6px; border: 1px solid #fff2; min-width: 0; }
   .chip.wide { width: 96px; font: 11px var(--mono); display: grid; place-items: center; }
   .chip:hover { outline: 1px solid var(--ink); outline-offset: 1px; }

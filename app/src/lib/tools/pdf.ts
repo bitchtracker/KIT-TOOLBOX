@@ -95,6 +95,8 @@ export const pdfTools: ToolDef[] = [
       await qpdf(ctx, ["--empty", "--pages", ...files.map((f) => f.path), "--", out]);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "split-pdf",
@@ -131,6 +133,8 @@ export const pdfTools: ToolDef[] = [
       }
       ctx.addOutput(dir);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "compress-pdf",
@@ -167,6 +171,8 @@ export const pdfTools: ToolDef[] = [
       }
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "rotate-pdf",
@@ -190,6 +196,8 @@ export const pdfTools: ToolDef[] = [
       await qpdf(ctx, [`--rotate=${ctx.opts.angle}:${toRanges(pages)}`, f.path, out]);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "delete-pages",
@@ -213,6 +221,8 @@ export const pdfTools: ToolDef[] = [
       ctx.addOutput(out);
       ctx.note(`${f.name}: removed ${drop.size} of ${n} pages`);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "add-password",
@@ -242,6 +252,8 @@ export const pdfTools: ToolDef[] = [
       ]);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "remove-password",
@@ -259,6 +271,8 @@ export const pdfTools: ToolDef[] = [
       await qpdf(ctx, [`--password=${ctx.opts.pw ?? ""}`, "--decrypt", f.path, out]);
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "watermark-pdf",
@@ -314,6 +328,8 @@ export const pdfTools: ToolDef[] = [
       await writeFile(out, await doc.save());
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "page-numbers",
@@ -359,6 +375,8 @@ export const pdfTools: ToolDef[] = [
       await writeFile(out, await doc.save());
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "images-to-pdf",
@@ -417,6 +435,8 @@ export const pdfTools: ToolDef[] = [
       await writeFile(out, await doc.save());
       ctx.addOutput(out);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "pdf-to-images",
@@ -459,6 +479,8 @@ export const pdfTools: ToolDef[] = [
       await pdf.destroy();
       ctx.addOutput(dir);
     },
+    network: "none",
+    aliases: [],
   },
   {
     id: "extract-text-pdf",
@@ -502,5 +524,7 @@ export const pdfTools: ToolDef[] = [
       ctx.addOutput(out);
       ctx.addText(f.name, text.length > 20000 ? text.slice(0, 20000) + "\n…" : text);
     },
+    network: "none",
+    aliases: [],
   },
 ];

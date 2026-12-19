@@ -3,26 +3,26 @@
 Free, offline file tools for Windows. It's a clean-room rebuild of the *functionality* of
 "Toolbox for Windows": none of its code, assets or branding are used. See `../PLAN.md` for the roadmap.
 
-## Status: Phase 1, 2, 2b, the Changes round, the improvements round and Phase 3 done (144 tools) — version 0.8.0
+## Status: Phase 1, 2, 2b, the Changes round, the improvements round, Phase 3 and Phase 4A done (141 tools) — version 0.9.0
 
-Version 0.8.0 = round 8 (Phase 3). The app's version counts finished rounds: one minor version per round (see `../PLAN.md`).
+Version 0.9.0 = round 9 (Phase 4A: foundations). Phase 4 has four parts (4A–4D); the app's version counts finished rounds: one minor version per round (see `../PLAN.md`).
 
-Counts as shown in the app's sidebar (144 in total). Phase 2 tools are **bold**, Phase 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Phase 3 tools are marked ◆.
+Counts as shown in the app's sidebar (141 in total). Phase 2 tools are **bold**, Phase 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Phase 3 tools are marked ◆, and 4A merges are noted in place.
 
 | Category | Tools |
 |---|---|
-| Video (29) | Compress, Convert, Trim, Resize, Crop, Rotate, Merge, Mute, Reverse, Change Speed, Video→GIF, Extract Audio, Extract Frames, Download Video, **Media Info, Replace Audio, Burn In Subtitles, Watermark Video, Record Screen**, *Compress to Size, Split, Stabilize, Loop, GIF→MP4, Add Text to Video, Photos to Slideshow, Subtitle Tools, YouTube Subtitles, YouTube Thumbnail* |
+| Video (28) | Compress (Quality / Target size), Convert, Trim, Resize, Crop, Rotate, Merge, Mute, Reverse, Change Speed, Video→GIF, Extract Audio, Extract Frames, Download Video, **Media Info, Replace Audio, Burn In Subtitles, Watermark Video, Record Screen**, *Split, Stabilize, Loop, GIF→MP4, Add Text to Video, Photos to Slideshow, Subtitle Tools, YouTube Subtitles, YouTube Thumbnail* |
 | Audio (14) | Convert, Trim, Merge, Clean Up (incl. *Smart RNNoise mode*), Normalize, Change Volume, Change Speed, **Record Audio**, *Change Pitch, Reverse, Fade In/Out, Make Ringtone, Tag Editor*, ★ Song Identifier (online) |
-| Images (22) | Compress, Convert, Resize, Crop, Rotate, ★ Bulk Remove Metadata (formerly Remove Metadata), Images→GIF, Text from Images, **Watermark Images, Annotate Screenshot, Redact Image, Beautify Screenshot, Color Picker, Screenshot**, *GIF Tools, Collage / Join, Split into Grid, Image Adjust, Icon & Favicon Maker, SVG→PNG, Image→SVG, Metadata Viewer & Editor* |
+| Images (20) | Compress, Convert, Resize, Crop, Rotate, ★ Bulk Remove Metadata (formerly Remove Metadata), Images→GIF, Text from Images, **Watermark Images, Redact Image, Beautify Screenshot, Screenshot (capture, open image, annotate)**, *GIF Tools, Collage / Join, Split into Grid, Image Adjust, Icon & Favicon Maker, SVG→PNG, Image→SVG, Metadata Viewer & Editor* |
 | PDF (21) | Merge, Split, Compress, Rotate, Remove Pages, Add Password, Remove Password, Watermark, Page Numbers, Images→PDF, PDF→Images, Extract Text, **Organize, Crop, Sign, Fill Form, Redact**, *Repair, Optimize for Web, Remove PDF Metadata, Extract Images* |
 | Documents (7) | **Office→PDF, Convert Documents, Markdown→PDF, Web Page→PDF, Word Counter, Case Converter**, *Excel ⇄ CSV/JSON* |
 | Files (12) | Hash Files, QR Code, **Zip Files, Unzip Files, Batch Rename, Find Duplicates, Organize Folder**, *File Type Detector, Split File, Join Files, Archive Converter, Encrypt Files* |
-| Developer (23) | JSON Formatter, Base64, UUID Generator, URL Encode/Decode, **JWT Decoder, Timestamp, Compare Text, Regex Tester, Clean Links, Unicode Inspector, Lorem Ipsum, Password Generator, CSV⇄JSON, Coordinate Picker**, *Text Lines, Extractor, Number Base, Cron Explainer, Subnet Calculator, Data Converter (JSON/YAML/XML/TOML), Code Formatter/Minifier, Color Tools, SQLite Viewer* |
+| Developer (23) | JSON Formatter, Base64, UUID Generator, URL Encode/Decode, **JWT Decoder, Timestamp, Compare Text, Regex Tester, Clean Links, Unicode Inspector, Lorem Ipsum, Password Generator, CSV⇄JSON, Coordinate Picker**, *Text Lines, Extractor, Number Base, Cron Explainer, Subnet Calculator, Data Converter (JSON/YAML/XML/TOML), Code Formatter/Minifier, Color Tools (with screen eyedropper), SQLite Viewer* |
 | System (16) | ◆ Keep Awake, ◆ Presentation Mode, ◆ Clean Keyboard, ◆ Dead Pixel Test, ◆ Wi-Fi Passwords + QR, ◆ Storage Explorer, ◆ Disk Speed Test, ◆ Network Speed Test (online), ◆ Clipboard History, ◆ Startup Items, ◆ Eject All Drives, ◆ Uninstall App, ◆ Unblock Downloaded File, ◆ Windows Tweaks, ◆ Display Control (DDC/CI), ◆ Mouse Settings |
 
 Rules every tool follows:
 - **Originals are never modified** unless you switch on an explicit overwrite option (Metadata Viewer & Editor, Bulk Remove Metadata; both keep ExifTool's `NAME.ext_original` backup). Results go to `Downloads\Kit\YYYY-MM-DD\`, and existing files are never overwritten (`name (2).ext`).
-- **Everything runs locally.** Only Download Video, Web Page→PDF, Coordinate Picker (map + place search), **Song Identifier** (only when you click *Identify Song*; it sends an audio fingerprint, see below), **Network Speed Test** (marked ONLINE in its UI; only when you start it; talks to speed.cloudflare.com) and "Update yt-dlp" go online.
+- **Online tools say so.** Every registry entry has `network: "none" | "optional" | "required"` and every UI surface shows it: tools that need the internet get a **Uses Internet** pill, optional ones **Internet optional** (globe icon and tooltip on cards, tool headers, sidebar favorites and palette results), and required tools show an offline message instead of failing. Online tools: Download Video, YouTube Subtitles, YouTube Thumbnail, **Song Identifier** (only when you click *Identify Song*; it sends an audio fingerprint, see below), **Network Speed Test** (speed.cloudflare.com), Coordinate Picker (OpenStreetMap tiles + place search) and "Update yt-dlp". Web Page→PDF is **Internet optional** (live URLs need the internet; local HTML works offline). Everything else runs locally.
 - **System tools that change something** (Presentation Mode, Windows Tweaks, Mouse Settings, Display Control, Startup Items) read the original first and can put it back: Presentation Mode restores on exit/crash, Tweaks keep an Undo per switch, Startup Items are moved (never deleted) into Kit's own backup key or a `KitDisabled` folder, and everything else goes through the Recycle Bin (or a review folder when it is off). Nothing changes until you click.
 - **Tools that change files in place** (Batch Rename, Organize Folder) show a preview first and can be undone. Find Duplicates deletes to the Recycle Bin, or, if the Recycle Bin is turned off for that drive, moves files to `Removed duplicates` for review instead.
 - Redact PDF really removes content: pages with redactions become images with the areas painted black; metadata is dropped.
@@ -30,6 +30,18 @@ Rules every tool follows:
 - **Metadata Viewer & Editor** edits tags with the bundled ExifTool, fully offline. It saves a copy to the output folder by default; "Overwrite the original" is opt-in and then ExifTool keeps a `NAME.ext_original` backup. Every change is re-read and reported after saving.
 - **Bulk Remove Metadata** (images) removes metadata with ExifTool, never re-encoding pixels. Cleaned copies go to the output folder; "Overwrite original files" is opt-in and keeps ExifTool's `NAME.ext_original` backup. Every result is re-read and verified (see below).
 - Jobs keep running when you switch tools (Jobs panel), and the PC is kept awake while they run.
+
+## Phase 4A: Foundations (round 9, version 0.9.0)
+- **Network and aliases in the registry.** Every tool definition (all 141, in `src/lib/tools/*.ts`) has a required `network: "none" | "optional" | "required"` and `aliases: string[]`, plus optional `networkNote` (type-checked in `src/lib/types.ts`). Online tools: `download-video`, `youtube-subtitles`, `youtube-thumbnail`, `song-identifier`, `network-speed-test`, `coordinate-picker` are `required`; `webpage-to-pdf` is `optional`. Everything else is `none`.
+- **"Uses Internet" badge.** `src/components/NetworkBadge.svelte` renders the pill ("Uses Internet" / "Internet optional", globe icon, tooltip = `networkNote`). Shown on Home tool cards, the tool header, sidebar favorites and palette results (globe icon); Network Speed Test's own ONLINE badge was removed and Settings' "Update yt-dlp" button has the pill. When offline (`navigator.onLine` + online/offline events) `ToolHeader` shows a clear inline message for `required` tools ("You're offline. This tool needs the internet.") and an optional-features note for `optional` tools. No globe emoji is left in the UI; `TOOLS.md` is regenerated with a **Uses Internet** column by `scripts/gen-tools-md.mjs`.
+- **Command palette, search, favorites, recents.** Search moved to `src/lib/search.ts`: matching covers name, description, category, `keywords` and `aliases`, ranks exact name > alias exact > name prefix > contains > fuzzy, and tolerates typos/transpositions ("comprss vidoe" → Compress Video, "jsn" → JSON Formatter). Old merged tool names (`annotate screenshot`, `color picker`, `compress to size`) and nicknames (`ocr`, `shrink`, `eyedropper`) are aliases. The palette (still Ctrl+K) has a **Favorites** section at the top of the empty state, the last 8 **Recents**, star buttons on every row, Ctrl+D toggles the selected tool's favorite, and the sidebar has a Favorites section at the top. `settings.recent` keeps 8 entries and can be cleared in Settings.
+- **Global hotkey.** `src-tauri/src/hotkey.rs` registers the shortcut with the `windows` crate's `RegisterHotKey` (named constants only) on a dedicated message-loop thread, brings the main window back (show/unminimize/focus) and emits `kit-palette-open` to open the palette. Default **Ctrl+Shift+Space**. Settings → Global hotkey records a shortcut by pressing it, has Apply/Default and an on/off switch; Windows conflicts (error 1409, "already used by another program") are shown inline. The saved shortcut is registered on startup; settings are stored in `kit.settings.v1` (`hotkey`, `hotkeyEnabled`).
+- **Merges (144 → 141 tools).**
+  - **Annotate Screenshot → Screenshot** (`annotate-image` removed; old id is an alias). The editor lives in `src/components/MarkupEditor.svelte` and is shared with Redact Image. Screenshot keeps capture (screen picker, delay, hide Kit, crop box, Copy, Save PNG) and adds **Open image…**, Ctrl+V paste and drag-and-drop of images so existing images can be annotated; every annotation tool/feature is unchanged (arrows, boxes, text, highlights, steps, rotation, resizing, undo/redo, export).
+  - **Color Picker → Color Tools** (`color-picker` removed; alias `color picker`). Color Tools gains the screen eyedropper (when the webview supports `EyeDropper`) and the color history (still stored under `kit.colors.v1`, capped at 16). Conversions and contrast were already there.
+  - **Compress to Size → Compress Video** (`compress-to-size` removed; alias `compress to size`). New **Mode** switch: **Quality** (the previous behavior) and **Target size** (10/25/50/100 MB presets, custom MB, two-pass bitrate, automatic resolution cap and audio choice from Compress to Size).
+  - `src/lib/migrate.ts` remaps favorites, recents and saved `toolOptions` from the old tool IDs on load (`kit.settings.v1`), including Compress to Size options → Compress Video `mode: "size"`.
+- **Tests:** `scripts/unit/search.test.ts` covers aliases, typos, ranking and migration; `scripts/unit/system.test.ts` unchanged; Rust tests now 11 (hotkey accelerator parsing). CDP checks run against `tauri dev` (see below); release smoke checks 141 tools, counts (Video 28, Images 20), Screenshot and the merged tools.
 
 ## Changes round (2026-12-19)
 - **Base64 and URL Encode/Decode** open again (a Svelte 5 `state_unsafe_mutation` in both tools aborted mounting). `scripts/open-all-tools.mjs` now opens every tool and fails on any console error.
@@ -125,6 +137,12 @@ After round 8 the whole program was reviewed read-only — the Rust core (`lib.r
 
 **Checks after the fixes:** svelte-check 0 errors; unit tests batch-a 59, batch-b 127, batch-c 138, changes 151, metastrip 165, p2b-media 17, songid 122, system 83; `cargo test --lib` 8; open-all-tools 144/144; system-test 22; changes-test 12; bulk-metadata-test 8; song-id-test 25 (10 real Shazam recognitions); ui-test 21; p2-tools-test 14; p2b-test 7; p2b-ui-test 13; reveal-test 6; e2e 137. Installer rebuilt (`Kit_0.8.0_x64-setup.exe`) and `release-smoke.mjs` passed.
 
+## Release notes (Kit 0.9.0)
+- **141 tools** (Video 28, Images 20): Annotate Screenshot merged into **Screenshot** (which now opens, pastes and drops images to annotate), Color Picker into **Color Tools** (screen eyedropper + history), Compress to Size into **Compress Video** (Quality / Target size mode). Old names still find the merged tools.
+- **"Uses Internet" / "Internet optional"** pills derived from a new required registry `network` field, with globe icons on cards, headers, sidebar favorites and palette results, a tooltip note, and an inline offline message on tools that need the internet. Network Speed Test's separate ONLINE badge is gone; Web Page→PDF is marked Internet optional; "Update yt-dlp" carries the pill.
+- **Command palette:** alias and typo-tolerant search ("comprss vidoe"), Favorites + Recents sections in the empty palette and Favorites in the sidebar, stars in palette rows, Ctrl+D favorite toggle, and a configurable **global hotkey** (default Ctrl+Shift+Space) that brings Kit forward with the palette open; conflicts are reported, it can be turned off, and recents can be cleared in Settings.
+- **Known limits:** the global hotkey uses Windows `RegisterHotKey`; another program holding the same combination makes registration fail with a clear Settings error. `TOOLS.md` is generated by `node scripts/gen-tools-md.mjs` from the registry source.
+
 ## Release notes (Kit 0.8.0)
 - **New: System category (16 tools)** — Keep Awake, Presentation Mode, Clean Keyboard, Dead Pixel Test, Wi-Fi Passwords + QR, Storage Explorer, Disk Speed Test, Network Speed Test (online), Clipboard History (local, opt-in), Startup Items, Eject All Drives, Uninstall App, Unblock Downloaded File, Windows Tweaks, Display Control (DDC/CI), Mouse Settings.
 - **144 tools** in total. Everything is offline except Download Video, Web Page→PDF, Coordinate Picker, "Update yt-dlp", Song Identifier and Network Speed Test.
@@ -156,7 +174,7 @@ node scripts/p2c-test.mjs [name]        # 6 checks: screenshot, screen/audio rec
 node scripts/reveal-test.mjs            # 6 Show in folder / Open folder checks with awkward file names
 node scripts/e2e-p2b.mjs                # Phase 2b engine tools only (subset of e2e.mjs)
 node scripts/p2b-ui-test.mjs            # 13 Phase 2b interactive tools through the UI (YouTube checks need internet)
-node scripts/open-all-tools.mjs         # opens all 144 tools; fails on any console error (catches broken mounts)
+node scripts/open-all-tools.mjs         # opens all 141 tools; fails on any console error (catches broken mounts)
 node scripts/system-test.mjs            # 22 Phase 3 system checks (layout overflow, change → verify → restore; needs internet for the Cloudflare part)
 node scripts/changes-test.mjs           # 12 Changes-round checks: Base64/URL, Organize Folder, watermark preview, annotate/redact, ExifTool
 node scripts/bulk-metadata-test.mjs     # 8 Bulk Remove Metadata checks: presets All/Standard/AI Only on JPEG/PNG/WebP/TIFF/HEIC + corrupt file,
@@ -165,9 +183,12 @@ node scripts/song-id-test.mjs           # 25 Song Identifier checks; 10 REAL Sha
                                         #   middle section of a WAV, FLAC/M4A/OGG/Opus, noise → no match) + local test server for
                                         #   429/503/403/garbage/timeout/unreachable/cancel and the exact request payload (needs internet)
 node scripts/changes-shots.mjs          # review screenshots → test/shots/changes/ (no screen capture)
+node scripts/phase4a-shots.mjs          # Phase 4A review screenshots → test/shots/phase4a/
 for t in scripts/unit/*.test.ts; do node $t; done   # pure-logic unit tests: batch-a 59, batch-b 127, batch-c 138, changes 151,
-                                        #   metastrip 165, p2b-media 17, songid 122, system 83
-(cd src-tauri && cargo test --lib)      # Rust unit tests (8: songid hosts, storage tree/pattern, clipboard DIB checks, netspeed base, registry round-trip)
+                                        #   metastrip 165, p2b-media 17, songid 122, system 83, search/migration
+(cd src-tauri && cargo test --lib)      # Rust unit tests (11: songid hosts, storage tree/pattern, clipboard DIB checks, netspeed base,
+                                        #   registry round-trip, hotkey accelerator parsing)
+node scripts/gen-tools-md.mjs           # regenerate ../TOOLS.md from the registry
 python scripts/make-fixtures-p2b-media.py   # Phase 2b fixtures
 python scripts/make-fixtures-p2.py && python scripts/make-fixtures-p2b.py   # Phase 2 fixtures
 ```
@@ -176,11 +197,11 @@ Test output goes to `test/out` (git-ignored); your real output-folder setting is
 
 ## Build the installer
 ```bash
-npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.8.0_x64-setup.exe (≈93 MiB)
+npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.9.0_x64-setup.exe (≈93 MiB)
 # smoke-test the release exe (no dev hooks): start it with CDP, then
 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 src-tauri/target/release/kit.exe &
 node scripts/release-smoke.mjs       # engines, a real conversion, print-to-PDF, ExifTool 13.69 read/write + Metadata Viewer UI,
-                                     #   144 tools + sidebar counts (System 16), version 0.8.0 (settings + installer + app getVersion),
-                                     #   Song Identifier / Bulk Remove Metadata / Annotate Screenshot / system tools open without
-                                     #   console errors, bin/exiftool.exe + exiftool_files/exiftool.pl bundled; restores settings
+                                     #   141 tools + sidebar counts (Video 28, Images 20, System 16), version 0.9.0 (settings + installer + app getVersion),
+                                     #   Song Identifier / Bulk Remove Metadata / Screenshot / Color Tools / Compress Video / system tools open
+                                     #   without console errors, bin/exiftool.exe + exiftool_files/exiftool.pl bundled; restores settings
 ```

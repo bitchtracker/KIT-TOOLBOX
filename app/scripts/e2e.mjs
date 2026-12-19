@@ -180,7 +180,7 @@ print(tot/3)`));
   ["create-archive", ["phase2 & more/Bericht Q4 (final).docx"], { format: "7z", password: "geheim", hideNames: true }, ([o]) => { assert(o.endsWith(".7z") && sevenZip(["l", "-p", o]).status !== 0, "names visible without password"); }],
   ["extract-archive", ["phase2 & more/Fotos & Dokumente.zip"], {}, ([o]) => { assert(existsSync(join(o, "Urlaub 2026", "sub dir", "data.csv")) && existsSync(join(o, "Urlaub 2026", "notiz ä.txt")), readdirSync(o).join()); }],
   // ---------- Phase 2b: video ----------
-  ["compress-to-size", ["p2b media/Wackel Video (shaky).mp4"], { target: "custom", custom: 0.3 }, ([o]) => { const s = statSync(o).size, p = ffprobe(o); assert(s <= 300_000 && s > 150_000 && p.vcodec === "h264" && near(p.dur, 6, 0.3), `${s} bytes ${JSON.stringify(p)}`); }],
+  ["compress-video", ["p2b media/Wackel Video (shaky).mp4"], { mode: "size", target: "custom", custom: 0.3 }, ([o]) => { const s = statSync(o).size, p = ffprobe(o); assert(s <= 300_000 && s > 150_000 && p.vcodec === "h264" && near(p.dur, 6, 0.3), `${s} bytes ${JSON.stringify(p)}`); }],
   ["split-video", ["video1.mp4"], { mode: "parts", parts: 2, exact: true }, ([o]) => { const fs = readdirSync(o).sort(); assert(fs.length === 2, fs.join()); const d = fs.map((f) => ffprobe(join(o, f)).dur); assert(near(d[0], 2.5, 0.15) && near(d[1], 2.5, 0.15), d.join()); }],
   ["split-video", ["video1.mp4"], { mode: "times", times: "1, 0:03", exact: false }, ([o]) => { const fs = readdirSync(o); assert(fs.length === 3 && fs.every((f) => /video1-part\d{3}\.mp4$/.test(f)), fs.join()); }],
   ["stabilize-video", ["p2b media/Wackel Video (shaky).mp4"], { strength: "medium" }, ([o]) => {
