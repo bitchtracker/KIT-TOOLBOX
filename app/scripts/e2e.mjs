@@ -105,7 +105,9 @@ const cases = [
   ["crop-images", ["logo-alpha.png"], { aspect: "16:9" }, ([o]) => { const e = exifInfo(o); assert(e.w === 800 && e.h === 450, JSON.stringify(e)); }],
   ["rotate-images", ["logo-alpha.png"], { rot: "cw" }, ([o]) => { const e = exifInfo(o); assert(e.w === 600 && e.h === 800, JSON.stringify(e)); }],
   ["remove-metadata", ["photo-rotated.jpg"], {}, ([o]) => { const e = exifInfo(o); assert(!e.gps && !e.make && e.orient === 6 && e.w === 1600, JSON.stringify(e)); }],
-  ["remove-metadata", ["photo.heic"], {}, ([o]) => { assert(o.endsWith(".jpg"), o); }],
+  // Bulk Remove Metadata (ExifTool): HEIC stays HEIC (no re-encoding); the file has no metadata, so it is copied
+  ["remove-metadata", ["photo.heic"], {}, ([o], job) => { assert(o.endsWith(".heic") && job.files[0].outcome === "ok", o); }],
+  ["remove-metadata", ["photo-rotated.jpg"], { preset: "all" }, ([o], job) => { const e = exifInfo(o); assert(!e.gps && !e.make && e.orient === 6 && e.w === 1600 && job.files[0].outcome === "ok", JSON.stringify(e)); }],
   ["images-to-gif", ["photo-rotated.jpg", "pic.webp", "logo-alpha.png"], { delay: 0.3, width: "320" }, ([o]) => { const p = ffprobe(o); assert(p.vcodec === "gif" && p.w === 320, JSON.stringify(p)); }],
   ["extract-text-images", ["text.png"], {}, ([o], job) => { const t = readFileSync(o, "utf8"); assert(/Hello Kit OCR/i.test(t) && job.texts.length === 1, t); }],
   // ---------- pdf ----------

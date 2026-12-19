@@ -73,5 +73,8 @@ export const paths: Record<string, string> = {
   globe: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M3 12h18M12 3q4 4 4 9t-4 9q-4-4-4-9t4-9",
   type: "M4 7V5h16v2M9 19h6M12 5v14",
   words: "M4 6h16M4 10h16M4 14h10M4 18h7",
+  pause: "M7 4h3v16H7zM14 4h3v16h-3z",
+  songid: "M9 17V6l9-2v11M9 17a2.5 2.5 0 1 1-2.5-2.5H9m9 .5a2.5 2.5 0 1 1-2.5-2.5H18M2 9q1.5 3 0 6M22 9q-1.5 3 0 6",
+  reset: "M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5",
   aa: "M3 18 8 6l5 12M5 14h6M15 14a3 3 0 1 0 6 0v4m0-4a3 3 0 1 0-6 0",
 };

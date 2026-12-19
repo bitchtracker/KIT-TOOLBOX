@@ -31,8 +31,8 @@ Workflow inspiration (do NOT copy branding, logo, copy or exact layout): "Toolbo
 
 ## Tool list (use these real names in the browser; descriptions one line each)
 Video: Compress Video, Convert Video, Trim Video, Resize Video, Crop & Rotate Video, Merge Videos, Mute Video, Reverse Video, Change Speed, Video to GIF, Extract Audio, Extract Frames, Media Info, Replace Audio, Burn In Subtitles, Watermark Video, Record Screen, Download Video
-Audio: Convert Audio, Trim Audio, Merge Audio, Clean Up Audio, Normalize Volume, Change Volume, Change Audio Speed, Record Audio
-Images: Compress Images, Convert Images, Resize Images, Crop Images, Rotate Images, Remove Metadata, Images to GIF, Extract Text (OCR), Watermark Images, Redact Image, Annotate Screenshot, Beautify Screenshot, Screenshot, Color Picker
+Audio: Convert Audio, Trim Audio, Merge Audio, Clean Up Audio, Normalize Volume, Change Volume, Change Audio Speed, Record Audio, Song Identifier (online, added later)
+Images: Compress Images, Convert Images, Resize Images, Crop Images, Rotate Images, Bulk Remove Metadata, Images to GIF, Extract Text (OCR), Watermark Images, Redact Image, Annotate Screenshot, Beautify Screenshot, Screenshot, Color Picker
 PDF: Merge PDFs, Split PDF, Compress PDF, Rotate PDF, Delete Pages, Extract Pages, Organize PDF, Crop PDF, Add Password, Remove Password, Watermark PDF, Page Numbers, Images to PDF, PDF to Images, Extract Text from PDF, Sign PDF, Fill & Flatten Forms, Redact PDF
 Documents: Word to PDF, PowerPoint to PDF, Excel to PDF, Convert Documents, Markdown to PDF, Web Page to PDF, Word Counter, Case Converter
 Files: Batch Rename, Find Duplicates, Zip & Unzip, Organize Downloads, QR Code, Hash Files

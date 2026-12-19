@@ -1,6 +1,8 @@
 // Unit tests: markup pixel helpers (blur, background detection, arrow geometry) and the ExifTool view logic.
 // Run: node scripts/unit/changes.test.ts
 import { arrowGeometry, blurSigma, detectBackground, gaussianBlurRect, toHex } from "../../src/lib/markup.ts";
+import { boxCenter, fmtDeg, handleAt, hitRotatedBox, HANDLE_R, normDeg, pinnedShift, pointerAngle, ROT_GAP, rotateFromDrag, rotatedCorners, selectionOverlay, toImage, toLocal, type Pt } from "../../src/lib/markup.ts";
+import { anchorOf, anchorShift, clampFont, fmtSize, FONT_MAX, FONT_MIN, isResizeId, RESIZE_R, resizeCursor, resizeFromDrag } from "../../src/lib/markup.ts";
 import * as M from "../../src/lib/exiftoolview.ts";
 import { fractionsFor, placeWatermark } from "../../src/lib/watermark.ts";
 
@@ -76,6 +78,135 @@ function canvasWithText(W: number, H: number, bg: number[], fg: number[]) {
   ok(d.head[0][0] === -50 && d.head[0][1] === -50 && d.shaftEnd[0] > -50 && d.shaftEnd[1] > -50, "arrow points the right way when dragged up-left");
   const short = arrowGeometry(0, 0, 10, 0, 10);
   ok(short.head[1][0] >= 0 - 1e-9, "head of a very short arrow is scaled down to fit");
+}
+
+// ---------- text rotation geometry ----------
+{
+  const near = (a: number, b: number, e = 1e-6) => Math.abs(a - b) <= e;
+  const nearPt = (p: Pt, q: Pt, e = 1e-6) => near(p[0], q[0], e) && near(p[1], q[1], e);
+  ok(normDeg(0) === 0 && normDeg(360) === 0 && normDeg(-45) === 315 && normDeg(725) === 5 && normDeg(-360) === 0 && near(normDeg(359.95), 359.95), "normDeg wraps into [0, 360)");
+  ok(fmtDeg(45) === "45" && fmtDeg(-90) === "270" && fmtDeg(12.345) === "12.3" && fmtDeg(359.97) === "0" && fmtDeg(200.04) === "200", "fmtDeg: one decimal, normalised");
+  const c: Pt = [100, 50];
+  // clockwise on screen (y down): a point right of the centre goes below it at +90°
+  ok(nearPt(toImage([110, 50], c, 90), [100, 60]), "toImage +90° turns right → down (clockwise on screen)");
+  ok(nearPt(toImage([110, 50], c, 180), [90, 50]) && nearPt(toImage([110, 50], c, 0), [110, 50]), "toImage 180° / 0°");
+  for (const deg of [0, 30, 45, 135, 200, 271.5, 359.9]) {
+    const p: Pt = [137.3, -12.8];
+    ok(nearPt(toLocal(toImage(p, c, deg), c, deg), p, 1e-9), `toLocal inverts toImage at ${deg}°`);
+  }
+  const box = { x: 40, y: 20, w: 120, h: 60 }; // centre (100, 50)
+  ok(nearPt(boxCenter(box), [100, 50]), "boxCenter");
+  const k0 = rotatedCorners(box, 0);
+  ok(nearPt(k0[0], [40, 20]) && nearPt(k0[2], [160, 80]), "unrotated corners are the box corners");
+  const k90 = rotatedCorners(box, 90);
+  ok(nearPt(k90[0], [130, -10]) && nearPt(k90[1], [130, 110]) && nearPt(k90[2], [70, 110]) && nearPt(k90[3], [70, -10]), "corners at 90° " + JSON.stringify(k90));
+  const k45 = rotatedCorners(box, 45);
+  ok(k45.every((p) => near(Math.hypot(p[0] - 100, p[1] - 50), Math.hypot(60, 30))), "rotated corners keep their distance from the centre");
+  // hit testing in the rotated frame
+  ok(hitRotatedBox([150, 50], box, 0) && !hitRotatedBox([150, 50], box, 90), "point at the right end is inside unrotated, outside at 90°");
+  ok(hitRotatedBox([100, 100], box, 90) && !hitRotatedBox([100, 100], box, 0), "point below the centre is inside at 90° only");
+  ok(hitRotatedBox([100, 50], box, 200) && hitRotatedBox([100, 50], box, 45), "centre is always inside");
+  ok(!hitRotatedBox([162, 50], box, 0) && hitRotatedBox([162, 50], box, 0, 3), "tolerance grows the box");
+  ok(hitRotatedBox(toImage([155, 75], [100, 50], 200), box, 200) && !hitRotatedBox(toImage([165, 75], [100, 50], 200), box, 200), "corner region follows the rotation (200°)");
+  // overlay: handle above the top edge in the text's frame, fixed on-screen size via u
+  const u = 2;
+  const o0 = selectionOverlay(box, 0, u);
+  ok(o0.handles[0].id === "rotate" && o0.handles.filter((h) => h.id === "rotate").length === 1, "overlay has the rotation handle (first)");
+  ok(near(o0.handles[0].x, 100) && near(o0.handles[0].y, 20 - 2 * u - ROT_GAP * u) && near(o0.handles[0].r, HANDLE_R * u), "handle centred above the box " + JSON.stringify(o0.handles[0]));
+  ok(nearPt(o0.stem[0], [100, 20 - 2 * u]) && nearPt(o0.stem[1], [o0.handles[0].x, o0.handles[0].y]), "stem joins the outline's top edge to the handle");
+  ok(nearPt(o0.corners[0], [40 - 2 * u, 20 - 2 * u]), "outline is padded by 2 CSS px");
+  const o90 = selectionOverlay(box, 90, u);
+  ok(near(o90.handles[0].x, 100 + 30 + 2 * u + ROT_GAP * u) && near(o90.handles[0].y, 50), "handle turns with the text (90° → right of it)");
+  const o180 = selectionOverlay(box, 180, 1);
+  ok(near(o180.handles[0].y, 50 + 30 + 2 + ROT_GAP), "handle below at 180°");
+  // handle would leave the image at the top: it moves below the box
+  const top = selectionOverlay({ x: 10, y: 5, w: 100, h: 30 }, 0, 1, 500, 300);
+  ok(top.handles[0].y > 35 && near(top.handles[0].x, 60) && top.stem[0][1] > 35, "handle flips below when there is no room above");
+  ok(handleAt(o0, [o0.handles[0].x + HANDLE_R * u + 3 * u, o0.handles[0].y], u) === "rotate" && handleAt(o0, [100, 50], u) === null && handleAt(o0, [o0.handles[0].x + HANDLE_R * u + 6 * u, o0.handles[0].y], u) === null, "handleAt: handle radius plus a little slack only");
+  // angle from the pointer: relative to the grab point (no jump), continuous over 360°, no snapping
+  ok(near(pointerAngle(c, [110, 50]), 0) && near(pointerAngle(c, [100, 60]), 90) && near(Math.abs(pointerAngle(c, [90, 50])), 180), "pointerAngle");
+  const grab: Pt = [100, 10]; // the handle above the centre
+  ok(rotateFromDrag(0, c, grab, grab) === 0 && near(rotateFromDrag(33.3, c, grab, grab), 33.3), "grabbing doesn't change the angle");
+  ok(near(rotateFromDrag(0, c, grab, [140, 10]), 45), "dragging up-right of the centre → 45°");
+  ok(near(rotateFromDrag(0, c, grab, toImage(grab, c, 200)), 200), "dragging around to 200°");
+  ok(near(rotateFromDrag(10, c, [101, 10], [99, 10]), normDeg(10 - 2 * (Math.atan2(1, 40) * 180) / Math.PI)), "crossing the top: small change, no wrap jump");
+  ok(near(rotateFromDrag(350, c, grab, toImage(grab, c, 25)), 15), "wraps past 360 continuously");
+  ok(near(rotateFromDrag(0, c, grab, toImage(grab, c, 17.37)), 17.37, 1e-9), "no snapping: arbitrary angles stay exact");
+  // edit keeps the rotated top-left corner where it was
+  const nb = { x: 40, y: 20, w: 200, h: 60 };
+  ok(nearPt(pinnedShift(box, nb, 0), [0, 0]), "pinnedShift: unrotated text doesn't move");
+  for (const deg of [30, 90, 200]) {
+    const [dx, dy] = pinnedShift(box, nb, deg);
+    const moved = { x: nb.x + dx, y: nb.y + dy, w: nb.w, h: nb.h };
+    ok(nearPt(rotatedCorners(moved, deg)[0], rotatedCorners(box, deg)[0]), `pinnedShift keeps the rotated top-left at ${deg}°`);
+  }
+}
+
+// ---------- text resizing geometry ----------
+{
+  const near = (a: number, b: number, e = 1e-6) => Math.abs(a - b) < e;
+  const nearPt = (p: Pt, q: Pt, e = 1e-6) => near(p[0], q[0], e) && near(p[1], q[1], e);
+  // model of textBox(): the box scales with the font size (like the real measureText box), anchored at x1/y1
+  const tbox = (x1: number, y1: number, size: number) => { const pad = size / 7; return { x: x1 - pad, y: y1 - pad, w: size * 5 + 2 * pad, h: size * 1.2 + pad }; };
+  // overlay: rotate handle first, then corners always; edge handles only on long enough sides (in CSS px)
+  const u = 2;
+  const o = selectionOverlay({ x: 40, y: 20, w: 120, h: 60 }, 0, u);
+  const ids = o.handles.map((h) => h.id);
+  ok(ids[0] === "rotate" && ["nw", "ne", "se", "sw", "n", "s"].every((i) => ids.includes(i)) && !ids.includes("e") && !ids.includes("w"), "resize handles: corners + n/s on a 64×34 CSS px outline " + JSON.stringify(ids));
+  const pad = 2 * u, nw = o.handles.find((h) => h.id === "nw")!, se = o.handles.find((h) => h.id === "se")!, n = o.handles.find((h) => h.id === "n")!;
+  ok(near(nw.x, 40 - pad) && near(nw.y, 20 - pad) && near(se.x, 160 + pad) && near(se.y, 80 + pad) && near(n.x, 100) && near(n.r, RESIZE_R * u), "handles sit on the padded outline, sized in CSS px");
+  ok(selectionOverlay({ x: 0, y: 0, w: 200, h: 100 }, 0, 1).handles.length === 9, "all 8 resize handles on a large box");
+  ok(selectionOverlay({ x: 0, y: 0, w: 20, h: 10 }, 0, 1).handles.length === 5, "tiny box: rotate + 4 corners only");
+  const o30 = selectionOverlay({ x: 40, y: 20, w: 120, h: 60 }, 30, u);
+  const se30 = o30.handles.find((h) => h.id === "se")!;
+  ok(nearPt([se30.x, se30.y], toImage([160 + pad, 80 + pad], [100, 50], 30)), "resize handles turn with the text");
+  ok(handleAt(o, [se.x + RESIZE_R * u + 3 * u, se.y], u) === "se" && handleAt(o, [100, 50], u) === null, "handleAt finds resize handles");
+  ok(isResizeId("se") && isResizeId("n") && !isResizeId("rotate") && !isResizeId(null), "isResizeId");
+  ok(JSON.stringify(anchorOf("se")) === "[0,0]" && JSON.stringify(anchorOf("nw")) === "[1,1]" && JSON.stringify(anchorOf("e")) === "[0,0.5]" && JSON.stringify(anchorOf("n")) === "[0.5,1]", "anchor = opposite corner / edge");
+  // limits
+  ok(clampFont(3) === FONT_MIN && clampFont(5000) === FONT_MAX && clampFont(24.04) === 24 && clampFont(NaN) === null && clampFont(Infinity) === null, "font size clamped and rounded");
+  ok(fmtSize(24) === "24" && fmtSize(36.25) === "36.3", "fmtSize");
+  // drag maths in the rotated frame: corner handle, anchor (opposite corner) stays fixed on the image
+  for (const deg of [0, 30, 135, 270]) {
+    const size0 = 40, x1 = 300, y1 = 200;
+    const b0 = tbox(x1, y1, size0), c0 = boxCenter(b0);
+    const grabL: Pt = [b0.x + b0.w, b0.y + b0.h]; // se corner, local frame
+    const grab = toImage(grabL, c0, deg);
+    ok(resizeFromDrag(b0, deg, "se", size0, grab, grab) === size0, `grabbing doesn't change the size (${deg}°)`);
+    // pointer 1.5× as far from the anchor along the diagonal → 1.5× font size
+    const nowL: Pt = [b0.x + b0.w * 1.5, b0.y + b0.h * 1.5];
+    const s15 = resizeFromDrag(b0, deg, "se", size0, grab, toImage(nowL, c0, deg));
+    ok(near(s15, 60, 0.051), `corner drag ×1.5 → 60 px at ${deg}° (got ${s15})`);
+    // the same pointer in UNROTATED image space would be wrong unless deg = 0: proves the local-frame maths
+    if (deg) ok(!near(resizeFromDrag(b0, deg, "se", size0, grab, nowL), 60, 1), `pointer is mapped into the rotated frame (${deg}°)`);
+    // shrink: halfway towards the anchor
+    const s05 = resizeFromDrag(b0, deg, "se", size0, grab, toImage([b0.x + b0.w * 0.5, b0.y + b0.h * 0.5], c0, deg));
+    ok(near(s05, 20, 0.051), `corner drag ×0.5 → 20 px at ${deg}°`);
+    // anchor stays: the rotated top-left corner of the new box (at the shifted x1/y1) is where it was
+    const b1 = tbox(x1, y1, s15);
+    const [dx, dy] = anchorShift(b0, b1, deg, ...anchorOf("se"));
+    const moved = tbox(x1 + dx, y1 + dy, s15);
+    ok(nearPt(rotatedCorners(moved, deg)[0], rotatedCorners(b0, deg)[0], 1e-6), `se drag keeps the nw corner fixed at ${deg}°`);
+    // nw handle keeps the se corner; numeric (centre) keeps the centre
+    const [ex, ey] = anchorShift(b0, b1, deg, ...anchorOf("nw"));
+    ok(nearPt(rotatedCorners(tbox(x1 + ex, y1 + ey, s15), deg)[2], rotatedCorners(b0, deg)[2], 1e-6), `nw drag keeps the se corner fixed at ${deg}°`);
+    const [cx, cy] = anchorShift(b0, b1, deg, 0.5, 0.5);
+    ok(nearPt(boxCenter(tbox(x1 + cx, y1 + cy, s15)), c0, 1e-6), `centre anchor keeps the centre at ${deg}°`);
+    // edge handle: only the movement along its axis counts (no stretching across)
+    const eGrab = toImage([b0.x + b0.w, b0.y + b0.h / 2], c0, deg);
+    ok(near(resizeFromDrag(b0, deg, "e", size0, eGrab, toImage([b0.x + b0.w, b0.y + b0.h * 3], c0, deg)), size0, 0.051), `e handle ignores sideways movement (${deg}°)`);
+    ok(near(resizeFromDrag(b0, deg, "e", size0, eGrab, toImage([b0.x + b0.w * 2, b0.y + b0.h / 2], c0, deg)), 80, 0.051), `e handle ×2 (${deg}°)`);
+    // limits: crossing over the anchor stops at the minimum, huge drags at the maximum
+    ok(resizeFromDrag(b0, deg, "se", size0, grab, toImage([b0.x - 50, b0.y - 50], c0, deg)) === FONT_MIN, `crossing the anchor → FONT_MIN (${deg}°)`);
+    ok(resizeFromDrag(b0, deg, "se", size0, grab, toImage([b0.x + b0.w * 100, b0.y + b0.h * 100], c0, deg)) === FONT_MAX, `huge drag → FONT_MAX (${deg}°)`);
+  }
+  // grabbing off-centre of the handle: relative, the corner follows without a jump
+  const b0 = tbox(0, 0, 30);
+  const off: Pt = [b0.x + b0.w + 3, b0.y + b0.h + 2];
+  ok(resizeFromDrag(b0, 0, "se", 30, off, off) === 30, "off-centre grab: no jump");
+  // cursors: compass direction + rotation, snapped to the 4 double arrows
+  ok(resizeCursor("e", 0) === "ew-resize" && resizeCursor("w", 0) === "ew-resize" && resizeCursor("n", 0) === "ns-resize" && resizeCursor("se", 0) === "nwse-resize" && resizeCursor("ne", 0) === "nesw-resize", "cursors unrotated");
+  ok(resizeCursor("e", 90) === "ns-resize" && resizeCursor("se", 45) === "ns-resize" && resizeCursor("e", 30) === "nwse-resize" && resizeCursor("se", 90) === "nesw-resize" && resizeCursor("n", 200) === "ns-resize", "cursors follow the rotation");
 }
 
 // ---------- watermark placement ----------

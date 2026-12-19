@@ -31,6 +31,20 @@
       </div>
       {#if o.help}<small>{o.help}</small>{/if}
     </div>
+  {:else if o.type === "cards"}
+    <div class="opt stack-s">
+      <span>{o.label}</span>
+      <div class="cards" role="radiogroup" aria-label={o.label}>
+        {#each o.choices as c}
+          <button role="radio" aria-checked={values[o.key] === c.value} class="card" class:on={values[o.key] === c.value}
+            data-choice={c.value} onclick={() => (values[o.key] = c.value)}>
+            <span class="dot" aria-hidden="true"></span>
+            <span class="txt"><b>{c.label}</b>{#if c.desc}<small>{c.desc}</small>{/if}</span>
+          </button>
+        {/each}
+      </div>
+      {#if o.help}<small>{o.help}</small>{/if}
+    </div>
   {:else if o.type === "select"}
     <label class="opt">
       {o.label}
@@ -108,5 +122,58 @@
   }
   .seg button {
     min-width: fit-content;
+  }
+  .cards {
+    display: grid;
+    gap: var(--s);
+  }
+  .card {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--m);
+    width: 100%;
+    height: auto;
+    padding: var(--m);
+    text-align: left;
+    white-space: normal;
+    background: var(--base);
+    border: 1px solid var(--edge);
+    border-radius: var(--r);
+    color: var(--ink);
+  }
+  .card:hover {
+    background: var(--hover);
+  }
+  .card.on {
+    border-color: var(--accent);
+    background: var(--active);
+  }
+  .card .dot {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    margin-top: 2px;
+    border-radius: 50%;
+    border: 1.5px solid var(--quiet);
+  }
+  .card.on .dot {
+    border-color: var(--accent);
+    background: radial-gradient(circle, var(--accent) 0 3.5px, transparent 4px);
+  }
+  .card .txt {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  .card b {
+    font-weight: 600;
+    color: var(--heading);
+  }
+  .card.on b {
+    color: var(--accent);
+  }
+  .card small {
+    color: var(--muted);
+    line-height: 1.4;
   }
 </style>

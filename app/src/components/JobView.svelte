@@ -12,9 +12,11 @@
   const pct = $derived(Math.round(job.progress * 100));
   const saved = $derived(job.inBytes > 0 && job.outBytes > 0 && job.outBytes < job.inBytes ? job.inBytes - job.outBytes : 0);
   const failed = $derived(job.files.filter((f) => f.status === "failed"));
+  const partial = $derived(job.files.filter((f) => f.status === "done" && f.outcome === "partial"));
+  const problems = $derived(failed.length + partial.length);
   const heading = $derived(
     running ? `${job.toolName}…`
-    : job.status === "done" ? (failed.length ? `Finished with ${failed.length} problem${failed.length > 1 ? "s" : ""}` : "Finished")
+    : job.status === "done" ? (problems ? `Finished with ${problems} problem${problems > 1 ? "s" : ""}` : "Finished")
     : job.status === "cancelled" ? "Cancelled" : "Something went wrong",
   );
 
@@ -49,18 +51,36 @@
       {/if}
     </div>
 
-    {#if job.files.length && (running || failed.length || job.files.length > 1)}
+    {#if job.report && !running}
+      <div class="panel report" id="job-report">
+        <div class="stats">
+          {#each job.report.stats as s}
+            <div class="stat {s.tone ?? ''}"><b>{s.value}</b><small>{s.label}</small></div>
+          {/each}
+        </div>
+        {#each job.report.sections as sec}
+          <div class="sec-block {sec.tone ?? ''}">
+            <h3>{sec.title}{#if sec.items.length > 1}<small>&ensp;{sec.items.length}</small>{/if}</h3>
+            <ul>{#each sec.items as it}<li>{it}</li>{/each}</ul>
+          </div>
+        {/each}
+      </div>
+    {/if}
+
+    {#if job.files.length && (running || failed.length || job.files.length > 1 || job.files.some((f) => f.detail))}
       <div>
         {#each job.files as f}
           <div class="line">
-            <Icon name={f.status === "failed" ? "alert" : f.status === "done" ? "check" : "file"} />
-            <div class="grow cut">
+            <span class="ficon" class:warn={f.outcome === "partial"} class:bad={f.status === "failed"}><Icon name={f.status === "failed" || f.outcome === "partial" ? "alert" : f.status === "done" ? "check" : "file"} /></span>
+            <div class="grow cut" data-file={f.name} data-state={f.status === "done" ? (f.outcome ?? "ok") : f.status}>
               {f.name}
+              {#if f.detail}<small class="block detail" class:warnText={f.outcome === "partial"}>{f.outcome === "partial" ? "Partially successful · " : ""}{f.detail}</small>{/if}
               {#if f.status === "running" || (running && f.status === "queued")}<progress max="100" value={Math.round(f.progress * 100)}></progress>{/if}
               {#if f.error}<small class="error block">{f.error}</small>{/if}
             </div>
             <small>{f.size ? fmtBytes(f.size) : ""}</small>
-            {#if running}<small class="pctcell">{f.status === "running" ? `${Math.round(f.progress * 100)}%` : f.status === "done" ? "Done" : f.status === "queued" ? "Waiting" : ""}</small>{/if}
+            {#if running}<small class="pctcell">{f.status === "running" ? `${Math.round(f.progress * 100)}%` : f.status === "done" ? "Done" : f.status === "queued" ? "Waiting" : ""}</small>
+            {:else if f.status === "cancelled"}<small class="pctcell">Cancelled</small>{/if}
           </div>
         {/each}
       </div>
@@ -91,7 +111,7 @@
   </div>
 </div>
 <footer>
-  <div class="flex grow"><Icon name="folder" /><span class="cut" title={job.outDir}>{job.outDir}</span></div>
+  <div class="flex grow">{#if job.outDir}<Icon name="folder" /><span class="cut" title={job.outDir}>{job.outDir}</span>{/if}</div>
   <div class="flex">
     {#if running}
       <button class="outline" onclick={() => cancelJob(job.id)}>Cancel</button>
@@ -119,6 +139,72 @@
   }
   .sec {
     margin: var(--s) 0;
+  }
+  .ficon {
+    display: inline-flex;
+  }
+  .ficon.warn,
+  .warnText {
+    color: var(--sand);
+  }
+  .ficon.bad {
+    color: var(--rose);
+  }
+  .detail {
+    white-space: normal;
+    margin-top: 2px;
+  }
+  .report {
+    display: grid;
+    gap: var(--l);
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+    gap: var(--s);
+  }
+  .stat {
+    display: grid;
+    gap: 2px;
+    padding: var(--s) var(--m);
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    background: var(--base);
+  }
+  .stat b {
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--heading);
+  }
+  .stat.ok b {
+    color: var(--mint);
+  }
+  .stat.warn b {
+    color: var(--sand);
+  }
+  .stat.bad b {
+    color: var(--rose);
+  }
+  .sec-block h3 {
+    margin: 0 0 var(--xs);
+    font-size: var(--sm);
+    font-weight: 600;
+    color: var(--heading);
+  }
+  .sec-block.warn h3 {
+    color: var(--sand);
+  }
+  .sec-block.bad h3 {
+    color: var(--rose);
+  }
+  .sec-block ul {
+    margin: 0;
+    padding-left: var(--l);
+    max-height: 180px;
+    overflow: auto;
+    font-size: var(--sm);
+    color: var(--muted);
+    overflow-wrap: anywhere;
   }
   .pctcell {
     width: 64px;

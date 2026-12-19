@@ -201,13 +201,47 @@ const tests2 = {
     await open("annotate-image");
     await drop([join(FIX, "text.png")]);
     await waitFor(`!!document.querySelector(".ttool canvas")`);
-    const m = await ev(`(() => { const seg = document.querySelector(".seg.tools"); const bs = [...seg.querySelectorAll("button")]; const sr = seg.getBoundingClientRect(); const last = bs.at(-1).getBoundingClientRect(); const first = bs[0].getBoundingClientRect();
+    // The right end of the selection box: the last button's end padding was pulled back from 22px to 14px
+    // (-8 CSS px ≈ 2.1 mm at 96 DPI, in the requested 7–11 px / 2–3 mm range; CSS px scale with Windows DPI).
+    const measure = (menu) => ev(`(() => { const seg = document.querySelector(".seg.tools"); const bs = [...seg.querySelectorAll("button")]; const sr = seg.getBoundingClientRect(); const lastEl = bs.at(-1); const last = lastEl.getBoundingClientRect(); const first = bs[0].getBoundingClientRect();
       const hit = document.elementFromPoint(sr.right - 6, last.top + last.height / 2);
-      return { segRight: sr.right, lastRight: last.right, lastW: last.width, firstW: first.width, segLeft: sr.left, firstLeft: first.left, hit: hit === bs.at(-1), dpr: devicePixelRatio, pad: getComputedStyle(bs.at(-1)).paddingRight }; })()`);
-    assert(m.hit, "the area near the right edge isn't part of the last button (visible box ≠ clickable area)");
-    assert(Math.abs(m.segRight - m.lastRight - 3) < 1.5, "last button doesn't reach the box edge: " + J(m));
-    assert(m.pad === "22px", "right padding " + m.pad);
-    assert(Math.abs(m.firstLeft - m.segLeft - 3) < 1.5, "left edge changed");
+      // clickable area right into the bottom-right corner of the padded end (visible box = clickable area)
+      const corner = document.elementFromPoint(last.right - 2, last.bottom - 6);
+      // the right edge the bar would have with the previous 22px end padding, measured live in the same layout
+      lastEl.style.paddingRight = "22px"; const prev = seg.getBoundingClientRect(); const oldRight = prev.right, oldLeft = prev.left; lastEl.style.paddingRight = "";
+      const range = document.createRange(); range.selectNodeContents(lastEl); const text = range.getBoundingClientRect();
+      return { menu: ${JSON.stringify(menu)}, segRight: sr.right, oldRight, oldLeft, segLeft: sr.left, segW: sr.width, segH: sr.height, oldW: prev.width, lastRight: last.right, lastW: last.width, firstW: first.width, firstLeft: first.left, hit: hit === bs.at(-1), corner: corner === lastEl, dpr: devicePixelRatio, pad: getComputedStyle(lastEl).paddingRight, padL: getComputedStyle(lastEl).paddingLeft, labels: bs.map((b) => b.textContent.trim()), lastTitle: lastEl.title, hasRedact: !!seg.querySelector('[data-tool="redact"]'), blank: bs.filter((b) => !b.textContent.trim()).length, clipped: bs.filter((b) => b.scrollWidth > b.clientWidth).map((b) => b.textContent.trim()), textInside: text.left >= last.left && text.right <= last.right, textGap: last.right - text.right, active: seg.querySelector("button.on")?.textContent.trim() ?? "" }; })()`);
+    const annotate = await measure("annotate");
+    assert(annotate.labels.includes("Censor") && !annotate.labels.some((l) => /match background/i.test(l)), "annotate menu should show Censor, not Match background: " + J(annotate.labels));
+    assert(/censor/i.test(annotate.lastTitle) && !/match background/i.test(annotate.lastTitle), "Censor tooltip: " + J(annotate.lastTitle));
+    // the "Black box" option is gone; the menu has exactly the remaining tools (no empty button, gap or separator left behind)
+    assert(!annotate.labels.some((l) => /black box/i.test(l)) && !annotate.hasRedact, "annotate menu still offers Black box: " + J(annotate.labels));
+    assert(J(annotate.labels) === J(["Arrow", "Box", "Circle", "Line", "Pen", "Highlight", "Text", "Steps", "Pixelate", "Blur", "Censor"]), "annotate menu options: " + J(annotate.labels));
+    assert(annotate.blank === 0, "empty button in the annotate menu");
+    assert(annotate.hit && annotate.corner, "the area near the right edge isn't part of the last button (visible box ≠ clickable area): " + J(annotate));
+    assert(Math.abs(annotate.segRight - annotate.lastRight - 3) < 1.5, "last button doesn't reach the box edge: " + J(annotate));
+    assert(annotate.pad === "14px", "right padding " + annotate.pad);
+    assert(annotate.padL === "12px", "left padding of the last button changed: " + annotate.padL);
+    // right edge pulled in by 7–11 CSS px compared with the old 22px end padding, measured in the same layout
+    const shrink = annotate.oldRight - annotate.segRight;
+    assert(shrink >= 7 && shrink <= 11, "right edge moved by " + shrink + " CSS px (expected 7–11): " + J({ old: annotate.oldRight, now: annotate.segRight, dpr: annotate.dpr }));
+    // nothing else moved: left edge, height and the other buttons stay where they were
+    assert(Math.abs(annotate.oldLeft - annotate.segLeft) < 0.01 && Math.abs(annotate.segH - 36) < 0.01, "bar position/height changed: " + J({ oldLeft: annotate.oldLeft, segLeft: annotate.segLeft, segH: annotate.segH }));
+    assert(Math.abs(annotate.oldW - annotate.segW - shrink) < 0.01, "bar width change doesn't match the padding reduction: " + J({ segW: annotate.segW, oldW: annotate.oldW, shrink }));
+    assert(Math.abs(annotate.firstLeft - annotate.segLeft - 3) < 1.5, "left edge changed");
+    // the label is not clipped and keeps clear of the right edge (14px end padding > the shared 12px, never cramped)
+    assert(annotate.clipped.length === 0, "clipped button label in the annotate menu: " + J(annotate.clipped));
+    assert(annotate.textInside && annotate.textGap >= 13.5, "last label too close to / outside the button's right edge: " + J({ gap: annotate.textGap, pad: annotate.pad, textInside: annotate.textInside }));
+    // the other menu length: Redact has 3 tools, last is Blur, same end padding and no clipping
+    await open("redact-image");
+    await drop([join(FIX, "text.png")]);
+    await waitFor(`!!document.querySelector(".ttool canvas")`);
+    const redact = await measure("redact");
+    assert(J(redact.labels) === J(["Censor", "Pixelate", "Blur"]), "redact menu options changed: " + J(redact.labels));
+    assert(redact.pad === "14px", "redact right padding " + redact.pad);
+    assert(redact.hit && redact.corner, "redact: the area near the right edge isn't part of the last button: " + J(redact));
+    assert(Math.abs(redact.segRight - redact.lastRight - 3) < 1.5 && Math.abs(redact.segRight - redact.oldRight + 8) < 1.01, "redact right edge: " + J({ now: redact.segRight, old: redact.oldRight }));
+    assert(redact.clipped.length === 0 && redact.textInside, "redact label clipped or outside its button: " + J({ clipped: redact.clipped, gap: redact.textGap }));
   },
 
   async "annotate: arrow, movable text, undo, export"() {
@@ -276,7 +310,479 @@ print(json.dumps(dict(old=cnt(90,90,250,80,red), new=cnt(590,390,250,80,red), se
     assert(chk.old < 5 && chk.new > 50 && chk.sel === 0, "export doesn't match the editor: " + J(chk));
   },
 
-  async "redact: real blur + match background, burned into the export"() {
+  async "annotate: text rotation (handle, angle input, reset, move, edit, delete, undo, export)"() {
+    await open("annotate-image");
+    const blank = join(WORK, "rotate canvas.png");
+    py(`from PIL import Image\nImage.new("RGB",(1000,600),(255,255,255)).save(r"${blank}")`);
+    await drop([blank]);
+    await waitFor(`!!document.querySelector(".ttool canvas") && document.querySelector(".ttool canvas").width === 1000`);
+    await click('[data-tool="text"]');
+    await ev(`document.querySelector(".ttool canvas").scrollIntoView({ block: "nearest" })`);
+    await sleep(150);
+    const cr = await rect(".ttool canvas");
+    const sx = cr.w / 1000; // CSS px per image px
+    const scr = ([x, y]) => [cr.x + x * sx, cr.y + y * sx];
+    await clickAt(...scr([350, 260]));
+    await waitFor(`!!document.getElementById("mk-text")`);
+    await setVal("#mk-text", "ROTATE ME");
+    await ev(`document.getElementById("mk-text").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`);
+    await sleep(150);
+    const textWidth = Number(await ev(`document.querySelector('.ttool input[type="range"]').value`)); // the text's size setting
+    // the editor's shapes are internal: compute the expected geometry for an equal probe shape with the same
+    // pure functions the editor uses (textBox, selectionOverlay), and check the result on the canvas pixels
+    const geo = (rot, x1, y1) => ev(`(async () => { const I = window.__kit.imaging, M = await import("/src/lib/markup.ts"); const c = document.querySelector(".ttool canvas");
+      const s = { kind: "text", x1: ${x1}, y1: ${y1}, x2: ${x1}, y2: ${y1}, color: "#ff3b30", width: ${textWidth}, text: "ROTATE ME", rot: ${rot} };
+      const b = I.textBox(s); const u = c.width / c.getBoundingClientRect().width; const o = M.selectionOverlay(b, ${rot}, u, c.width, c.height);
+      return { box: b, center: M.boxCenter(b), handle: [o.handles[0].x, o.handles[0].y], r: o.handles[0].r, corners: o.corners, u }; })()`);
+    const redCount = (x0, y0, w, h) => ev(`(() => { const c = document.querySelector(".ttool canvas"); const d = c.getContext("2d").getImageData(${x0}, ${y0}, ${w}, ${h}).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200 && d[i+1] < 90 && d[i+2] < 90) n++; return n; })()`);
+    // red-pixel principal axis angle (degrees, 0 = horizontal, clockwise) + centroid on the editor canvas
+    const axis = () => ev(`(() => { const c = document.querySelector(".ttool canvas"); const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0, sx = 0, sy = 0; const pts = [];
+      for (let y = 0; y < c.height; y += 2) for (let x = 0; x < c.width; x += 2) { const i = (y * c.width + x) * 4; if (d[i] > 200 && d[i+1] < 90 && d[i+2] < 90) { pts.push(x, y); sx += x; sy += y; n++; } }
+      if (!n) return null; const mx = sx / n, my = sy / n; let a = 0, b = 0, cc = 0; for (let k = 0; k < pts.length; k += 2) { const dx = pts[k] - mx, dy = pts[k+1] - my; a += dx * dx; b += dx * dy; cc += dy * dy; }
+      return { n, cx: mx, cy: my, ang: (Math.atan2(2 * b, a - cc) / 2) * 180 / Math.PI }; })()`);
+    const angleVal = () => ev(`document.getElementById("mk-rot")?.value ?? null`);
+    const g0 = await geo(0, 350, 260);
+    const a0 = await axis();
+    assert(a0 && Math.abs(a0.ang) < 3, "text not horizontal at start: " + J(a0));
+    // selected after placing: the angle field shows 0 and the rotation handle is drawn above the box
+    assert((await angleVal()) === "0", "angle field: " + (await angleVal()));
+    assert(await ev(`document.getElementById("mk-rot-reset").disabled`), "reset should be disabled at 0°");
+    const handlePx = await ev(`(() => { const c = document.querySelector(".ttool canvas"); const d = c.getContext("2d").getImageData(${Math.round(g0.handle[0] - g0.r - 2)}, ${Math.round(g0.handle[1] - g0.r - 2)}, ${Math.round(2 * g0.r + 4)}, ${Math.round(2 * g0.r + 4)}).data; let w = 0, b = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] > 245 && d[i+1] > 245 && d[i+2] > 245) w++; if (d[i+2] > 200 && d[i] < 60 && d[i+1] > 100) b++; } return { w, b }; })()`);
+    assert(handlePx.b > 10, "no rotation handle drawn above the selected text: " + J(handlePx));
+    // hovering the handle shows the grab cursor
+    await mouse("mouseMoved", ...scr(g0.handle), 0);
+    await sleep(80);
+    assert(await ev(`document.querySelector(".ttool canvas").classList.contains("rotatable")`), "no grab cursor over the handle " + J({ g0, cr }));
+    // drag the handle to ~45°: pointer goes from the handle (straight above the centre) to a point 45° clockwise
+    const rot = (p, c, deg) => { const a = deg * Math.PI / 180, dx = p[0] - c[0], dy = p[1] - c[1]; return [c[0] + dx * Math.cos(a) - dy * Math.sin(a), c[1] + dx * Math.sin(a) + dy * Math.cos(a)]; };
+    async function rotateDrag(from, c, deg, steps = 12, readoutCheck = false) {
+      await mouse("mouseMoved", ...scr(from), 0);
+      await mouse("mousePressed", ...scr(from));
+      let readout = null;
+      for (let i = 1; i <= steps; i++) {
+        await mouse("mouseMoved", ...scr(rot(from, c, (deg * i) / steps)));
+        if (readoutCheck && i === Math.round(steps / 2)) readout = await ev(`document.getElementById("mk-rot-readout")?.textContent ?? null`);
+      }
+      await mouse("mouseReleased", ...scr(rot(from, c, deg)), 0);
+      await sleep(150);
+      return readout;
+    }
+    // grab: pressing the handle without moving must not change anything (no jump)
+    await mouse("mouseMoved", ...scr(g0.handle), 0);
+    await mouse("mousePressed", ...scr(g0.handle));
+    await sleep(60);
+    const grabbing = await ev(`document.getElementById("mk-rot-readout")?.textContent ?? null`);
+    await mouse("mouseReleased", ...scr(g0.handle), 0);
+    await sleep(100);
+    assert((await angleVal()) === "0", "grabbing the handle changed the angle: " + (await angleVal()));
+    assert(grabbing === "0°", "angle readout while holding the handle: " + J(grabbing));
+    const readout45 = await rotateDrag(g0.handle, g0.center, 45, 12, true);
+    const v45 = Number(await angleVal());
+    assert(Math.abs(v45 - 45) < 1.5, "handle drag to 45° gave " + v45);
+    const ro = readout45 && Number(readout45.slice(0, -1).replace(",", ".")); // shown in the system's number format
+    assert(readout45 && /^\d+([.,]\d)?°$/.test(readout45) && ro > 15 && ro < 30, "no live angle readout while rotating: " + J(readout45));
+    assert(!(await ev(`!!document.getElementById("mk-rot-readout")`)), "angle readout stays after the drag");
+    const a45 = await axis();
+    assert(Math.abs(a45.ang - v45) < 4, `rendered text angle ${a45.ang.toFixed(1)} ≠ ${v45}`);
+    assert(Math.hypot(a45.cx - g0.center[0], a45.cy - g0.center[1]) < 6, "rotation is not around the text centre: " + J({ a45, c: g0.center }));
+    assert(!(await ev(`document.getElementById("mk-rot-reset").disabled`)), "reset disabled for rotated text");
+    // continue to ~200° in a second gesture (beyond 180°: full-circle, continuous)
+    const g45 = await geo(v45, 350, 260);
+    await rotateDrag(g45.handle, g45.center, 155, 20);
+    const v200 = Number(await angleVal());
+    assert(Math.abs(v200 - 200) < 2, "handle drag to 200° gave " + v200);
+    const a200 = await axis();
+    assert(Math.abs(((a200.ang - (v200 - 180)) + 540) % 180 - 0) < 4 || Math.abs(((a200.ang - (v200 - 180)) + 540) % 180 - 180) < 4, `rendered angle at 200°: ${a200.ang.toFixed(1)}`);
+    assert(Math.hypot(a200.cx - g0.center[0], a200.cy - g0.center[1]) < 6, "centre moved while rotating: " + J(a200));
+    // undo: one entry per drag gesture → back to 45, then 0; redo twice → 200 again
+    const key = (k2) => ev(`window.dispatchEvent(new KeyboardEvent("keydown", { key: ${J(k2)}, ctrlKey: true }))`);
+    await key("z"); await sleep(120);
+    assert(Math.abs(Number(await angleVal()) - v45) < 0.05, "undo after the second drag: " + (await angleVal()));
+    await key("z"); await sleep(120);
+    assert((await angleVal()) === "0", "second undo should restore 0°: " + (await angleVal()));
+    await key("z"); await sleep(120);
+    assert((await redCount(0, 0, 1000, 600)) === 0, "third undo should remove the text (placing was the only earlier entry)");
+    await key("y"); await key("y"); await key("y"); await sleep(150);
+    // undo dropped the selection together with the text: select it again by clicking it
+    const c200 = g0.center;
+    await clickAt(...scr(c200));
+    assert(Math.abs(Number(await angleVal()) - v200) < 0.05, "redo did not restore 200°: " + (await angleVal()));
+    // numeric input: exact value, one history entry per committed change (spaces/commas tolerated)
+    await setVal("#mk-rot", "-30");
+    await sleep(100);
+    assert((await angleVal()) === "330", "numeric -30 should normalise to 330: " + (await angleVal()));
+    const a330 = await axis();
+    assert(Math.abs(a330.ang - -30) < 4, "rendered angle for 330°: " + a330.ang);
+    await setVal("#mk-rot", "12.5");
+    await sleep(100);
+    assert((await angleVal()) === "12.5", "numeric 12.5: " + (await angleVal()));
+    await key("z"); await sleep(120);
+    await clickAt(...scr(c200));
+    assert((await angleVal()) === "330", "undo of a numeric change: " + (await angleVal()));
+    await key("y"); await sleep(120);
+    await clickAt(...scr(c200));
+    assert((await angleVal()) === "12.5", "redo of a numeric change: " + (await angleVal()));
+    // reset to 0°, undoable
+    await click("#mk-rot-reset");
+    await sleep(100);
+    assert((await angleVal()) === "0" && Math.abs((await axis()).ang) < 3, "reset to 0° failed");
+    await key("z"); await sleep(120);
+    await clickAt(...scr(c200));
+    assert((await angleVal()) === "12.5", "undo of reset: " + (await angleVal()));
+    // set a clear angle for the move/edit/export checks
+    await setVal("#mk-rot", "60");
+    await sleep(100);
+    // move the rotated text by dragging a point that's only inside the ROTATED box (outside the unrotated one)
+    const g60 = await geo(60, 350, 260);
+    const alongText = rot([g60.center[0] + g60.box.w * 0.4, g60.center[1]], g60.center, 60); // far end of the text, along its axis
+    const unrotHit = alongText[1] > g60.box.y + g60.box.h || alongText[1] < g60.box.y;
+    assert(unrotHit, "test point should lie outside the unrotated box: " + J({ alongText, box: g60.box }));
+    await click('[data-tool="arrow"]'); // moving works with any tool
+    await drag(...scr(alongText), ...scr([alongText[0] + 200, alongText[1] + 100]), 10);
+    const am = await axis();
+    assert(Math.hypot(am.cx - (g60.center[0] + 200), am.cy - (g60.center[1] + 100)) < 8, "rotated text not moved by dragging it: " + J({ am, from: g60.center }));
+    assert(Math.abs(am.ang - 60) < 4, "rotation lost when moving: " + am.ang);
+    assert((await angleVal()) === "60", "angle after move " + (await angleVal()));
+    // the move is one undo entry
+    await key("z"); await sleep(120);
+    const back = await axis();
+    assert(Math.hypot(back.cx - g60.center[0], back.cy - g60.center[1]) < 8, "undo of the move: " + J(back));
+    await key("y"); await sleep(120);
+    const movedC = [g60.center[0] + 200, g60.center[1] + 100];
+    // a click outside the rotated box (but inside the unrotated one) does not grab the text
+    const offAxis = [movedC[0] - g60.box.w * 0.4, movedC[1] + g60.box.h * 0.45]; // away from the handle
+    const onRotated = (await ev(`(async () => { const M = await import("/src/lib/markup.ts"); const I = window.__kit.imaging; const s = { kind: "text", x1: ${350 + 200}, y1: ${260 + 100}, x2: 0, y2: 0, color: "#f00", width: ${textWidth}, text: "ROTATE ME" }; const b = I.textBox(s); return [M.hitRotatedBox(${J(offAxis)}, b, 0), M.hitRotatedBox(${J(offAxis)}, b, 60)]; })()`));
+    assert(onRotated[0] && !onRotated[1], "probe point check " + J(onRotated));
+    await clickAt(...scr(offAxis));
+    assert((await angleVal()) === null, "clicking beside the rotated text should deselect it (hit test must use the rotated frame)");
+    // double-click edit on the rotated text: content changes, rotation/colour/size kept, corner pinned
+    await clickAt(...scr(movedC));
+    await k.send("Input.dispatchMouseEvent", { type: "mousePressed", x: scr(movedC)[0], y: scr(movedC)[1], button: "left", buttons: 1, clickCount: 2 });
+    await k.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: scr(movedC)[0], y: scr(movedC)[1], button: "left", buttons: 0, clickCount: 2 });
+    await waitFor(`!!document.getElementById("mk-text")`);
+    assert((await ev(`document.getElementById("mk-text").value`)) === "ROTATE ME", "editor doesn't show the text");
+    await setVal("#mk-text", "ROTATED TEXT");
+    await ev(`document.getElementById("mk-text").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`);
+    await sleep(150);
+    assert((await angleVal()) === "60", "rotation lost after editing: " + (await angleVal()));
+    const ae = await axis();
+    assert(Math.abs(ae.ang - 60) < 4 && ae.n > (am.n * 1.1), "edited text not drawn rotated / longer: " + J({ ae, am }));
+    // export: identical to the preview without the overlay, no handle/outline pixels
+    const prevPng = join(OUT, "rot-preview.png");
+    const pv = await ev(`document.querySelector(".ttool canvas").toDataURL("image/png")`); // editor canvas incl. the overlay
+    writeFileSync(prevPng, Buffer.from(pv.split(",")[1], "base64"));
+    await click("#mk-save");
+    await sleep(1200);
+    const saved = newest(outDay(), /^rotate canvas-annotated.*\.png$/);
+    assert(saved, "no annotated file saved");
+    const chk = JSON.parse(py(`
+import json,sys,math
+from PIL import Image
+ex=Image.open(sys.argv[1]).convert("RGB"); pv=Image.open(sys.argv[2]).convert("RGB")
+W,H=ex.size; pe=ex.load(); pp=pv.load()
+red=lambda p:p[0]>200 and p[1]<90 and p[2]<90
+blue=lambda p:p[2]>200 and p[0]<60 and p[1]>100
+def stats(px):
+    pts=[(x,y) for y in range(0,H,2) for x in range(0,W,2) if red(px[x,y])]
+    n=len(pts); mx=sum(p[0] for p in pts)/n; my=sum(p[1] for p in pts)/n
+    a=sum((p[0]-mx)**2 for p in pts); b=sum((p[0]-mx)*(p[1]-my) for p in pts); c=sum((p[1]-my)**2 for p in pts)
+    return dict(n=n,cx=mx,cy=my,ang=math.degrees(math.atan2(2*b,a-c)/2))
+# pixels where export and preview differ visibly (> 6 levels; rotated glyph anti-aliasing may vary by 1):
+# only the editor overlay (white / blue / bluish blends on the white background) may differ
+diff=0; diffNonOverlay=0
+for y in range(H):
+    for x in range(W):
+        e=pe[x,y]; q=pp[x,y]
+        if max(abs(e[i]-q[i]) for i in range(3))>6:
+            diff+=1
+            # overlay pixels are blue/white (B=255) or anti-aliased blends of them over the text: bluer than the export
+            if not (blue(q) or (q[0]>240 and q[1]>240 and q[2]>240) or (q[2]>q[0]+10 and q[2]>q[1]) or q[2]>e[2]+6): diffNonOverlay+=1
+print(json.dumps(dict(e=stats(pe),p=stats(pp),blue=sum(1 for y in range(H) for x in range(W) if blue(pe[x,y])),size=[W,H],diff=diff,diffNon=diffNonOverlay)))`, saved, prevPng));
+    assert(J(chk.size) === J([1000, 600]), "export size " + J(chk.size));
+    assert(chk.blue === 0, "selection outline / handle leaked into the export: " + chk.blue + " blue pixels");
+    assert(Math.abs(chk.e.ang - 60) < 4 && Math.abs(chk.e.ang - chk.p.ang) < 1, "exported text angle " + J(chk));
+    assert(Math.hypot(chk.e.cx - chk.p.cx, chk.e.cy - chk.p.cy) < 1.5 && Math.abs(chk.e.n - chk.p.n) <= Math.max(3, chk.p.n * 0.02), "export not at the preview's place: " + J(chk));
+    assert(chk.diff > 0 && chk.diffNon === 0, "export differs from the preview beyond the selection overlay: " + J({ diff: chk.diff, non: chk.diffNon }));
+    // Delete removes the rotated text (selected via its rotated box), undo brings it back
+    await clickAt(...scr(movedC));
+    assert((await angleVal()) === "60", "rotated text not selectable after export");
+    await ev(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete" }))`);
+    await sleep(120);
+    assert((await redCount(0, 0, 1000, 600)) === 0 && (await angleVal()) === null, "Delete didn't remove the rotated text");
+    await key("z"); await sleep(120);
+    assert((await redCount(0, 0, 1000, 600)) > 50, "undo of Delete");
+  },
+
+  async "annotate: text resizing (handles, rotated frame, font-size input, undo, move/rotate/edit/delete, export)"() {
+    await open("annotate-image");
+    const blank = join(WORK, "resize canvas.png");
+    py(`from PIL import Image\nImage.new("RGB",(1000,600),(255,255,255)).save(r"${blank}")`);
+    await drop([blank]);
+    await waitFor(`!!document.querySelector(".ttool canvas") && document.querySelector(".ttool canvas").width === 1000`);
+    await click('[data-tool="text"]');
+    await ev(`document.querySelector(".ttool canvas").scrollIntoView({ block: "nearest" })`);
+    await sleep(150);
+    const cr = await rect(".ttool canvas");
+    const sx = cr.w / 1000;
+    const scr = ([x, y]) => [cr.x + x * sx, cr.y + y * sx];
+    // remember the exact image point the app gets for the click, so the test's model of the text is exact
+    await ev(`(() => { const c = document.querySelector(".ttool canvas"); c.addEventListener("pointerdown", (e) => { const r = c.getBoundingClientRect(); window.__rzDown = [((e.clientX - r.left) / r.width) * c.width, ((e.clientY - r.top) / r.height) * c.height]; }, { once: true }); return true; })()`);
+    await clickAt(...scr([230, 200]));
+    await waitFor(`!!document.getElementById("mk-text")`);
+    await setVal("#mk-text", "RESIZE ME");
+    await ev(`document.getElementById("mk-text").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`);
+    await sleep(150);
+    const [px1, py1] = await ev(`window.__rzDown`);
+    const textWidth = Number(await ev(`document.querySelector('.ttool input[type="range"]').value`));
+    const sizeVal = () => ev(`document.getElementById("mk-size")?.value ?? null`);
+    const angleVal = () => ev(`document.getElementById("mk-rot")?.value ?? null`);
+    const key = (k2, ctrl = true) => ev(`window.dispatchEvent(new KeyboardEvent("keydown", { key: ${J(k2)}, ctrlKey: ${ctrl} }))`);
+    // the test's model of the text; geometry comes from the app's own pure functions (textBox, selectionOverlay, anchorShift)
+    let m = { x1: px1, y1: py1, size: Math.max(12, textWidth * 6), rot: 0, text: "RESIZE ME" };
+    const shape = (mm) => ({ kind: "text", x1: mm.x1, y1: mm.y1, x2: mm.x1, y2: mm.y1, color: "#ff3b30", width: textWidth, fontSize: mm.size, text: mm.text, rot: mm.rot });
+    const geo = (mm) => ev(`(async () => { const I = window.__kit.imaging, M = await import("/src/lib/markup.ts"); const c = document.querySelector(".ttool canvas");
+      const s = ${J(shape(mm))}; const b = I.textBox(s); const u = c.width / c.getBoundingClientRect().width; const o = M.selectionOverlay(b, s.rot, u, c.width, c.height);
+      return { box: b, center: M.boxCenter(b), corners: M.rotatedCorners(b, s.rot), handles: Object.fromEntries(o.handles.map((h) => [h.id, [h.x, h.y]])), u }; })()`);
+    const resizedModel = async (mm, size, fx, fy) => {
+      const r = await ev(`(async () => { const I = window.__kit.imaging, M = await import("/src/lib/markup.ts"); const s = ${J(shape(mm))}; const n = { ...s, fontSize: ${size} };
+        const [dx, dy] = M.anchorShift(I.textBox(s), I.textBox(n), s.rot, ${fx}, ${fy}); return [s.x1 + dx, s.y1 + dy]; })()`);
+      return { ...mm, size, x1: r[0], y1: r[1] };
+    };
+    // red text pixels in the text's rotated frame, relative to anchor A: bounding box + count
+    const redLocal = (A, deg) => ev(`(() => { const c = document.querySelector(".ttool canvas"); const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+      const a = -${deg} * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a); let l = 1e9, t = 1e9, r = -1e9, b = -1e9, n = 0, edge = 0;
+      for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) { const i = (y * c.width + x) * 4; if (d[i] > 200 && d[i+1] < 90 && d[i+2] < 90) {
+        if (x === 0 || y === 0 || x === c.width - 1 || y === c.height - 1) edge++;
+        const dx = x + 0.5 - ${A[0]}, dy = y + 0.5 - ${A[1]}; const qx = dx * cos - dy * sin, qy = dx * sin + dy * cos;
+        if (qx < l) l = qx; if (qx > r) r = qx; if (qy < t) t = qy; if (qy > b) b = qy; n++; } }
+      return { l, t, r, b, n, edge }; })()`);
+    const scaled = (a, b, f, tol, what) => {
+      const e = { l: a.l * f, t: a.t * f, r: a.r * f, b: a.b * f };
+      const off = Math.max(...["l", "t", "r", "b"].map((s) => Math.abs(b[s] - e[s])));
+      assert(b.edge === 0, what + ": text left the canvas");
+      assert(off <= tol, `${what}: text not scaled ×${f.toFixed(3)} around the anchor (off by ${off.toFixed(2)} px) ` + J({ before: a, after: b, expected: e }));
+    };
+    const hoverCursor = async (p) => { await mouse("mouseMoved", ...scr(p), 0); await sleep(60); return ev(`document.querySelector(".ttool canvas").style.cursor`); };
+    // drag a resize handle from its centre to anchor + k × (handle − anchor): exactly ×k along the handle's axis
+    async function resizeDrag(id, A, f, steps = 10, mid) {
+      const g = await geo(m);
+      const H = g.handles[id];
+      assert(H, `no "${id}" handle on the selected text: ` + J(Object.keys(g.handles)));
+      const T = [A[0] + f * (H[0] - A[0]), A[1] + f * (H[1] - A[1])];
+      await mouse("mouseMoved", ...scr(H), 0);
+      await mouse("mousePressed", ...scr(H));
+      let live = null;
+      for (let i = 1; i <= steps; i++) {
+        await mouse("mouseMoved", ...scr([H[0] + ((T[0] - H[0]) * i) / steps, H[1] + ((T[1] - H[1]) * i) / steps]));
+        if (i === Math.round(steps / 2)) live = { size: await sizeVal(), readout: await ev(`document.getElementById("mk-size-readout")?.textContent ?? null`), cursor: await ev(`document.querySelector(".ttool canvas").style.cursor`), shot: mid ? await k.screenshot(mid) : null };
+      }
+      await mouse("mouseReleased", ...scr(T), 0);
+      await sleep(150);
+      return live;
+    }
+
+    const size0 = m.size;
+    assert(Number(await sizeVal()) === size0, `font-size field after placing: ${await sizeVal()} (expected ${size0})`);
+    // the new field shares the fixed-height row with the angle field: no wrap, canvas doesn't move
+    const row = await ev(`(() => { const r = document.querySelector(".ctx").getBoundingClientRect(); const a = document.getElementById("mk-rot").getBoundingClientRect(); const s = document.getElementById("mk-size").getBoundingClientRect(); return { h: r.height, sameLine: Math.abs(a.top - s.top) < 1, inside: s.right <= r.right + 0.5, sw: document.querySelector(".ctx").scrollWidth, cw: document.querySelector(".ctx").clientWidth }; })()`);
+    assert(row.h === 32 && row.sameLine && row.inside && row.sw <= row.cw, "font-size field breaks the fixed row: " + J(row));
+    const crSel = await rect(".ttool canvas");
+    assert(Math.abs(crSel.y - cr.y) < 0.5 && Math.abs(crSel.w - cr.w) < 0.5, "canvas moved when the text got selected: " + J({ cr, crSel }));
+    // handles: corners drawn (white square, blue border) and the cursor shows the direction
+    let g = await geo(m);
+    for (const id of ["nw", "ne", "se", "sw"]) assert(g.handles[id], "missing corner handle " + id);
+    const sq = await ev(`(() => { const c = document.querySelector(".ttool canvas"); const [x, y] = ${J(g.handles.se)}; const d = c.getContext("2d").getImageData(Math.round(x) - 6, Math.round(y) - 6, 13, 13).data; let w = 0, b = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] > 245 && d[i+1] > 245 && d[i+2] > 245) w++; if (d[i+2] > 200 && d[i] < 60 && d[i+1] > 100) b++; } return { w, b }; })()`);
+    assert(sq.b > 8, "no resize handle drawn at the se corner: " + J(sq));
+    assert((await hoverCursor(g.handles.se)) === "nwse-resize" && (await hoverCursor(g.handles.ne)) === "nesw-resize", "resize cursors (unrotated)");
+    assert((await hoverCursor(g.center)) === "", "resize cursor stays over the text body");
+
+    // 1) unrotated: drag the se corner outwards ×1.8 → bigger font, nw corner fixed
+    const A1 = g.corners[0];
+    const before1 = await redLocal(A1, 0);
+    const live1 = await resizeDrag("se", A1, 1.8);
+    const s1 = Number(await sizeVal());
+    assert(Math.abs(s1 - size0 * 1.8) < size0 * 1.8 * 0.02, `se drag ×1.8: font ${s1}, expected ≈${size0 * 1.8}`);
+    assert(live1.size && Number(live1.size) > size0 * 1.2 && Number(live1.size) < s1 - 1, "no live size update while dragging: " + J(live1));
+    assert(live1.readout && /^\d+([.,]\d)? px$/.test(live1.readout) && live1.cursor === "nwse-resize", "live size readout / cursor while dragging: " + J(live1));
+    assert(!(await ev(`!!document.getElementById("mk-size-readout")`)), "size readout stays after the drag");
+    scaled(before1, await redLocal(A1, 0), s1 / size0, 2.5, "se drag (unrotated)");
+    m = await resizedModel(m, s1, 0, 0);
+    // one undo entry per gesture: undo → exactly the original size, redo → the dragged size
+    await key("z"); await sleep(120);
+    assert(Number(await sizeVal()) === size0, "undo of the resize drag: " + (await sizeVal()));
+    await key("y"); await sleep(120);
+    assert(Number(await sizeVal()) === s1, "redo of the resize drag: " + (await sizeVal()));
+
+    // 2) rotate to 30° (numeric), then drag the rotated se corner ×1.5: pointer maths in the rotated frame
+    await setVal("#mk-rot", "30");
+    await sleep(100);
+    m = { ...m, rot: 30 };
+    g = await geo(m);
+    assert((await hoverCursor(g.handles.se)) === "ns-resize" && (await hoverCursor(g.handles.sw)) === "ew-resize", "resize cursors follow the 30° rotation");
+    const A2 = g.corners[0];
+    const before2 = await redLocal(A2, 30);
+    await resizeDrag("se", A2, 1.5);
+    const s2 = Number(await sizeVal());
+    assert(Math.abs(s2 - s1 * 1.5) < s1 * 1.5 * 0.02, `rotated se drag ×1.5: font ${s2}, expected ≈${s1 * 1.5}`);
+    assert((await angleVal()) === "30", "rotation lost while resizing: " + (await angleVal()));
+    scaled(before2, await redLocal(A2, 30), s2 / s1, 2.5, "se drag (30°)");
+    m = await resizedModel(m, s2, 0, 0);
+    mkdirSync(join(ROOT, "test", "out", "review"), { recursive: true });
+    await mouse("mouseMoved", cr.x + 5, cr.y + cr.h - 5, 0);
+    await k.screenshot(join(ROOT, "test", "out", "review", "resize-rotated-selected.png"));
+
+    // 3) shrink with the rotated nw corner ×0.8: the se corner stays fixed
+    g = await geo(m);
+    const A3 = g.corners[2];
+    const before3 = await redLocal(A3, 30);
+    await resizeDrag("nw", A3, 0.8);
+    const s3 = Number(await sizeVal());
+    assert(Math.abs(s3 - s2 * 0.8) < s2 * 0.8 * 0.02 && s3 < s2, `rotated nw drag ×0.8: font ${s3}, expected ≈${s2 * 0.8}`);
+    scaled(before3, await redLocal(A3, 30), s3 / s2, 2.5, "nw drag (30°)");
+    m = await resizedModel(m, s3, 1, 1);
+
+    // 4) numeric font size: exact value, centre fixed, one entry per committed change; limits and bad input
+    g = await geo(m);
+    const before4 = await redLocal(g.center, 30);
+    await setVal("#mk-size", "64");
+    await sleep(100);
+    assert((await sizeVal()) === "64", "numeric font size: " + (await sizeVal()));
+    scaled(before4, await redLocal(g.center, 30), 64 / s3, 2.5, "numeric size (centre)");
+    m = await resizedModel(m, 64, 0.5, 0.5);
+    await setVal("#mk-size", "3");
+    await sleep(100);
+    assert((await sizeVal()) === "8", "font size below the minimum should clamp to 8: " + (await sizeVal()));
+    await key("z"); await sleep(120);
+    assert((await sizeVal()) === "64", "undo of the clamped size: " + (await sizeVal()));
+    await setVal("#mk-size", "");
+    await sleep(100);
+    assert((await sizeVal()) === "64", "empty input must keep the size: " + (await sizeVal()));
+    await key("z"); await sleep(120);
+    assert(Number(await sizeVal()) === s3, "empty input must not add an undo entry: " + (await sizeVal()));
+    await key("y"); await sleep(120);
+    assert((await sizeVal()) === "64", "redo numeric: " + (await sizeVal()));
+
+    // 5) edge handle (rotated): e ×1.25 along the text's own axis, the w edge's midpoint stays
+    g = await geo(m);
+    const A5 = [(g.corners[0][0] + g.corners[3][0]) / 2, (g.corners[0][1] + g.corners[3][1]) / 2];
+    const before5 = await redLocal(A5, 30);
+    await resizeDrag("e", A5, 1.25, 10, join(ROOT, "test", "out", "review", "resize-dragging.png"));
+    const s5 = Number(await sizeVal());
+    assert(Math.abs(s5 - 80) < 80 * 0.02, `rotated e drag ×1.25: font ${s5}, expected ≈80`);
+    scaled(before5, await redLocal(A5, 30), s5 / 64, 2.5, "e drag (30°)");
+    m = await resizedModel(m, s5, 0, 0.5);
+    await mouse("mouseMoved", cr.x + 5, cr.y + cr.h - 5, 0);
+    await sleep(80);
+    await k.screenshot(join(ROOT, "test", "out", "review", "resize-rotated-large.png"));
+    // undo chain: e drag → 64 → (numeric) → s3 → (nw drag) → s2; redo back to s5
+    await key("z"); await sleep(100);
+    assert((await sizeVal()) === "64", "undo e drag: " + (await sizeVal()));
+    await key("z"); await sleep(100);
+    assert(Number(await sizeVal()) === s3, "undo numeric: " + (await sizeVal()));
+    await key("z"); await sleep(100);
+    assert(Number(await sizeVal()) === s2, "undo nw drag: " + (await sizeVal()));
+    await key("y"); await key("y"); await key("y"); await sleep(150);
+    assert(Number(await sizeVal()) === s5 && (await angleVal()) === "30", "redo chain: " + (await sizeVal()));
+
+    // 6) export: same renderer → identical to a fresh render of the model at the new font size (re-rendered,
+    // not stretched), identical to the preview apart from the overlay, sharp, no handles/outline
+    const refPng = join(OUT, "resize-reference.png"), prevPng = join(OUT, "resize-preview.png");
+    const ref = await ev(`(() => { const I = window.__kit.imaging; const img = document.createElement("canvas"); img.width = 1000; img.height = 600; const x = img.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, 1000, 600);
+      const c = document.createElement("canvas"); I.renderMarkup(c, img, [${J(shape(m))}]); return c.toDataURL("image/png"); })()`);
+    writeFileSync(refPng, Buffer.from(ref.split(",")[1], "base64"));
+    const pv = await ev(`document.querySelector(".ttool canvas").toDataURL("image/png")`);
+    writeFileSync(prevPng, Buffer.from(pv.split(",")[1], "base64"));
+    await click("#mk-save");
+    await sleep(1200);
+    const saved = newest(outDay(), /^resize canvas-annotated.*\.png$/);
+    assert(saved, "no annotated file saved");
+    const chk = JSON.parse(py(`
+import json,sys
+from PIL import Image
+ex=Image.open(sys.argv[1]).convert("RGB"); rf=Image.open(sys.argv[2]).convert("RGB"); pv=Image.open(sys.argv[3]).convert("RGB")
+W,H=ex.size; pe=ex.load(); pr=rf.load(); pp=pv.load()
+blue=lambda p:p[2]>200 and p[0]<60 and p[1]>100
+d=lambda a,b:max(abs(a[i]-b[i]) for i in range(3))
+refDiff=sum(1 for y in range(H) for x in range(W) if d(pe[x,y],pr[x,y])>6)
+pvDiffNon=0
+for y in range(H):
+    for x in range(W):
+        e=pe[x,y]; q=pp[x,y]
+        if d(e,q)>6 and not (blue(q) or (q[0]>240 and q[1]>240 and q[2]>240) or (q[2]>q[0]+10 and q[2]>q[1]) or q[2]>e[2]+6): pvDiffNon+=1
+nb=sum(1 for y in range(H) for x in range(W) if blue(pe[x,y]))
+bb=Image.eval(ex.convert("L"),lambda v:255-v).getbbox()
+def sharp(im):
+    px=im.load(); w,h=im.size; strong=edge=0
+    for y in range(h-1):
+        for x in range(w-1):
+            for q in (px[x+1,y],px[x,y+1]):
+                v=d(px[x,y],q)
+                if v>16: edge+=1
+                if v>96: strong+=1
+    return strong/max(1,edge)
+crop=ex.crop(bb)
+cw,ch=crop.size
+# control: the same text as a bitmap stretched up from 1/1.6 of its size (what bitmap scaling would give)
+soft=crop.resize((max(1,cw*5//8),max(1,ch*5//8)),Image.BILINEAR).resize((cw,ch),Image.BILINEAR)
+print(json.dumps(dict(size=[W,H],refDiff=refDiff,pvDiffNon=pvDiffNon,blue=nb,bbox=bb,sharp=sharp(crop),soft=sharp(soft))))`, saved, refPng, prevPng));
+    assert(J(chk.size) === J([1000, 600]), "export size " + J(chk.size));
+    assert(chk.blue === 0, "handles / outline leaked into the export: " + chk.blue + " blue pixels");
+    assert(chk.refDiff === 0, "export differs from a fresh render at the new font size (same place/size): " + chk.refDiff + " px");
+    assert(chk.pvDiffNon === 0, "export differs from the preview beyond the selection overlay: " + chk.pvDiffNon + " px");
+    console.log("  sharpness", chk.sharp.toFixed(3), "stretched-bitmap control", chk.soft.toFixed(3));
+    assert(chk.sharp > 0.08 && chk.sharp > chk.soft * 2 + 0.03, "exported text is not sharp: " + J({ sharp: chk.sharp, softControl: chk.soft }));
+
+    // 7) the rotated + resized text still moves, rotates, edits (double-click) and deletes, with undo
+    g = await geo(m);
+    await click('[data-tool="arrow"]');
+    const rA = await redLocal([0, 0], 0);
+    await drag(...scr(g.center), ...scr([g.center[0] + 120, g.center[1] + 60]), 10);
+    const rB = await redLocal([0, 0], 0);
+    assert(Math.abs(rB.l - rA.l - 120) < 2 && Math.abs(rB.t - rA.t - 60) < 2 && Math.abs(rB.n - rA.n) <= Math.max(3, rA.n * 0.02), "rotated+resized text not moved: " + J({ rA, rB }));
+    assert(Number(await sizeVal()) === s5 && (await angleVal()) === "30", "size/rotation lost when moving");
+    await key("z"); await sleep(100);
+    const rU = await redLocal([0, 0], 0);
+    assert(Math.abs(rU.l - rA.l) < 0.5 && Math.abs(rU.t - rA.t) < 0.5, "undo of the move (one entry)");
+    await key("y"); await sleep(100);
+    m = { ...m, x1: m.x1 + (rB.l - rA.l), y1: m.y1 + (rB.t - rA.t) };
+    g = await geo(m);
+    // rotate +25° with the round handle: size stays
+    const rot = (p, c, deg) => { const a = deg * Math.PI / 180, dx = p[0] - c[0], dy = p[1] - c[1]; return [c[0] + dx * Math.cos(a) - dy * Math.sin(a), c[1] + dx * Math.sin(a) + dy * Math.cos(a)]; };
+    await mouse("mouseMoved", ...scr(g.handles.rotate), 0);
+    await mouse("mousePressed", ...scr(g.handles.rotate));
+    for (let i = 1; i <= 10; i++) await mouse("mouseMoved", ...scr(rot(g.handles.rotate, g.center, 2.5 * i)));
+    await mouse("mouseReleased", ...scr(rot(g.handles.rotate, g.center, 25)), 0);
+    await sleep(150);
+    const a7 = Number(await angleVal());
+    assert(Math.abs(a7 - 55) < 1.5 && Number(await sizeVal()) === s5, "rotating the resized text: " + J({ a7, size: await sizeVal() }));
+    // double-click edit: content changes, size and rotation kept
+    await clickAt(...scr(g.center));
+    await k.send("Input.dispatchMouseEvent", { type: "mousePressed", x: scr(g.center)[0], y: scr(g.center)[1], button: "left", buttons: 1, clickCount: 2 });
+    await k.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: scr(g.center)[0], y: scr(g.center)[1], button: "left", buttons: 0, clickCount: 2 });
+    await waitFor(`!!document.getElementById("mk-text")`);
+    assert((await ev(`document.getElementById("mk-text").value`)) === "RESIZE ME", "editor doesn't show the text");
+    await setVal("#mk-text", "RESIZED");
+    await ev(`document.getElementById("mk-text").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`);
+    await sleep(150);
+    assert(Number(await sizeVal()) === s5 && Math.abs(Number(await angleVal()) - a7) < 0.05, "size/rotation lost after editing: " + J({ s: await sizeVal(), a: await angleVal() }));
+    const rE = await redLocal([0, 0], 0);
+    assert(rE.n > 50 && rE.n < rB.n, "edited (shorter) text not drawn: " + J({ rE, rB }));
+    // Delete, then undo brings it back with its size
+    await ev(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete" }))`);
+    await sleep(120);
+    assert((await redLocal([0, 0], 0)).n === 0 && (await sizeVal()) === null, "Delete didn't remove the text");
+    await key("z"); await sleep(120);
+    assert((await redLocal([0, 0], 0)).n === rE.n, "undo of Delete");
+    await clickAt(...scr(g.center));
+    assert(Number(await sizeVal()) === s5, "size after undoing Delete: " + (await sizeVal()));
+    // the pen Size slider doesn't change an existing text
+    await setVal('.ttool input[type="range"]', "12");
+    await sleep(100);
+    assert((await redLocal([0, 0], 0)).n === rE.n && Number(await sizeVal()) === s5, "pen Size slider changed the existing text");
+    await setVal('.ttool input[type="range"]', String(textWidth));
+  },
+
+  async "redact: censor, real blur + pixelate, burned into the export"() {
     const src = join(WORK, "chat screenshot.png");
     // black text on white (left) and white text on dark grey (right)
     py(`from PIL import Image, ImageDraw, ImageFont
@@ -287,6 +793,7 @@ for i in range(4):
     d.text((40,60+i*50),"Secret text line %d" % i, fill=(0,0,0), font=f)
     d.text((640,60+i*50),"Private %d chat" % i, fill=(255,255,255), font=f)
 for x in range(0,600,7): d.line([(x,330),(x,480)], fill=(220,40,40), width=3)
+for x in range(700,1100,7): d.line([(x,330),(x,480)], fill=(220,40,40), width=3)
 im.save(r"${src}")`);
     await open("redact-image");
     await drop([src]);
@@ -294,7 +801,17 @@ im.save(r"${src}")`);
     const cr = await rect(".ttool canvas");
     const s = cr.w / 1200;
     const at = (x, y) => [cr.x + x * s, cr.y + y * s];
-    // Match background over the black text (white bg) and over the white text (dark bg)
+    // the redact menu offers Censor, Pixelate and Blur only: the "Black box" option is gone, Censor is preselected
+    const menu = await ev(`(() => { const seg = document.querySelector(".ttool .seg.tools"); const bs = [...seg.querySelectorAll("button")]; const c = seg.querySelector('[data-tool="match"]');
+      return { labels: bs.map((b) => b.textContent.trim()), title: c?.title ?? "", hint: document.querySelector(".ttool > small")?.textContent ?? "", active: seg.querySelector("button.on")?.dataset.tool ?? "", hasRedact: !!seg.querySelector('[data-tool="redact"]'), blank: bs.filter((b) => !b.textContent.trim()).length }; })()`);
+    assert(menu.labels.includes("Censor") && !menu.labels.some((l) => /match background/i.test(l)), "redact menu labels: " + J(menu.labels));
+    assert(!menu.labels.some((l) => /black box/i.test(l)) && !menu.hasRedact, "redact menu still offers Black box: " + J(menu.labels));
+    assert(J(menu.labels) === J(["Censor", "Pixelate", "Blur"]), "redact menu options: " + J(menu.labels));
+    assert(menu.blank === 0, "empty button in the redact menu");
+    assert(menu.active === "match", "default redact tool should be Censor: " + menu.active);
+    assert(/censor/i.test(menu.title) && !/match background/i.test(menu.title), "Censor tooltip: " + J(menu.title));
+    assert(menu.hint.includes("Censor") && !/match background/i.test(menu.hint) && !/black box/i.test(menu.hint), "redact hint: " + J(menu.hint));
+    // Censor over the black text (white bg) and over the white text (dark bg)
     await click('[data-tool="match"]');
     await drag(...at(30, 55), ...at(400, 255));
     await waitFor(`!!document.getElementById("mk-match-color")`);
@@ -314,6 +831,10 @@ im.save(r"${src}")`);
     await click('[data-tool="blur"]');
     await drag(...at(100, 340), ...at(500, 470));
     await sleep(300);
+    // pixelate over the red stripes on the grey half
+    await click('[data-tool="pixelate"]');
+    await drag(...at(700, 340), ...at(1000, 470));
+    await sleep(300);
     await click("#mk-save");
     await sleep(1500);
     const saved = newest(outDay(), /^chat screenshot-redacted.*\.png$/);
@@ -329,16 +850,25 @@ def region(x0,y0,x1,y1):
 w=region(32,57,398,253); g=region(632,57,978,253)
 blur=region(110,350,490,460); orig=Image.open(sys.argv[2]).convert("RGBA").load()
 ob=[orig[x,y] for y in range(350,460) for x in range(110,490)]
+pix=region(702,342,998,468)
+prow=[px[x,400] for x in range(702,998)]
+pchanges=sum(1 for i in range(1,len(prow)) if prow[i]!=prow[i-1])
 import statistics as st
 def var(v): return st.pvariance([p[0] for p in v])
 mean=lambda v,i: sum(p[i] for p in v)/len(v)
-outside_same=all(px[x,y]==orig[x,y] for y in range(0,500,5) for x in range(0,1200,5) if not ((30<=x<=402 and 55<=y<=257) or (628<=x<=982 and 53<=y<=257) or (60<=x<=540 and 300<=y<=500)))
+outside_same=all(px[x,y]==orig[x,y] for y in range(0,500,5) for x in range(0,1200,5) if not ((30<=x<=402 and 55<=y<=257) or (628<=x<=982 and 53<=y<=257) or (60<=x<=540 and 300<=y<=500) or (695<=x<=1005 and 335<=y<=475)))
 print(json.dumps(dict(white=all(p==(255,255,255,255) for p in w), grey=all(p==(51,51,51,255) for p in g),
-  blurVar=var(blur), origVar=var(ob), meanR=(mean(blur,0),mean(ob,0)), meanG=(mean(blur,1),mean(ob,1)), alpha=min(p[3] for p in blur), outside=outside_same)))`, saved, src).split("\n").pop());
-    assert(r.white && r.grey, "match-background areas aren't solid, opaque background colour: " + J(r));
+  blurVar=var(blur), origVar=var(ob), meanR=(mean(blur,0),mean(ob,0)), meanG=(mean(blur,1),mean(ob,1)), alpha=min(p[3] for p in blur), outside=outside_same,
+  pixAlpha=min(p[3] for p in pix), pixChanges=pchanges,
+  pixDiff=sum(1 for y in range(342,468,6) for x in range(702,998,6) if px[x,y]!=orig[x,y]))))`, saved, src).split("\n").pop());
+    assert(r.white && r.grey, "censor areas aren't solid, opaque background colour: " + J(r));
     assert(r.alpha === 255, "blurred area is not opaque");
     assert(r.blurVar < r.origVar * 0.05, `blur too weak (variance ${r.blurVar.toFixed(0)} vs ${r.origVar.toFixed(0)})`);
     assert(Math.abs(r.meanR[0] - r.meanR[1]) < 8 && Math.abs(r.meanG[0] - r.meanG[1]) < 8, "blur changed the colours (grey overlay?) " + J(r));
+    // pixelated area: opaque, the 7 px stripes merged into ~8 px blocks (far fewer colour changes per row than the original ~84)
+    assert(r.pixAlpha === 255, "pixelated area is not opaque");
+    assert(r.pixChanges > 0 && r.pixChanges <= 40, "pixelated area still shows the stripes: " + r.pixChanges + " colour changes");
+    assert(r.pixDiff > 100, "pixelated area was not changed in the export: " + r.pixDiff);
     assert(r.outside, "pixels outside the redacted areas changed");
     // the original text can't be recovered: OCR-free check, no dark pixels left in the white area, no light in the grey one
   },

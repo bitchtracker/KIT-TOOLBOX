@@ -87,8 +87,8 @@ export const recycle = (paths: string[]) => invoke<number>("recycle", { paths })
 export const recycleBinEnabled = (path: string) => invoke<boolean>("recycle_bin_enabled", { path });
 
 /** Run the bundled ExifTool (arguments go through a UTF-8 argument file, never a shell). */
-export const exiftoolRun = (args: string[], timeoutSecs?: number) =>
-  invoke<{ code: number; stdout: string; stderr: string }>("exiftool_run", { args, timeoutSecs });
+export const exiftoolRun = (args: string[], timeoutSecs?: number, o: { id?: string; aiTags?: boolean } = {}) =>
+  invoke<{ code: number; stdout: string; stderr: string; cancelled: boolean }>("exiftool_run", { args, timeoutSecs, id: o.id ?? null, aiTags: o.aiTags ?? null });
 export const procWrite = (id: string, data: string) => invoke<void>("proc_write", { id, data });
 export const listCaptureDevices = () => invoke<string[]>("list_capture_devices");
 export interface PrintOpts { paper: "a4" | "letter"; landscape: boolean; backgrounds: boolean; margin: number; wait_ms: number }
@@ -105,6 +105,21 @@ export async function readHead(path: string, len: number): Promise<Uint8Array<Ar
 }
 export const splitFile = (path: string, outDir: string, partSize: number) => invoke<string[]>("split_file", { path, outDir, partSize });
 export const joinFiles = (parts: string[], out: string) => invoke<number>("join_files", { parts, out });
+
+// ---- Song Identifier (the only online tool besides downloads/web/map lookups) ----
+export interface HttpReply { status: number; body: string; ms: number }
+/** Debug builds only: point requests at a test server / shorten the timeout (ignored in release builds). */
+export interface SongIdTestHook { base?: string; timeout_ms?: number }
+export const songidAnalyze = (id: string, path: string, bins: number) =>
+  invoke<{ duration: number; peaks: number[] }>("songid_analyze", { id, path, bins });
+export async function songidSample(id: string, path: string, start: number, duration: number): Promise<Uint8Array<ArrayBuffer>> {
+  return new Uint8Array(await invoke<ArrayBuffer>("songid_sample", { id, path, start, duration }));
+}
+export const songidRecognize = (id: string, signature: string, sampleMs: number, test?: SongIdTestHook) =>
+  invoke<HttpReply>("songid_recognize", { id, signature, sampleMs, test: test ?? null });
+export const songidLookup = (id: string, url: string) => invoke<HttpReply>("songid_lookup", { id, url });
+export const songidOpen = (url: string) => invoke<void>("songid_open", { url });
+export const songidCancel = (id: string) => invoke<void>("songid_cancel", { id });
 
 export async function readFile(path: string): Promise<Uint8Array<ArrayBuffer>> {
   const buf = await invoke<ArrayBuffer>("read_file", { path });

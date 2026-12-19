@@ -95,7 +95,8 @@ export const categoryOf = (r: MetaRow) => (r.g1 === "GPS" || (r.g0 === "XMP" && 
 
 /** Keys of rows that look like AI image-generation data (prompts, sampler settings, workflows, C2PA AI flags). */
 const AI_NAMES = /^(parameters|prompt|negativeprompt|workflow|dream|sd-?metadata|invokeai[_-]?(metadata|graph)|generation[_-]?data|aestheticscore|ai[_-]?(prompt|model)|seed|sampler|cfgscale|novelai.*|comfy.*)$/i;
-const AI_SOFTWARE = /(stable ?diffusion|automatic1111|comfyui|invoke ?ai|novelai|midjourney|dall[·.\- ]?e|fooocus|firefly|imagen|leonardo|draw ?things|diffusionbee|flux)/i;
+/** Names of AI image generators (Software / CreatorTool / C2PA claim generator values). Not ordinary editors. */
+export const AI_SOFTWARE = /(stable ?diffusion|automatic1111|a1111|sd\.next|comfyui|invoke ?ai|novelai|midjourney|dall[·.\- ]?e|chatgpt|openai|gpt-image|gpt-4o|fooocus|firefly|imagen|gemini|leonardo|draw ?things|diffusionbee|flux|ideogram|recraft|kandinsky|nightcafe|craiyon|dreamstudio|stability ai|bing image creator|image creator from microsoft|microsoft designer|easy ?diffusion|nmkd|sdxl)/i;
 export function isAiRow(r: MetaRow): boolean {
   if (r.binary) return false;
   const t = valueText(r.val);

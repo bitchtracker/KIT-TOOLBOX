@@ -1,7 +1,7 @@
 // Image editing core for Annotate / Redact Image / Beautify Screenshot: loading, rendering, saving.
 import { extOf, makeOutputDir, readFile, removeFile, runCapture, tempDir, uniquePath, writeFile } from "./backend";
 import { settings } from "./state.svelte";
-import { arrowGeometry, blurSigma, clipRect, detectBackground, gaussianBlurRect, toHex, type Rect } from "./markup";
+import { arrowGeometry, blurSigma, boxCenter, clipRect, detectBackground, gaussianBlurRect, selectionOverlay, toHex, toImage, type Rect } from "./markup";
 
 const BROWSER_OK = ["png", "jpg", "jpeg", "jfif", "webp", "gif", "bmp", "avif", "ico", "svg"];
 
@@ -67,12 +67,17 @@ export async function copyCanvas(c: HTMLCanvasElement) {
 }
 
 // ---------- markup (annotate + redact) ----------
-export type ShapeKind = "arrow" | "rect" | "ellipse" | "line" | "highlight" | "text" | "step" | "redact" | "match" | "pixelate" | "blur" | "pen";
-/** `match` = Match Background censor: `color` is the opaque fill, `auto` the colour detected around the area. */
-export interface Shape { kind: ShapeKind; x1: number; y1: number; x2: number; y2: number; color: string; width: number; text?: string; n?: number; points?: [number, number][]; auto?: string }
+export type ShapeKind = "arrow" | "rect" | "ellipse" | "line" | "highlight" | "text" | "step" | "match" | "pixelate" | "blur" | "pen";
+/**
+ * `match` = Censor: `color` is the opaque fill, `auto` the colour detected around the area.
+ * `rot` (text only): rotation in degrees, clockwise, around the centre of `textBox`; missing or 0 = unrotated.
+ * `fontSize` (text only): font size in image px, independent of the pen width; missing = derived from `width`
+ * (texts placed before resizing existed).
+ */
+export interface Shape { kind: ShapeKind; x1: number; y1: number; x2: number; y2: number; color: string; width: number; text?: string; n?: number; points?: [number, number][]; auto?: string; rot?: number; fontSize?: number }
 
 const norm = (s: Shape) => ({ x: Math.min(s.x1, s.x2), y: Math.min(s.y1, s.y2), w: Math.abs(s.x2 - s.x1), h: Math.abs(s.y2 - s.y1) });
-export const PRIVACY: ShapeKind[] = ["redact", "match", "pixelate", "blur"];
+export const PRIVACY: ShapeKind[] = ["match", "pixelate", "blur"];
 const isPrivacy = (s: Shape) => PRIVACY.includes(s.kind);
 
 // The image with every privacy shape burned in is cached, so live drawing (pointer moves) doesn't redo
@@ -96,10 +101,7 @@ export function privacyBase(img: CanvasImageSource & { width: number; height: nu
     if (!isPrivacy(s)) continue;
     const { x, y, w, h } = norm(s);
     if (w < 2 || h < 2) continue;
-    if (s.kind === "redact") {
-      ctx.fillStyle = "#000";
-      ctx.fillRect(x, y, w, h);
-    } else if (s.kind === "match") {
+    if (s.kind === "match") {
       // solid, fully opaque fill in the surrounding background colour
       ctx.globalAlpha = 1;
       ctx.fillStyle = s.color;
@@ -140,7 +142,10 @@ export function detectMatchColor(img: CanvasImageSource & { width: number; heigh
 }
 
 const TEXT_FONT = (size: number) => `600 ${size}px "Segoe UI", system-ui, sans-serif`;
-export const textSize = (s: Shape) => Math.max(12, s.width * 6);
+/** Font size a new text gets from the pen width (also the fallback for texts without `fontSize`). */
+export const defaultTextSize = (width: number) => Math.max(12, width * 6);
+/** Font size of a text annotation in image px. */
+export const textSize = (s: Shape) => s.fontSize ?? defaultTextSize(s.width);
 let measureCtx: CanvasRenderingContext2D | null = null;
 /** Bounding box of a text annotation in image pixels (for clicking/selecting/moving it). */
 export function textBox(s: Shape): Rect {
@@ -155,9 +160,10 @@ export function textBox(s: Shape): Rect {
 
 /**
  * Draw the image plus all shapes onto `c` at full image resolution. `selected` draws an editor-only
- * selection outline around that shape (never pass it when exporting).
+ * selection outline around that shape (for text also the rotation and resize handles); never pass it when exporting.
+ * `unit` = image pixels per CSS pixel on screen, so the overlay keeps its on-screen size at any zoom.
  */
-export function renderMarkup(c: HTMLCanvasElement, img: CanvasImageSource & { width: number; height: number }, shapes: Shape[], selected: number | null = null) {
+export function renderMarkup(c: HTMLCanvasElement, img: CanvasImageSource & { width: number; height: number }, shapes: Shape[], selected: number | null = null, unit?: number) {
   c.width = img.width;
   c.height = img.height;
   const ctx = c.getContext("2d")!;
@@ -222,10 +228,20 @@ export function renderMarkup(c: HTMLCanvasElement, img: CanvasImageSource & { wi
         ctx.lineWidth = Math.max(2, size / 7);
         ctx.strokeStyle = "rgba(0,0,0,.55)";
         const lines = (s.text ?? "").split("\n");
+        const rot = s.rot ?? 0;
+        if (rot) {
+          // turn around the centre of the text's box (same centre as hit testing and the editor overlay)
+          const [cx, cy] = boxCenter(textBox(s));
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate((rot * Math.PI) / 180);
+          ctx.translate(-cx, -cy);
+        }
         lines.forEach((ln, i) => {
           ctx.strokeText(ln, s.x1, s.y1 + i * size * 1.2);
           ctx.fillText(ln, s.x1, s.y1 + i * size * 1.2);
         });
+        if (rot) ctx.restore();
         break;
       }
       case "step": {
@@ -244,8 +260,10 @@ export function renderMarkup(c: HTMLCanvasElement, img: CanvasImageSource & { wi
     }
   }
   const sel = selected != null ? shapes[selected] : undefined;
-  if (sel) {
-    const b = sel.kind === "text" ? textBox(sel) : norm(sel);
+  if (sel?.kind === "text") {
+    drawTextSelection(ctx, sel, unit ?? Math.max(1, Math.max(img.width, img.height) / 900), img.width, img.height);
+  } else if (sel) {
+    const b = norm(sel);
     const u = Math.max(1, Math.round(Math.max(img.width, img.height) / 900)); // ~1 screen px at typical zoom
     ctx.save();
     ctx.lineWidth = u * 1.5;
@@ -257,6 +275,73 @@ export function renderMarkup(c: HTMLCanvasElement, img: CanvasImageSource & { wi
     ctx.strokeRect(b.x - u * 2, b.y - u * 2, b.w + u * 4, b.h + u * 4);
     ctx.restore();
   }
+}
+
+/** Editor-only overlay of a selected text: rotated dashed outline, stem, circular rotation handle and square
+ * resize handles (turned with the text). */
+function drawTextSelection(ctx: CanvasRenderingContext2D, s: Shape, u: number, W: number, H: number) {
+  const deg = s.rot ?? 0;
+  const o = selectionOverlay(textBox(s), deg, u, W, H);
+  const outline = () => {
+    ctx.beginPath();
+    o.corners.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.closePath();
+  };
+  ctx.save();
+  ctx.lineWidth = u * 1.5;
+  ctx.setLineDash([u * 5, u * 4]);
+  ctx.strokeStyle = "rgba(255,255,255,0.95)";
+  outline();
+  ctx.stroke();
+  ctx.lineDashOffset = u * 5;
+  ctx.strokeStyle = "rgba(10,132,255,0.95)";
+  outline();
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // stem: solid, so the handle reads as attached to the box but clearly separate from its dashed outline
+  ctx.beginPath();
+  ctx.moveTo(o.stem[0][0], o.stem[0][1]);
+  ctx.lineTo(o.stem[1][0], o.stem[1][1]);
+  ctx.strokeStyle = "rgba(10,132,255,0.95)";
+  ctx.lineWidth = u * 1.5;
+  ctx.stroke();
+  for (const h of o.handles) {
+    ctx.beginPath();
+    if (h.id !== "rotate") {
+      // resize handle: small white square, aligned with the rotated outline
+      const sq = ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as [number, number][]).map(([dx, dy]) => toImage([h.x + dx * h.r, h.y + dy * h.r], [h.x, h.y], deg));
+      sq.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.closePath();
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+      ctx.lineWidth = u * 1.5;
+      ctx.strokeStyle = "rgba(10,132,255,1)";
+      ctx.stroke();
+      continue;
+    }
+    ctx.arc(h.x, h.y, h.r, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.lineWidth = u * 1.5;
+    ctx.strokeStyle = "rgba(10,132,255,1)";
+    ctx.stroke();
+    if (h.id === "rotate") {
+      // circular-arrow glyph inside the handle
+      const r = h.r * 0.5, a0 = -Math.PI * 0.35, a1 = Math.PI * 1.15;
+      ctx.beginPath();
+      ctx.arc(h.x, h.y, r, a0, a1);
+      ctx.lineWidth = u * 1.4;
+      ctx.lineCap = "round";
+      ctx.stroke();
+      const ex = h.x + r * Math.cos(a0), ey = h.y + r * Math.sin(a0), k = u * 2.6;
+      ctx.beginPath();
+      ctx.moveTo(ex + k * 0.9, ey + k * 0.2);
+      ctx.lineTo(ex, ey);
+      ctx.lineTo(ex + k * 0.1, ey + k);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
 }
 
 // ---------- beautify ----------

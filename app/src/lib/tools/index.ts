@@ -49,6 +49,7 @@ import Base64Tool from "../../components/tools/Base64Tool.svelte";
 import UrlTool from "../../components/tools/UrlTool.svelte";
 import UuidTool from "../../components/tools/UuidTool.svelte";
 import QrTool from "../../components/tools/QrTool.svelte";
+import SongIdTool from "../../components/tools/SongIdTool.svelte";
 import { CATEGORIES, type ToolDef } from "../types";
 
 const customTools: ToolDef[] = [
@@ -80,7 +81,7 @@ const customTools: ToolDef[] = [
   { id: "fill-pdf-form", name: "Fill PDF Form", desc: "Fill in form fields and lock the answers", cat: "PDF", icon: "list", kind: "custom", component: PdfFormTool, acceptsDrop: true, keywords: "form fields fill flatten acroform checkbox" },
   { id: "redact-pdf", name: "Redact PDF", desc: "Black out text and areas so they're truly removed", cat: "PDF", icon: "shield", kind: "custom", component: PdfRedactTool, acceptsDrop: true, keywords: "redact black out censor remove hide private gdpr dsgvo anonymize" },
   { id: "annotate-image", name: "Annotate Screenshot", desc: "Arrows, boxes, text, highlights and numbered steps", cat: "Images", icon: "rename", kind: "custom", component: ImageMarkupTool, acceptsDrop: true, keywords: "annotate markup draw arrow screenshot highlight text callout steps" },
-  { id: "redact-image", name: "Redact Image", desc: "Black out, pixelate or blur private details", cat: "Images", icon: "shield", kind: "custom", component: ImageMarkupTool, acceptsDrop: true, keywords: "redact blur pixelate censor hide face license plate private" },
+  { id: "redact-image", name: "Redact Image", desc: "Censor, pixelate or blur private details", cat: "Images", icon: "shield", kind: "custom", component: ImageMarkupTool, acceptsDrop: true, keywords: "redact blur pixelate censor hide face license plate private" },
   { id: "beautify-screenshot", name: "Beautify Screenshot", desc: "Add a background, padding, rounded corners and shadow", cat: "Images", icon: "Images", kind: "custom", component: BeautifyTool, acceptsDrop: true, keywords: "screenshot pretty background frame shadow mockup social share" },
   { id: "color-picker", name: "Color Picker", desc: "Pick colors from the screen, convert and check contrast", cat: "Images", icon: "globe", kind: "custom", component: ColorPickerTool, keywords: "color picker eyedropper hex rgb hsl oklch contrast wcag palette" },
   // Phase 2C: capture + web
@@ -91,6 +92,7 @@ const customTools: ToolDef[] = [
   // Phase 2b
   { id: "youtube-subtitles", name: "YouTube Subtitles", desc: "Save subtitles or a clean transcript of YouTube (and other) videos", cat: "Video", icon: "text", kind: "custom", component: DownloadTool, keywords: "youtube subtitles captions transcript srt vtt text download auto-generated" },
   { id: "youtube-thumbnail", name: "YouTube Thumbnail", desc: "Save a video's thumbnail picture in full size", cat: "Video", icon: "Images", kind: "custom", component: DownloadTool, keywords: "youtube thumbnail cover picture image download maxres" },
+  { id: "song-identifier", name: "Song Identifier", desc: "Find out which song is playing in an audio file (online, via Shazam)", cat: "Audio", icon: "songid", kind: "custom", component: SongIdTool, acceptsDrop: true, keywords: "identify song recognize recognise music shazam what song is this name title artist track lookup fingerprint" },
   { id: "tag-editor", name: "Tag Editor", desc: "Edit song titles, artists, albums and cover art", cat: "Audio", icon: "music", kind: "custom", component: TagEditorTool, acceptsDrop: true, keywords: "tags id3 metadata mp3 artist album title cover art genre year flac m4a mp3tag" },
   { id: "text-lines", name: "Text Lines", desc: "Sort, dedupe, trim, number, join or filter lines of text", cat: "Developer", icon: "list", kind: "custom", component: TextLinesTool, keywords: "lines sort unique dedupe duplicates trim shuffle reverse prefix suffix join split filter replace" },
   { id: "extractor", name: "Extractor", desc: "Pull emails, URLs, IPs, phones, dates and more out of any text", cat: "Developer", icon: "search", kind: "custom", component: ExtractorTool, keywords: "extract email url link ip ipv6 phone hashtag mention number date color mac credit card scrape" },

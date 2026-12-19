@@ -101,7 +101,7 @@ print(sum(1 for p in s if max(p)<40)/len(s))`).split(/\r?\n/).pop());
     const out = await app(`
       const img = await I.loadImagePath(${J(join(FX, "photo-rotated.jpg"))});
       const c = document.createElement("canvas");
-      I.renderMarkup(c, img, [{ kind: "redact", x1: 100, y1: 100, x2: 500, y2: 300, color: "#000", width: 4 }, { kind: "pixelate", x1: 100, y1: 600, x2: 700, y2: 900, color: "#000", width: 4 }, { kind: "arrow", x1: 800, y1: 1200, x2: 1000, y2: 1400, color: "#ff3b30", width: 8 }]);
+      I.renderMarkup(c, img, [{ kind: "match", x1: 100, y1: 100, x2: 500, y2: 300, color: "#000", width: 4 }, { kind: "pixelate", x1: 100, y1: 600, x2: 700, y2: 900, color: "#000", width: 4 }, { kind: "arrow", x1: 800, y1: 1200, x2: 1000, y2: 1400, color: "#ff3b30", width: 8 }]);
       return I.saveCanvas(c, "markup test", "jpg");`);
     const r = pyj(`
 from PIL import Image; import json

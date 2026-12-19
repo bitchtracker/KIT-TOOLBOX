@@ -1,6 +1,6 @@
 // Job queue. Jobs live here (not in the tool screens) so they keep running when you switch tools.
 import {
-  cancelProcess, fileSize, keepAwake, makeOutputDir, newProcId, removeFile, reveal, runProcess, tempDir, uniquePath, joinPath,
+  cancelProcess, exiftoolRun, fileSize, keepAwake, makeOutputDir, newProcId, removeFile, reveal, runProcess, tempDir, uniquePath, joinPath,
 } from "./backend";
 import { lastLines } from "./media";
 import { settings } from "./state.svelte";
@@ -67,7 +67,7 @@ async function run(job: Job, tool: ToolDef, files: InFile[], opts: Record<string
   const temps: string[] = [];
   let tmpRoot = "";
   try {
-    job.outDir = await makeOutputDir(settings.outputRoot);
+    job.outDir = tool.inPlace?.(opts) ? "" : await makeOutputDir(settings.outputRoot);
     tmpRoot = await tempDir();
   } catch (e) {
     job.status = "failed";
@@ -138,6 +138,25 @@ async function run(job: Job, tool: ToolDef, files: InFile[], opts: Record<string
       if (res.cancelled || isCancelled()) throw new Cancelled();
       return res;
     },
+    async exiftool(args, o = {}) {
+      if (isCancelled()) throw new Cancelled();
+      const procId = newProcId("et");
+      currentProc.set(job.id, procId);
+      try {
+        const res = await exiftoolRun(args, o.timeout, { id: procId, aiTags: o.aiTags });
+        if (res.cancelled || isCancelled()) throw new Cancelled();
+        return res;
+      } finally {
+        currentProc.delete(job.id);
+      }
+    },
+    fileResult(r) {
+      if (fileIdx === null) return;
+      const jf = job.files[fileIdx];
+      jf.outcome = r.outcome;
+      jf.detail = r.detail;
+      jf.data = r.data;
+    },
     addOutput(p) {
       job.outputs.push(p);
     },
@@ -202,6 +221,13 @@ async function run(job: Job, tool: ToolDef, files: InFile[], opts: Record<string
     let total = 0;
     for (const o of job.outputs) total += await fileSize(o).catch(() => 0);
     job.outBytes = total;
+    if (tool.summarize) {
+      try {
+        job.report = tool.summarize(job, opts);
+      } catch (e) {
+        job.notes.push(`Summary unavailable: ${e}`);
+      }
+    }
     job.endedAt = Date.now();
     job.statusText =
       job.status === "done" ? "Done" : job.status === "cancelled" ? "Cancelled" : "Failed";

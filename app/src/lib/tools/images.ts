@@ -1,4 +1,6 @@
-import { extOf, stemOf, readFile, writeFile, writeText, fileSize, ocrImage, ocrLanguages, ocrMaxDimension, optimizePng, stripMetadata } from "../backend";
+import { baseName, extOf, stemOf, readFile, writeFile, writeText, fileSize, movePath, ocrImage, ocrLanguages, ocrMaxDimension, optimizePng, pathExists, removeFile, stripMetadata } from "../backend";
+import { parseExiftoolJson, parseWriteResult, READ_ARGS } from "../exiftoolview";
+import { buildPresetArgs, HASH_ARGS, planStrip, readProblem, PRESETS, STRIP_EXT, summarizeStrip, verifyStrip, type Preset, type StripResult } from "../metastrip";
 import { outName } from "../jobs.svelte";
 import { probe, IMAGE_EXT } from "../media";
 import type { InFile, RunCtx, ToolDef, Choice } from "../types";
@@ -41,6 +43,15 @@ async function imageOp(f: InFile, ctx: RunCtx, vf: string[], fmt: string, qualit
   const enc = encodeImage(fmt, quality);
   const chain = [...vf, ...enc.pre].join(",");
   await ctx.ffmpeg(["-i", f.path, ...(chain ? ["-filter_complex", `[0:v:0]${chain}`] : ["-map", "0:v:0"]), ...enc.args, ...one, "-map_metadata", "-1", out]);
+}
+
+/** ExifTool's error lines in plain words. */
+function friendlyExifError(e: string) {
+  if (/format error|Not a valid|Corrupt|Truncated|Bad .* (header|segment|offset)|Error reading|unexpected end/i.test(e)) return `This file is damaged or not a valid image (${e}).`;
+  if (/Unknown file type|file type not supported|Writing of .* files is not (yet )?supported/i.test(e)) return `This file type can't be written by ExifTool (${e}).`;
+  if (/Error opening file|No such file|File not found/i.test(e)) return "The file could not be opened (moved, deleted or in use?).";
+  if (/Permission denied|Error renaming|Error creating/i.test(e)) return `Windows denied access to the file or folder (${e}).`;
+  return e;
 }
 
 export const QUALITY = { small: 60, balanced: 78, high: 90 } as Record<string, number>;
@@ -233,29 +244,90 @@ export const imageTools: ToolDef[] = [
   },
   {
     id: "remove-metadata",
-    name: "Remove Metadata",
-    desc: "Strip location, camera and date info from photos",
+    name: "Bulk Remove Metadata",
+    desc: "Remove all, personal (location, camera, dates) or only AI metadata from many photos",
     cat: "Images",
     icon: "x",
     kind: "file",
-    accept: STILL_EXT,
+    accept: STRIP_EXT,
     batch: "each",
-    keywords: "exif gps location privacy strip",
-    note: "JPEG, PNG and WebP are cleaned without re-encoding, so quality stays identical.",
+    folders: true,
+    keywords: "bulk batch remove strip clean metadata exif gps location privacy camera date iptc xmp ai prompt stable diffusion comfyui midjourney c2pa exiftool",
+    note: "Uses ExifTool: tags are removed without re-encoding, so pixels and quality stay identical. Every result is re-read and verified.",
+    options: [
+      { key: "preset", label: "Preset", type: "cards", default: "standard", choices: PRESETS },
+      { key: "keepIcc", label: "Keep colour profile", type: "switch", default: true, show: (o) => o.preset === "all",
+        help: "Recommended. Without the ICC profile, wide-gamut photos (Adobe RGB, Display P3) can look dull or shifted." },
+      { key: "keepOrientation", label: "Keep orientation", type: "switch", default: true, show: (o) => o.preset === "all",
+        help: "Without it, photos taken in portrait may show sideways." },
+      { key: "overwrite", label: "Overwrite original files", type: "switch", default: false,
+        help: "Off: cleaned copies go to the output folder and the originals stay untouched. On: files are changed in place and ExifTool keeps a backup next to each one (NAME.ext_original)." },
+    ],
+    inPlace: (o) => !!o.overwrite,
+    summarize: (job, o) => summarizeStrip(
+      job.files.map((f) => ({ name: f.name, status: f.status, error: f.error, result: f.data as StripResult | undefined })),
+      job.outDir, !!o.overwrite, (o.preset ?? "standard") as Preset),
     async runEach(f, ctx) {
-      const e = normExt(extOf(f.name));
-      if (["jpg", "png", "webp"].includes(e)) {
-        const out = await ctx.out(outName(f, "-clean", e));
-        const what = await stripMetadata(f.path, out);
-        ctx.note(`${f.name}: ${what}`);
-        ctx.addOutput(out);
-        return;
+      const preset = (ctx.opts.preset ?? "standard") as Preset;
+      const inPlace = !!ctx.opts.overwrite;
+      const readMeta = async (p: string) => {
+        const r = await ctx.exiftool([...READ_ARGS, ...HASH_ARGS, p], { timeout: 300, aiTags: true });
+        const j = parseExiftoolJson(r.stdout || "[]");
+        const problem = readProblem(j);
+        if (problem) throw new Error(friendlyExifError(problem));
+        return j;
+      };
+      ctx.status(`Reading ${f.name}`);
+      const before = await readMeta(f.path);
+      ctx.progress(0.25);
+      const plan = planStrip(before.rows, preset, { keepIcc: ctx.opts.keepIcc !== false, keepOrientation: ctx.opts.keepOrientation !== false });
+      let target = f.path;
+      let warnings: string[] = [];
+      const cleanup: string[] = [];
+      try {
+        if (!plan.args.length) {
+          // nothing the preset removes: copies still get an (unchanged) file so the output set is complete
+          if (!inPlace) {
+            target = await ctx.out(outName(f, "-clean", extOf(f.name)));
+            cleanup.push(target);
+            await writeFile(target, await readFile(f.path));
+          }
+        } else {
+          if (!inPlace) {
+            target = await ctx.out(outName(f, "-clean", extOf(f.name)));
+            cleanup.push(target, `${target}_exiftool_tmp`);
+          } else cleanup.push(`${f.path}_exiftool_tmp`);
+          ctx.status(`Removing metadata: ${f.name}`);
+          const r = await ctx.exiftool(buildPresetArgs(f.path, plan, inPlace ? { overwrite: true } : { out: target }), { timeout: 600, aiTags: plan.aiConfig });
+          const w = parseWriteResult(r.stdout, r.stderr, r.code);
+          warnings = w.warnings;
+          if (!w.ok) {
+            throw new Error(w.errors[0] ? friendlyExifError(w.errors[0])
+              : /\b(copied|unchanged)\b/.test(r.stdout) ? `ExifTool could not remove any of the selected metadata${w.warnings[0] ? `: ${w.warnings[0]}` : "."}`
+              : "ExifTool could not write this file.");
+          }
+        }
+        ctx.progress(0.7);
+        ctx.status(`Verifying ${f.name}`);
+        const after = await readMeta(target);
+        const v = verifyStrip(before.rows, after.rows, plan, warnings);
+        if (v.status === "failed") {
+          if (inPlace && plan.args.length && v.imageUnchanged === false) {
+            // put the original back: ExifTool kept it as NAME_original
+            await removeFile(f.path).catch(() => {});
+            await movePath(`${f.path}_original`, f.path).catch(() => {});
+          }
+          throw new Error(v.message);
+        }
+        cleanup.length = 0;
+        ctx.progress(1);
+        const extra = inPlace && plan.args.length ? ` · backup: ${baseName(f.path)}_original` : "";
+        ctx.fileResult({ outcome: v.status === "ok" ? "ok" : "partial", detail: v.message + extra, data: v });
+        if (!inPlace) ctx.addOutput(target);
+      } finally {
+        // failed or cancelled: no half-written copies or ExifTool temp files are left behind
+        for (const c of cleanup) if (await pathExists(c).catch(() => false)) await removeFile(c).catch(() => {});
       }
-      const fmt = sameFmt(f);
-      const out = await ctx.out(outName(f, "-clean", fmt));
-      await imageOp(f, ctx, [], fmt, 95, out);
-      ctx.note(`${f.name}: re-saved as ${fmt.toUpperCase()} without metadata`);
-      ctx.addOutput(out);
     },
   },
   {

@@ -12,6 +12,8 @@ export interface InFile {
 export interface Choice {
   value: string;
   label: string;
+  /** short explanation (shown by "cards" options) */
+  desc?: string;
 }
 
 interface OptBase {
@@ -24,6 +26,8 @@ interface OptBase {
 export type Opt =
   | (OptBase & { type: "seg"; choices: Choice[]; default: string })
   | (OptBase & { type: "select"; choices: Choice[]; default: string })
+  /** one choice out of a few, each shown as a card with its explanation */
+  | (OptBase & { type: "cards"; choices: Choice[]; default: string })
   | (OptBase & { type: "switch"; default: boolean })
   | (OptBase & { type: "number"; default: number; min?: number; max?: number; step?: number; suffix?: string })
   | (OptBase & { type: "text"; default: string; placeholder?: string })
@@ -45,6 +49,10 @@ export interface RunCtx {
   tmp(name: string): Promise<string>;
   ffmpeg(args: string[], durationSec?: number, range?: [number, number]): Promise<void>;
   exec(program: string, args: string[], onLine?: (l: string, s: "out" | "err") => void, cwd?: string): Promise<import("./backend").ProcResult>;
+  /** run the bundled ExifTool (argument file, cancellable); `aiTags` loads the built-in AI PNG tag config */
+  exiftool(args: string[], o?: { timeout?: number; aiTags?: boolean }): Promise<{ code: number; stdout: string; stderr: string }>;
+  /** record the verified outcome of the current file (shown in the job view; `data` is kept for `summarize`) */
+  fileResult(r: { outcome: "ok" | "partial"; detail?: string; data?: unknown }): void;
   addOutput(path: string): void;
   addText(title: string, text: string): void;
   note(msg: string): void;
@@ -77,6 +85,17 @@ export interface ToolDef {
   acceptsDrop?: boolean;
   /** short hint shown under the options */
   note?: string;
+  /** file tools: show an "Add folder" button (every matching file inside is added) */
+  folders?: boolean;
+  /** file tools: the job changes the input files in place (no output folder is created) */
+  inPlace?(opts: Record<string, any>): boolean;
+  /** file tools: completion summary shown when the job ends */
+  summarize?(job: Job, opts: Record<string, any>): JobReport;
+}
+
+export interface JobReport {
+  stats: { label: string; value: string; tone?: "ok" | "warn" | "bad" }[];
+  sections: { title: string; items: string[]; tone?: "ok" | "warn" | "bad" }[];
 }
 
 export interface JobFile {
@@ -86,6 +105,10 @@ export interface JobFile {
   status: "queued" | "running" | "done" | "failed" | "cancelled";
   progress: number;
   error?: string;
+  /** verified result of a finished file: ok, or only partly done */
+  outcome?: "ok" | "partial";
+  detail?: string;
+  data?: unknown;
 }
 
 export interface Job {
@@ -105,4 +128,5 @@ export interface Job {
   startedAt: number;
   endedAt?: number;
   error?: string;
+  report?: JobReport;
 }

@@ -8,6 +8,7 @@ mod native;
 mod extra;
 mod pdfimg;
 mod exiftool;
+mod songid;
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -541,6 +542,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Arc::new(Procs::default()))
         .manage(Awake(awake))
+        .manage(Arc::new(songid::SongId::default()))
         .invoke_handler(tauri::generate_handler![
             run_process,
             run_capture,
@@ -581,6 +583,12 @@ pub fn run() {
             extra::split_file,
             extra::join_files,
             exiftool::exiftool_run,
+            songid::songid_analyze,
+            songid::songid_sample,
+            songid::songid_recognize,
+            songid::songid_lookup,
+            songid::songid_open,
+            songid::songid_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kit");

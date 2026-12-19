@@ -125,7 +125,7 @@
       <div class="privacy" id="exif-privacy">
         <Icon name="shield" />
         <span class="grow">{X.privacyMessage(findings)} Remove it before sharing the photo publicly.</span>
-        <button onclick={() => openTool("remove-metadata")} id="exif-remove">Remove metadata…</button>
+        <button onclick={() => openTool("remove-metadata")} id="exif-remove">Bulk remove metadata…</button>
       </div>
     {/if}
     <div class="exif-top">

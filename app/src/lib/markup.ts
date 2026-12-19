@@ -156,3 +156,182 @@ export function arrowGeometry(x1: number, y1: number, x2: number, y2: number, wi
     head: [[x2, y2], [bx - uy * hw, by + ux * hw], [bx + uy * hw, by - ux * hw]] as [number, number][],
   };
 }
+
+
+// ---------- selection overlay geometry (text rotation; pure, image pixel coordinates) ----------
+// A text annotation is drawn unrotated inside its box, then turned by `rot` degrees (clockwise on screen,
+// 0 = unrotated) around the box's centre. Everything below works in image pixels; `u` is the number of image
+// pixels per CSS pixel on screen, so handles keep the same on-screen size at any zoom or display scaling.
+export type Pt = [number, number];
+/**
+ * One grabbable handle of the selection overlay: "rotate", or a resize handle named after its compass
+ * direction in the text's own (unrotated) frame: "nw" "n" "ne" "e" "se" "s" "sw" "w".
+ */
+export interface Handle { id: string; x: number; y: number; r: number }
+export interface SelectionOverlay {
+  center: Pt;
+  /** Outline corners in image pixels: top-left, top-right, bottom-right, bottom-left of the (padded) box, rotated. */
+  corners: Pt[];
+  /** Short line from the outline's edge to the rotation handle. */
+  stem: [Pt, Pt];
+  handles: Handle[];
+}
+
+/** Angle in degrees normalised to [0, 360). */
+export function normDeg(a: number): number {
+  const r = ((a % 360) + 360) % 360;
+  return r >= 360 - 1e-9 || Math.abs(r) < 1e-9 ? 0 : r;
+}
+/** Display form of an angle: one decimal, trailing ".0" dropped, normalised to [0, 360). */
+export function fmtDeg(a: number): string {
+  const r = Math.round(normDeg(a) * 10) / 10;
+  return String(r >= 360 ? 0 : r);
+}
+export const boxCenter = (b: Rect): Pt => [b.x + b.w / 2, b.y + b.h / 2];
+
+/** Rotate point `p` by `deg` (clockwise on screen, y points down) around `c`. Local frame → image. */
+export function toImage(p: Pt, c: Pt, deg: number): Pt {
+  if (!deg) return [p[0], p[1]];
+  const a = (deg * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+  const dx = p[0] - c[0], dy = p[1] - c[1];
+  return [c[0] + dx * cos - dy * sin, c[1] + dx * sin + dy * cos];
+}
+/** Inverse of toImage: an image point in the text's unrotated (local) frame. */
+export const toLocal = (p: Pt, c: Pt, deg: number): Pt => toImage(p, c, -deg);
+
+/** Corners (TL, TR, BR, BL) of `box` rotated by `deg` around `c` (default: the box's centre). */
+export function rotatedCorners(box: Rect, deg: number, c: Pt = boxCenter(box)): Pt[] {
+  const { x, y, w, h } = box;
+  return ([[x, y], [x + w, y], [x + w, y + h], [x, y + h]] as Pt[]).map((p) => toImage(p, c, deg));
+}
+
+/** Is `p` inside `box` rotated by `deg` around its centre? `tol` grows the box on every side. */
+export function hitRotatedBox(p: Pt, box: Rect, deg: number, tol = 0): boolean {
+  const [lx, ly] = toLocal(p, boxCenter(box), deg);
+  return lx >= box.x - tol && lx <= box.x + box.w + tol && ly >= box.y - tol && ly <= box.y + box.h + tol;
+}
+
+/** Distance of the rotation handle from the outline and its radius, in CSS px. */
+export const ROT_GAP = 24, HANDLE_R = 8;
+
+/**
+ * Editor overlay for a selected (possibly rotated) text box: outline corners, rotation handle and its stem.
+ * The handle sits above the box's top edge (in the text's own frame, so it turns with the text); if that spot
+ * is outside the image (W×H, when given) it moves below the box so it can always be reached.
+ */
+export function selectionOverlay(box: Rect, deg: number, u: number, W?: number, H?: number): SelectionOverlay {
+  const c = boxCenter(box);
+  const pad = 2 * u;
+  const b = { x: box.x - pad, y: box.y - pad, w: box.w + 2 * pad, h: box.h + 2 * pad };
+  const inside = (p: Pt) => W == null || H == null || (p[0] >= 0 && p[1] >= 0 && p[0] <= W && p[1] <= H);
+  let from = toImage([c[0], b.y], c, deg);
+  let at = toImage([c[0], b.y - ROT_GAP * u], c, deg);
+  if (!inside(at)) {
+    const below = toImage([c[0], b.y + b.h + ROT_GAP * u], c, deg);
+    if (inside(below)) { from = toImage([c[0], b.y + b.h], c, deg); at = below; }
+  }
+  const handles: Handle[] = [{ id: "rotate", x: at[0], y: at[1], r: HANDLE_R * u }];
+  // resize handles on the outline: corners always, edge midpoints only when the side is long enough on screen
+  // that they don't crowd the corners (a tiny text would otherwise be all handles and nothing to grab)
+  const showNS = b.w / u >= EDGE_MIN, showEW = b.h / u >= EDGE_MIN;
+  for (const id of RESIZE_IDS) {
+    if (((id === "n" || id === "s") && !showNS) || ((id === "e" || id === "w") && !showEW)) continue;
+    const [fx, fy] = HANDLE_POS[id];
+    const p = toImage([b.x + fx * b.w, b.y + fy * b.h], c, deg);
+    handles.push({ id, x: p[0], y: p[1], r: RESIZE_R * u });
+  }
+  return { center: c, corners: rotatedCorners(b, deg, c), stem: [from, at], handles };
+}
+
+// ---------- text resizing (pure, image pixel coordinates) ----------
+/** Half-size of a (square) resize handle and the minimum outline side for edge handles, in CSS px. */
+export const RESIZE_R = 5, EDGE_MIN = 36;
+/** Font size limits for text annotations, in image px. */
+export const FONT_MIN = 8, FONT_MAX = 1000;
+export const RESIZE_IDS = ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const;
+export type ResizeId = (typeof RESIZE_IDS)[number];
+/** Position of each resize handle on its box as fractions of width/height (local, unrotated frame). */
+export const HANDLE_POS: Record<ResizeId, Pt> = { nw: [0, 0], n: [0.5, 0], ne: [1, 0], e: [1, 0.5], se: [1, 1], s: [0.5, 1], sw: [0, 1], w: [0, 0.5] };
+export const isResizeId = (id: string | null): id is ResizeId => !!id && id in HANDLE_POS;
+/** The fixed point while dragging a handle: the opposite corner / edge midpoint (fractions of the box). */
+export const anchorOf = (id: ResizeId): Pt => [1 - HANDLE_POS[id][0], 1 - HANDLE_POS[id][1]];
+
+/** Font size clamped to FONT_MIN..FONT_MAX and rounded to 0.1 px; NaN/∞ → null. */
+export function clampFont(v: number): number | null {
+  if (!Number.isFinite(v)) return null;
+  return Math.round(Math.min(FONT_MAX, Math.max(FONT_MIN, v)) * 10) / 10;
+}
+/** Display form of a font size: one decimal, trailing ".0" dropped. */
+export const fmtSize = (v: number) => String(Math.round(v * 10) / 10);
+
+/**
+ * New font size while dragging resize handle `id` of a text whose box (unrotated) is `box`, turned by `deg`
+ * around its centre, with font size `startSize` at the grab. The pointer is mapped into the text's local frame;
+ * the scale is how far it now is from the anchor (the opposite corner / edge) relative to where it was at the
+ * grab, so grabbing never jumps. Corners scale along the diagonal, edge handles along their axis; text is
+ * always scaled proportionally (a font can't be stretched). Crossing over the anchor stops at FONT_MIN.
+ */
+export function resizeFromDrag(box: Rect, deg: number, id: ResizeId, startSize: number, start: Pt, now: Pt): number {
+  const c = boxCenter(box);
+  const [ax, ay] = anchorOf(id), [hx, hy] = HANDLE_POS[id];
+  const A: Pt = [box.x + ax * box.w, box.y + ay * box.h];
+  // direction from the anchor to the handle; edge handles only measure along their own axis
+  const D: Pt = [(hx - ax) * box.w, (hy - ay) * box.h];
+  const p0 = toLocal(start, c, deg), p1 = toLocal(now, c, deg);
+  const proj = (p: Pt) => (p[0] - A[0]) * D[0] + (p[1] - A[1]) * D[1];
+  const dd = D[0] * D[0] + D[1] * D[1];
+  let ref = proj(p0);
+  if (!(ref > dd * 0.05)) ref = dd; // grabbed (almost) at the anchor: measure against the handle instead
+  return clampFont((startSize * proj(p1)) / ref) ?? startSize;
+}
+
+/**
+ * Shift for a text's anchor (x1/y1) after its box changed from `oldBox` to `newBox` (both computed at the same
+ * x1/y1, e.g. after a font-size change) so the point at fractions (fx, fy) of the box stays at the same place on
+ * the image, measured in the rotated frame: (0,0) = top-left, (0.5,0.5) = centre, (1,1) = bottom-right.
+ */
+export function anchorShift(oldBox: Rect, newBox: Rect, deg: number, fx: number, fy: number): Pt {
+  const o = toImage([oldBox.x + fx * oldBox.w, oldBox.y + fy * oldBox.h], boxCenter(oldBox), deg);
+  const n = toImage([newBox.x + fx * newBox.w, newBox.y + fy * newBox.h], boxCenter(newBox), deg);
+  return [o[0] - n[0], o[1] - n[1]];
+}
+
+const RESIZE_CURSORS = ["ew-resize", "nwse-resize", "ns-resize", "nesw-resize"];
+const HANDLE_DIR: Record<ResizeId, number> = { e: 0, se: 45, s: 90, sw: 135, w: 180, nw: 225, n: 270, ne: 315 };
+/**
+ * CSS resize cursor for handle `id` of a text turned by `deg`: the handle's compass direction plus the
+ * rotation, snapped to the closest of the four double arrows (corners show diagonals whatever the box's shape).
+ */
+export function resizeCursor(id: ResizeId, deg: number): string {
+  const a = (((HANDLE_DIR[id] + deg) % 180) + 180) % 180; // a double arrow is the same both ways
+  return RESIZE_CURSORS[Math.round(a / 45) % 4];
+}
+
+/** Id of the overlay handle under `p` (with a few CSS px of slack for easy grabbing), or null. */
+export function handleAt(o: SelectionOverlay, p: Pt, u: number): string | null {
+  for (const h of o.handles) if (Math.hypot(p[0] - h.x, p[1] - h.y) <= h.r + 4 * u) return h.id;
+  return null;
+}
+
+/** Direction from `c` to `p` in degrees (0 = right, clockwise on screen). */
+export const pointerAngle = (c: Pt, p: Pt) => (Math.atan2(p[1] - c[1], p[0] - c[0]) * 180) / Math.PI;
+
+/**
+ * Rotation while dragging the handle: the start angle plus how far the pointer has turned around the centre
+ * since the grab. Relative, so grabbing never makes the text jump; continuous over the full 360°, no snapping.
+ */
+export function rotateFromDrag(startRot: number, c: Pt, start: Pt, now: Pt): number {
+  return normDeg(startRot + pointerAngle(c, now) - pointerAngle(c, start));
+}
+
+/**
+ * How far to move a text's anchor when its unrotated box changes from `oldBox` to `newBox` (e.g. after editing
+ * the text) so the rotated top-left corner stays in place on the image instead of the text pivoting around
+ * the new centre. Returns 0/0 for unrotated text whose top-left didn't change.
+ */
+export function pinnedShift(oldBox: Rect, newBox: Rect, deg: number): Pt {
+  const tl = toImage([oldBox.x, oldBox.y], boxCenter(oldBox), deg);
+  const nc = boxCenter(newBox);
+  const ntl = toImage([newBox.x, newBox.y], nc, deg);
+  return [tl[0] - ntl[0], tl[1] - ntl[1]];
+}

@@ -34,6 +34,9 @@ const out = join(ROOT, "test", "out", "release-smoke.mp3");
 const etSrc = join(ROOT, "test", "fixtures", "metadata", "Urlaub 2024 – Café & Strand.jpg");
 const etOut = join(ROOT, "test", "out", "release-metadata.jpg");
 rmSync(etOut, { force: true });
+// Opening tools through the UI adds them to the user's Recent list: snapshot the settings and restore them at the end.
+const SETTINGS_KEY = "kit.settings.v1";
+const savedSettings = await ev(`localStorage.getItem(${JSON.stringify(SETTINGS_KEY)})`);
 const r = await ev(`(async () => {
   const inv = window.__TAURI_INTERNALS__.invoke;
   const first = (s) => s.split("\\n")[0].trim();
@@ -92,10 +95,72 @@ const r = await ev(`(async () => {
     etVer, etWrite, etArtist, uiVersion, uiFallback, uiHeading };
 })()`);
 console.log(JSON.stringify(r, null, 2));
+
+// Round-3 checks: exact tool count + per-category counts (sidebar), the new/changed tools open through the real
+// UI without console errors, and the ExifTool runtime folder is bundled next to the exe.
+const r2 = await ev(`(async () => {
+  const inv = window.__TAURI_INTERNALS__.invoke;
+  const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+  const errors = [];
+  const oe = console.error;
+  console.error = (...a) => { errors.push(a.map(String).join(" ")); oe.apply(console, a); };
+  const onErr = (e) => errors.push("error: " + (e.message ?? e.reason ?? e));
+  window.addEventListener("error", onErr);
+  window.addEventListener("unhandledrejection", onErr);
+  const back = async () => { const b = document.querySelector('button[aria-label="Back"]'); if (b) { b.click(); await sleep(300); } };
+  const setQuery = async (q) => {
+    const inp = document.querySelector('input[aria-label="Search tools"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(inp, q);
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+    await sleep(300);
+  };
+  await back();
+  const sidebar = {};
+  for (const b of document.querySelectorAll("aside button, nav button")) {
+    const c = b.querySelector(".count");
+    if (c) sidebar[b.textContent.replace(c.textContent, "").trim()] = Number(c.textContent);
+  }
+  const allBtn = [...document.querySelectorAll("aside button, nav button")].find((b) => b.textContent.trim().startsWith("All"));
+  allBtn?.click();
+  await sleep(300);
+  await setQuery("");
+  const allTools = document.querySelectorAll(".tool").length;
+  const opened = {};
+  for (const name of ["Song Identifier", "Bulk Remove Metadata", "Annotate Screenshot"]) {
+    await back();
+    await setQuery(name);
+    const card = [...document.querySelectorAll(".tool")].find((t) => t.querySelector("b")?.textContent.trim() === name);
+    const before = errors.length;
+    if (!card) { opened[name] = { found: false }; continue; }
+    card.querySelector("button").click();
+    await sleep(1200);
+    opened[name] = { found: true, heading: document.querySelector("main h1")?.textContent?.trim() ?? "", errors: errors.slice(before) };
+  }
+  await back();
+  await setQuery("");
+  const e = await inv("engines");
+  const bin = String(e.bin_dir).replace(/^[\\\\][\\\\][?][\\\\]/, "");
+  const size = (p) => inv("file_size", { path: p }).then((n) => n, (err) => -1);
+  const exiftoolExe = await size(bin + "\\\\exiftool.exe");
+  const exiftoolPl = await size(bin + "\\\\exiftool_files\\\\exiftool.pl");
+  console.error = oe;
+  window.removeEventListener("error", onErr);
+  window.removeEventListener("unhandledrejection", onErr);
+  return { sidebar, allTools, opened, binDir: bin, exiftoolExe, exiftoolPl, errors };
+})()`);
+console.log(JSON.stringify(r2, null, 2));
+const openOk = Object.entries(r2.opened).every(([n, o]) => o.found && o.heading === n && o.errors.length === 0);
+const expectCats = { All: 128, Video: 29, Audio: 14, Images: 22, PDF: 21, Documents: 7, Files: 12, Developer: 23 };
+const catsOk = Object.entries(expectCats).every(([c, n]) => r2.sidebar[c] === n);
+const ok2 = r2.allTools === 128 && catsOk && openOk && r2.exiftoolExe > 0 && r2.exiftoolPl > 0 && r2.errors.length === 0;
+console.log(ok2 ? "RELEASE ROUND-3 CHECKS: PASS" : "RELEASE ROUND-3 CHECKS: FAIL");
+
 await send("Page.captureScreenshot", { format: "png" }).then((s) =>
   import("node:fs").then((fs) => fs.writeFileSync(join(ROOT, "test", "release.png"), Buffer.from(s.data, "base64"))));
+// Restore the user's settings (Recent list etc.) and reload so the in-memory copy can't write the test state back.
+await ev(`(() => { const v = ${JSON.stringify(savedSettings)}; if (v === null) localStorage.removeItem(${JSON.stringify(SETTINGS_KEY)}); else localStorage.setItem(${JSON.stringify(SETTINGS_KEY)}, v); setTimeout(() => location.reload(), 50); return true; })()`);
 ws.close();
 const ok = r.convert === 0 && r.mp3Bytes > 1000 && r.tools > 80 && /ffmpeg version/.test(r.ffmpeg) && /qpdf/.test(r.qpdf) && r.notAllowed.startsWith("rejected") && /7-Zip/.test(r.sevenZip) && r.printed === "ok" && r.pdfBytes > 1000
   && /^[0-9]+[.][0-9]+$/.test(r.etVer) && r.etWrite === 0 && r.etArtist === "Kit Release" && r.uiVersion === r.etVer && !r.uiFallback && /Metadata Viewer/.test(r.uiHeading);
-console.log(ok ? "RELEASE SMOKE: PASS" : "RELEASE SMOKE: FAIL");
-process.exit(ok ? 0 : 1);
+console.log(ok && ok2 ? "RELEASE SMOKE: PASS" : "RELEASE SMOKE: FAIL");
+process.exit(ok && ok2 ? 0 : 1);

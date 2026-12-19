@@ -23,6 +23,7 @@
   const anyType = $derived(tool.accept?.includes("*"));
   const acceptLabel = $derived(anyType ? "Any file" : (tool.accept ?? []).slice(0, 6).map((e) => e.toUpperCase()).join(", ") + ((tool.accept?.length ?? 0) > 6 ? " …" : ""));
   const today = new Date().toISOString().slice(0, 10);
+  const inPlace = $derived(!!tool.inPlace?.(st.opts));
 
   // durations for media files, probed lazily
   let durations = $state<Record<string, string>>({});
@@ -43,6 +44,14 @@
     });
     if (!sel) return;
     addFiles(tool, await expandPaths(Array.isArray(sel) ? sel : [sel]));
+  }
+
+  async function browseFolder() {
+    const sel = await open({ directory: true, multiple: true });
+    if (!sel) return;
+    const entries = await expandPaths(Array.isArray(sel) ? sel : [sel]);
+    if (!entries.length) toast("That folder is empty.");
+    else addFiles(tool, entries);
   }
 
   async function changeFolder() {
@@ -89,8 +98,11 @@
     <div class="work">
       <section class="stack">
         <button class="drop" class:short={st.files.length > 0} onclick={browse}>
-          <Icon name="up" />Drop files here or click to browse<small>{acceptLabel}</small>
+          <Icon name="up" />Drop files{tool.folders ? " or folders" : ""} here or click to browse<small>{acceptLabel}</small>
         </button>
+        {#if tool.folders}
+          <div class="flex"><button class="outline" id="add-folder" onclick={browseFolder}><Icon name="folder" />Add folder…</button></div>
+        {/if}
         <div>
           <div class="between">
             <h2>Files <small>&ensp;{st.files.length}</small></h2>
@@ -131,8 +143,12 @@
   </div>
   <footer>
     <div class="flex grow">
-      <Icon name="folder" /><span class="cut" title={settings.outputRoot}>{settings.outputRoot} › {today}</span>
-      <button class="outline" onclick={changeFolder}>Change</button>
+      {#if inPlace}
+        <Icon name="alert" /><span class="cut" id="inplace-note">Originals will be overwritten · backup kept as NAME.ext_original</span>
+      {:else}
+        <Icon name="folder" /><span class="cut" title={settings.outputRoot}>{settings.outputRoot} › {today}</span>
+        <button class="outline" onclick={changeFolder}>Change</button>
+      {/if}
     </div>
     <button id="start" class="primary" title="Ctrl + Enter" disabled={!st.files.length || !!problem} onclick={start}>Start <Icon name="play" size={13} /></button>
   </footer>
