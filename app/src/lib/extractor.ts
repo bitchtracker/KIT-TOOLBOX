@@ -206,7 +206,11 @@ export function groupsToText(groups: Group[]): string {
     .join("\n\n");
 }
 
-const csvCell = (s: string) => (/[",\r\n;]/.test(s) || /^[=+\-@]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
+const csvCell = (s: string) => {
+  // quoting alone doesn't stop spreadsheets from evaluating a cell: prefix formulas with an apostrophe
+  const safe = /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+  return /[",\r\n;]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+};
 
 export function groupsToCsv(groups: Group[]): string {
   const rows = ["kind,value"];

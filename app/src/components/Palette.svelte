@@ -35,7 +35,7 @@
     openTool(t.id);
   }
   function key(e: KeyboardEvent) {
-    if (e.key === "Escape") { e.preventDefault(); close(); return; }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); return; }
     if (!list.length) return;
     if (e.key === "Enter") go(list[idx]);
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -47,7 +47,13 @@
   }
 </script>
 
-<dialog bind:this={dlg} onclose={close} onpointerdown={(e) => { if (e.target === dlg) close(); }}>
+<dialog
+  bind:this={dlg}
+  onclose={close}
+  oncancel={(e) => { e.preventDefault(); close(); }}
+  onkeydown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } }}
+  onpointerdown={(e) => { if (e.target === dlg) close(); }}
+>
   <div class="field">
     <Icon name="search" />
     <input bind:this={input} bind:value={q} aria-label="Find a tool" placeholder="Find a tool…" onkeydown={key} />

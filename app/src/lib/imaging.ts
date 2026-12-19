@@ -6,11 +6,19 @@ import { arrowGeometry, blurSigma, boxCenter, clipRect, detectBackground, gaussi
 const BROWSER_OK = ["png", "jpg", "jpeg", "jfif", "webp", "gif", "bmp", "avif", "ico", "svg"];
 
 function blobToImage(blob: Blob): Promise<HTMLImageElement> {
-  return new Promise((res, rej) => {
+  // Promise.withResolvers() isn't in this project's TS lib target (es2022)
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
     const img = new Image();
-    img.onload = () => res(img);
-    img.onerror = () => rej(new Error("This image could not be opened."));
-    img.src = URL.createObjectURL(blob);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("This image could not be opened."));
+    };
+    img.src = url;
   });
 }
 

@@ -69,14 +69,29 @@ function zipKind(b: Uint8Array): FileType {
 function textKind(b: Uint8Array, name: string): FileType | null {
   const n = Math.min(b.length, 8192);
   if (!n) return T("Empty file", "application/x-empty", "txt");
-  let bad = 0;
-  for (let i = 0; i < n; i++) {
-    const c = b[i];
-    if (c === 0) return null; // binary
-    if (c < 9 || (c > 13 && c < 32 && c !== 27)) bad++;
+  let s: string;
+  let isUtf16 = false;
+  if (n >= 4 && ((b[0] === 0xff && b[1] === 0xfe) || (b[0] === 0xfe && b[1] === 0xff))) {
+    // UTF-16 text with BOM (e.g. .reg exports, PowerShell 5 redirects)
+    isUtf16 = true;
+    const dec = new TextDecoder(b[0] === 0xff ? "utf-16le" : "utf-16be").decode(b.subarray(2, n));
+    let bad = 0;
+    for (let i = 0; i < dec.length; i++) {
+      const c = dec.charCodeAt(i);
+      if (c === 0 || c < 9 || (c > 13 && c < 32 && c !== 27)) bad++;
+    }
+    if (bad / Math.max(1, dec.length) > 0.02) return null;
+    s = dec.replace(/^\uFEFF/, "").trimStart();
+  } else {
+    let bad = 0;
+    for (let i = 0; i < n; i++) {
+      const c = b[i];
+      if (c === 0) return null; // binary
+      if (c < 9 || (c > 13 && c < 32 && c !== 27)) bad++;
+    }
+    if (bad / n > 0.02) return null;
+    s = new TextDecoder("utf-8").decode(b.subarray(0, n)).replace(/^\uFEFF/, "").trimStart();
   }
-  if (bad / n > 0.02) return null;
-  const s = new TextDecoder("utf-8").decode(b.subarray(0, n)).replace(/^\uFEFF/, "").trimStart();
   const low = s.slice(0, 600).toLowerCase();
   if (low.startsWith("<?xml") || low.startsWith("<svg")) {
     if (/<svg[\s>]/.test(low)) return T("SVG vector image", "image/svg+xml", "svg");
@@ -98,14 +113,17 @@ function textKind(b: Uint8Array, name: string): FileType | null {
   if (/^-----BEGIN (CERTIFICATE|PUBLIC KEY|RSA |EC |OPENSSH |PRIVATE KEY|PGP)/.test(s)) return T("Key / certificate (PEM)", "application/x-pem-file", "pem", ["crt", "cer", "key", "asc", "pub"]);
   if (/^[[{]/.test(s)) {
     try {
-      JSON.parse(new TextDecoder().decode(b).replace(/^\uFEFF/, ""));
+      const all = isUtf16
+        ? new TextDecoder(b[0] === 0xff ? "utf-16le" : "utf-16be").decode(b).replace(/^\uFEFF/, "")
+        : new TextDecoder().decode(b).replace(/^\uFEFF/, "");
+      JSON.parse(all);
       return T("JSON data", "application/json", "json", ["geojson", "ipynb", "har"]);
     } catch { /* not complete/valid JSON */ }
   }
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   if (["csv", "tsv"].includes(ext)) return T("CSV table", "text/csv", ext, ["csv", "tsv"]);
   if (["md", "markdown"].includes(ext)) return T("Markdown text", "text/markdown", "md", ["markdown"]);
-  const TEXT_EXT = ["txt", "log", "ini", "cfg", "conf", "yaml", "yml", "toml", "js", "ts", "css", "py", "bat", "cmd", "ps1", "c", "h", "cpp", "cs", "java", "rs", "go", "sql", "nfo", "lua", "sh", "json", "xml", "srt", "env", "gitignore", "reg", "properties"];
+  const TEXT_EXT = ["txt", "log", "ini", "cfg", "conf", "yaml", "yml", "toml", "js", "mjs", "cjs", "jsx", "ts", "tsx", "css", "scss", "sass", "less", "vue", "svelte", "php", "py", "bat", "cmd", "ps1", "c", "h", "cpp", "cs", "java", "rs", "go", "sql", "nfo", "lua", "sh", "json", "xml", "srt", "env", "gitignore", "reg", "properties", "html", "htm", "tex", "rst", "asm", "readme"];
   return T("Plain text", "text/plain", "txt", TEXT_EXT);
 }
 
@@ -165,8 +183,17 @@ export function detectType(b: Uint8Array, name = ""): FileType | null {
       return T("DOS/Windows program", "application/x-msdownload", "exe", ["com", "dll"]);
     }
     if (at(b, 0, [0x7f, 0x45, 0x4c, 0x46])) return T("Linux program (ELF)", "application/x-elf", "elf", ["so", "o", "bin", ""]);
-    if (at(b, 0, [0xcf, 0xfa, 0xed, 0xfe]) || at(b, 0, [0xca, 0xfe, 0xba, 0xbe]) && b[4] === 0) return T("macOS program (Mach-O)", "application/x-mach-binary", "macho", ["dylib", ""]);
-    if (at(b, 0, [0xca, 0xfe, 0xba, 0xbe])) return T("Java class", "application/java-vm", "class");
+    // Mach-O: big-endian and little-endian, 32/64-bit
+    if (at(b, 0, [0xfe, 0xed, 0xfa, 0xce]) || at(b, 0, [0xce, 0xfa, 0xed, 0xfe]) || at(b, 0, [0xfe, 0xed, 0xfa, 0xcf]) || at(b, 0, [0xcf, 0xfa, 0xed, 0xfe])) {
+      return T("macOS program (Mach-O)", "application/x-mach-binary", "macho", ["dylib", ""]);
+    }
+    if (at(b, 0, [0xca, 0xfe, 0xba, 0xbe])) {
+      // Java class: magic, minor (0), major version (45 = Java 1.1 … 80+)
+      // fat Mach-O: magic, count of architectures (big-endian, typically 1–20)
+      const major = (b[6] << 8) | b[7];
+      if (b[4] === 0 && b[5] === 0 && major >= 1 && major <= 30 && major < 45) return T("macOS program (Mach-O)", "application/x-mach-binary", "macho", ["dylib", ""]);
+      return T("Java class", "application/java-vm", "class");
+    }
     if (at(b, 0, [0x00, 0x61, 0x73, 0x6d])) return T("WebAssembly", "application/wasm", "wasm");
     if (at(b, 0, [0x4c, 0x00, 0x00, 0x00, 0x01, 0x14, 0x02, 0x00])) return T("Windows shortcut", "application/x-ms-shortcut", "lnk");
     if (str(b, 0, "regf")) return T("Windows registry hive", "application/octet-stream", "dat", ["hiv"]);

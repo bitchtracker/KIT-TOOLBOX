@@ -47,9 +47,10 @@ async function waitFor(fn, ms = 8000, step = 120) {
   }
   return last;
 }
+const PS = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 const ps = (cmd) => {
   try {
-    return execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", cmd], { encoding: "utf8" }).trim();
+    return execFileSync(existsSync(PS) ? PS : "powershell", ["-NoProfile", "-NonInteractive", "-Command", cmd], { encoding: "utf8" }).trim();
   } catch (e) {
     return "";
   }

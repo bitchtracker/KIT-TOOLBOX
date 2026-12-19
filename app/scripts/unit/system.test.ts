@@ -169,5 +169,25 @@ eq(S.fmtRate(1234, "IOPS"), "1234 IOPS", "rate custom unit");
 eq(S.storagePathParts("C:\\Users\\jdoe\\Downloads\\"), ["C:", "Users", "jdoe", "Downloads"], "storage path parts");
 eq(S.storagePathParts("C:\\"), ["C:"], "drive root parts");
 
+// ---------- review regressions ----------
+{
+  const wepOpen = `<WLANProfile><MSM><security><authEncryption><authentication>open</authentication><encryption>WEP</encryption></authEncryption>
+    <sharedKey><keyMaterial>abc123</keyMaterial></sharedKey></security></MSM></WLANProfile>`;
+  const p = S.parseWifiProfile("Old", wepOpen);
+  eq(p.auth, "WEP", "open-auth WEP is still WEP");
+  eq(S.wifiQrString(p), "WIFI:T:WEP;S:Old;P:abc123;;", "open-auth WEP QR includes the password");
+}
+{
+  const items: S.StartupItem[] = [
+    { id: "a", name: "Alpha", command: "a", location: "Registry (all users, 32-bit)", kind: "registry", scope: "machine", enabled: true },
+    { id: "b", name: "Zulu", command: "z", location: "Registry (all users)", kind: "registry", scope: "machine", enabled: true },
+    { id: "c", name: "Mike", command: "m", location: "Registry (all users, 32-bit)", kind: "registry", scope: "machine", enabled: true },
+    { id: "d", name: "Bravo", command: "b", location: "Registry (all users)", kind: "registry", scope: "machine", enabled: true },
+  ];
+  const g = S.groupStartup(items);
+  eq(g.map((x) => x.location), ["Registry (all users)", "Registry (all users, 32-bit)"], "machine registry sections stay together");
+  eq(g.map((x) => x.items.map((i) => i.name)), [["Bravo", "Zulu"], ["Alpha", "Mike"]], "sorted within each section");
+}
+
 console.log(`${n - fails}/${n} passed`);
 if (fails) process.exit(1);

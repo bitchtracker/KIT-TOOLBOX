@@ -31,6 +31,8 @@
   let loading = $state("");
   let previewUrl = $state("");
   let previewNote = $state("");
+  /** true once the preview was converted (or a conversion already failed), so an error never re-converts forever */
+  let previewTried = false;
   let audio = $state<HTMLAudioElement | undefined>();
   let playing = $state(false);
   let current = $state(0);
@@ -79,8 +81,10 @@
   }
 
   async function load(path: string) {
-    if (busy) cancel();
+    // a lookup for the previous file may still be running while phase === "details"
+    if (busy || phase === "details") cancel();
     const my = ++loadGen;
+    previewTried = false;
     if (waveId) void songidCancel(waveId); // stop decoding a file that is being replaced
     releasePreview();
     file = null;
@@ -125,6 +129,7 @@
         if (my !== loadGen) return;
         previewUrl = URL.createObjectURL(new Blob([bytes], { type: PLAYABLE[ext] }));
       } else {
+        previewTried = true; // already converted: if it still can't play, don't convert again
         await convertedPreview(path, my);
       }
     } catch {
@@ -150,6 +155,13 @@
 
   async function onAudioError() {
     if (!file || !previewUrl) return;
+    if (previewTried) {
+      // the converted preview failed too: stop instead of converting in a loop
+      releasePreview();
+      previewNote = "Preview isn't available for this file, but it can still be identified.";
+      return;
+    }
+    previewTried = true;
     const my = loadGen;
     releasePreview();
     try {
@@ -348,6 +360,7 @@
     if (busy || phase === "details") cancel();
     if (waveId) void songidCancel(waveId);
     loadGen++;
+    previewTried = false;
     releasePreview();
     file = null;
     result = null;

@@ -49,7 +49,8 @@ const ARROW = /^\s*((?:\d+:)?\d{1,2}:\d{1,2}(?:[.,]\d{1,3})?)\s*-->\s*((?:\d+:)?
 
 /** Parse SRT or WebVTT (format is auto-detected from the cue lines). */
 export function parseCues(text: string): Cue[] {
-  const blocks = text.replace(/\r\n?/g, "\n").split(/\n{2,}/);
+  // a blank separator line may contain spaces or tabs
+  const blocks = text.replace(/\r\n?/g, "\n").split(/\n[ \t]*(?:\n[ \t]*)+/);
   const cues: Cue[] = [];
   for (const b of blocks) {
     const lines = b.split("\n");

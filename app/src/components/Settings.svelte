@@ -5,6 +5,7 @@
   import { getVersion } from "@tauri-apps/api/app";
   import { engines, runCapture, defaultOutputRoot, reveal } from "../lib/backend";
   import { ACCENTS, applyAppearance, saveSettings, settings, toast } from "../lib/state.svelte";
+  import { syncKeepAwake } from "../lib/jobs.svelte";
 
   let versions = $state<Record<string, string>>({});
   let soffice = $state<string | null>(null);
@@ -80,7 +81,7 @@
       </div>
       <div class="between">
         Keep the PC awake while jobs run
-        <button role="switch" aria-label="Keep awake" aria-checked={settings.keepAwake} class="switch" onclick={() => set("keepAwake", !settings.keepAwake)}></button>
+        <button role="switch" aria-label="Keep awake" aria-checked={settings.keepAwake} class="switch" onclick={() => { set("keepAwake", !settings.keepAwake); syncKeepAwake(); }}></button>
       </div>
     </section>
 

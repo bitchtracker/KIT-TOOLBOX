@@ -246,7 +246,7 @@ export function parseColor(input: string): RGBA {
   const s = input.trim().toLowerCase().replace(/;$/, "").trim();
   if (!s) throw new Error("Enter a color, e.g. #3b82f6, rgb(59 130 246), hsl(217 91% 60%) or rebeccapurple");
   if (s === "transparent") return { r: 0, g: 0, b: 0, alpha: 0 };
-  if (NAMED_COLORS[s]) return parseHex(NAMED_COLORS[s].slice(1))!;
+  if (Object.prototype.hasOwnProperty.call(NAMED_COLORS, s)) return parseHex(NAMED_COLORS[s].slice(1))!;
   const hex = s.startsWith("#") ? s.slice(1) : /^[0-9a-f]{3,8}$/.test(s) && /\d/.test(s) ? s : null;
   if (hex !== null) {
     const c = parseHex(hex);

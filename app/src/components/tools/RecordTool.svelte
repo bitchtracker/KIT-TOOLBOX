@@ -31,9 +31,18 @@
   const meter = $derived(Math.max(0, Math.min(100, ((rec.level + 60) / 50) * 100)));
 
   function start() {
-    if (isScreen) startScreenRecording({ area: screens[screen]?.area ?? { x: 0, y: 0, w: 0, h: 0 }, fps, cursor, mic, countdown, hideKit });
+    const fail = (e: unknown) => {
+      // a failure during the countdown or startup must not leave the recorder stuck in "countdown"
+      if (rec.status !== "idle") {
+        rec.status = "idle";
+        rec.kind = "";
+        rec.error = String(e);
+      }
+      toast(String(e));
+    };
+    if (isScreen) startScreenRecording({ area: screens[screen]?.area ?? { x: 0, y: 0, w: 0, h: 0 }, fps, cursor, mic, countdown, hideKit }).catch(fail);
     else if (!mic) toast("No microphone found.");
-    else startAudioRecording({ mic, format });
+    else startAudioRecording({ mic, format }).catch(fail);
   }
 </script>
 

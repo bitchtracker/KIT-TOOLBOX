@@ -10,8 +10,12 @@ import type { InFile, Opt, RunCtx, ToolDef } from "../types";
 
 const STILL_EXT = IMAGE_EXT.filter((e) => e !== "gif");
 const SUB_EXT = ["srt", "ass", "ssa", "vtt"];
-/** Escape a Windows path for use inside an ffmpeg filter option value ('C\:/dir/file'). */
-const filterPath = (p: string) => `'${p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'")}'`;
+/** Escape a Windows path for use inside an ffmpeg filter option value. ffmpeg unescapes twice and a single quote
+ *  can't be escaped inside a quoted string, so escape both levels and leave the value unquoted. */
+const filterPath = (p: string) => {
+  const l1 = p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+  return l1.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\[/g, "\\[").replace(/\]/g, "\\]").replace(/,/g, "\\,").replace(/;/g, "\\;");
+};
 const FONT = filterPath("C:\\Windows\\Fonts\\arial.ttf");
 
 // ---------- Media Info ----------

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { diffLines, diffWordsWithSpace, diffChars, createTwoFilesPatch } from "diff";
+  import { diffArrays, diffWordsWithSpace, diffChars, createTwoFilesPatch } from "diff";
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "../Icon.svelte";
   import ToolHeader from "../ToolHeader.svelte";
@@ -14,20 +14,38 @@
   let ignoreWs = $state(false);
   let ignoreCase = $state(false);
 
-  const prep = (t: string) => {
-    let x = t.replace(/\r\n/g, "\n");
+  type Part = { value: string; added?: boolean; removed?: boolean; count?: number };
+
+  // Ignore case / spacing only decides which lines count as equal; the diff is always rendered from
+  // the original text, so the output never shows the normalised (lower-cased) version.
+  const normLine = (l: string) => {
+    let x = ignoreWs ? l.trim().replace(/\s+/g, " ") : l;
     if (ignoreCase) x = x.toLowerCase();
-    if (ignoreWs) x = x.split("\n").map((l) => l.trim().replace(/\s+/g, " ")).join("\n");
-    // a missing final newline would glue a changed last line to its replacement
-    if (mode === "lines" && x && !x.endsWith("\n")) x += "\n";
     return x;
   };
-  const parts = $derived.by(() => {
+  function lineParts(A: string, B: string, equal: (x: string, y: string) => boolean): Part[] {
+    const al = A.split("\n"), bl = B.split("\n");
+    const join = (arr: string[], start: number, n: number) => arr.slice(start, start + n).join("\n");
+    const out: Part[] = [];
+    let ia = 0, ib = 0;
+    for (const ch of diffArrays(al, bl, { comparator: equal })) {
+      const n = ch.value.length;
+      if (!n) continue;
+      if (ch.added) { out.push({ value: join(bl, ib, n), added: true, count: n }); ib += n; }
+      else if (ch.removed) { out.push({ value: join(al, ia, n), removed: true, count: n }); ia += n; }
+      else { out.push({ value: join(al, ia, n), count: n }); ia += n; ib += n; }
+    }
+    return out;
+  }
+  const parts = $derived.by((): Part[] => {
     if (!a && !b) return [];
-    const A = prep(a), B = prep(b);
-    if (mode === "lines") return diffLines(A, B);
-    if (mode === "words") return diffWordsWithSpace(A, B);
-    return diffChars(A, B);
+    if (mode === "lines") {
+      const A = a.replace(/\r\n?/g, "\n"), B = b.replace(/\r\n?/g, "\n");
+      const ignore = ignoreWs || ignoreCase;
+      return lineParts(A, B, (x, y) => x === y || (ignore && normLine(x) === normLine(y)));
+    }
+    // words / characters: no normalisation, so the display is the original text
+    return mode === "words" ? diffWordsWithSpace(a, b) : diffChars(a, b);
   });
   const stats = $derived.by(() => {
     let add = 0, del = 0;
@@ -38,8 +56,8 @@
     }
     return { add, del, same: parts.length > 0 && add === 0 && del === 0 };
   });
-  const unit = $derived(mode === "lines" ? "lines" : mode === "words" ? "characters" : "characters");
-  const patch = () => createTwoFilesPatch(aName, bName, prep(a), prep(b), "", "", { context: 3 });
+  const unit = $derived(mode === "lines" ? "lines" : "characters");
+  const patch = () => createTwoFilesPatch(aName, bName, a.replace(/\r\n?/g, "\n"), b.replace(/\r\n?/g, "\n"), "", "", { context: 3 });
 
   async function load(which: "a" | "b") {
     const p = await open({ multiple: false });
@@ -58,10 +76,12 @@
         <button class:on={mode === "words"} onclick={() => (mode = "words")}>Words</button>
         <button class:on={mode === "chars"} onclick={() => (mode = "chars")}>Characters</button>
       </div>
-      <div class="inline-opts">
-        <label><input type="checkbox" bind:checked={ignoreWs} /> Ignore spacing</label>
-        <label><input type="checkbox" bind:checked={ignoreCase} /> Ignore case</label>
-      </div>
+      {#if mode === "lines"}
+        <div class="inline-opts">
+          <label><input type="checkbox" bind:checked={ignoreWs} /> Ignore spacing</label>
+          <label><input type="checkbox" bind:checked={ignoreCase} /> Ignore case</label>
+        </div>
+      {/if}
     </div>
     <div class="flex">
       <button onclick={() => { [a, b] = [b, a]; [aName, bName] = [bName, aName]; }}>Swap</button>

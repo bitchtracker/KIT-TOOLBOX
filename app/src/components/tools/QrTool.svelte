@@ -55,17 +55,22 @@
     readResult = "Reading…";
     // Normalise through ffmpeg so HEIC/TIFF/rotated photos work, and keep the size sane.
     const tmp = await uniquePath(await tempDir(), "qr-read.png");
-    const r = await runCapture("ffmpeg", ["-hide_banner", "-y", "-i", p, "-vf", "scale='min(2000,iw)':-1", "-frames:v", "1", "-update", "1", tmp]);
-    if (r.code !== 0) { readResult = "Could not open this image."; return; }
-    const bytes = await readFile(tmp);
-    removeFile(tmp);
-    const bmp = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-    const canvas = new OffscreenCanvas(bmp.width, bmp.height);
-    const c = canvas.getContext("2d")!;
-    c.drawImage(bmp, 0, 0);
-    const data = c.getImageData(0, 0, bmp.width, bmp.height);
-    const code = jsQR(data.data, data.width, data.height, { inversionAttempts: "attemptBoth" });
-    readResult = code ? code.data : "No QR code found in this image.";
+    try {
+      const r = await runCapture("ffmpeg", ["-hide_banner", "-y", "-i", p, "-vf", "scale='min(2000,iw)':-1", "-frames:v", "1", "-update", "1", tmp]);
+      if (r.code !== 0) { readResult = "Could not open this image."; return; }
+      const bytes = await readFile(tmp);
+      const bmp = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+      const canvas = new OffscreenCanvas(bmp.width, bmp.height);
+      const c = canvas.getContext("2d")!;
+      c.drawImage(bmp, 0, 0);
+      const data = c.getImageData(0, 0, bmp.width, bmp.height);
+      const code = jsQR(data.data, data.width, data.height, { inversionAttempts: "attemptBoth" });
+      readResult = code ? code.data : "No QR code found in this image.";
+    } catch {
+      readResult = "Could not read this image.";
+    } finally {
+      await removeFile(tmp).catch(() => {});
+    }
   }
   async function copy(t: string) {
     await navigator.clipboard.writeText(t);

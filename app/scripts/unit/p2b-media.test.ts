@@ -99,5 +99,24 @@ check("SVG, JSON, SRT and plain text are recognised", () => {
 check("Windows program is recognised as EXE", () => eq(det(join(ROOT, "src-tauri", "bin", "ffmpeg.exe"))?.ext, "exe"));
 check("Random bytes are unknown", () => eq(det(M("big file (3.5 MB).bin")), null));
 
+// ---------- review regressions ----------
+check("cues: a separator line with spaces still splits cues", () => {
+  const cues = parseCues("1\n00:00:01,000 --> 00:00:02,000\nHello\n   \n2\n00:00:03,000 --> 00:00:04,000\nWorld\n");
+  eq(cues.length, 2);
+  eq(cues[0].text, "Hello");
+  eq(cues[1].text, "World");
+});
+{
+  const bytes = (...xs: number[]) => new Uint8Array([...xs, ...new Array(64).fill(0)]);
+  eq(detectType(bytes(0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 52), "Foo.class")?.ext, "class");
+  eq(detectType(bytes(0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2), "arm")?.ext, "macho");
+  eq(detectType(bytes(0xce, 0xfa, 0xed, 0xfe), "x")?.ext, "macho");
+  const text = "Windows Registry Editor Version 5.00\r\n";
+  const u16 = new Uint8Array(2 + text.length * 2);
+  u16[0] = 0xff; u16[1] = 0xfe;
+  for (let i = 0; i < text.length; i++) { u16[2 + i * 2] = text.charCodeAt(i) & 0xff; u16[3 + i * 2] = text.charCodeAt(i) >> 8; }
+  eq(detectType(u16, "x.reg")?.ext, "txt");
+}
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

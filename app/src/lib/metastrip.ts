@@ -184,8 +184,12 @@ export function planStrip(rows: MetaRow[], preset: Preset, o: PlanOpts = {}): Pl
 
   if (preset === "all") {
     const keepIcc = o.keepIcc !== false, keepOri = o.keepOrientation !== false;
+    const ori = rows.find((r) => isOrientation(r) && r.g0 === "EXIF");
+    // -all= deletes the whole EXIF (and XMP) block; only a non-default EXIF orientation is copied back below.
+    // Orientation 1 (upright) and XMP-only orientation are really removed, so they must not be in the "kept" list.
+    const oriKept = !!ori && Number(ori.num ?? 1) !== 1;
     for (const r of meta) {
-      if ((keepIcc && isIcc(r)) || (keepOri && isOrientation(r))) keptByChoice.push(r);
+      if ((keepIcc && isIcc(r)) || (keepOri && oriKept && ori !== undefined && r.key === ori.key)) keptByChoice.push(r);
       else targets.push(r);
     }
     if (targets.length) {
@@ -194,9 +198,8 @@ export function planStrip(rows: MetaRow[], preset: Preset, o: PlanOpts = {}): Pl
       // in TIFF-based files (TIFF, DNG, most RAW) IFD0 is the image's own directory: -all= keeps it, so its
       // descriptive tags (Make, Artist, Copyright, …) are deleted one by one
       for (const r of targets) if (r.g0 === "EXIF" && r.g1 === "IFD0") add(`-IFD0:${r.name}=`);
-      const ori = rows.find((r) => isOrientation(r) && r.g0 === "EXIF");
       // -all= also deletes the EXIF orientation; copy it back so portrait photos aren't shown sideways
-      if (keepOri && ori && Number(ori.num ?? 1) !== 1) args.push("-tagsFromFile", "@", "-EXIF:Orientation");
+      if (keepOri && oriKept) args.push("-tagsFromFile", "@", "-EXIF:Orientation");
     }
     if (keepIcc && meta.some(isIcc)) notes.push("Colour profile kept (switch it off to remove it as well).");
     if (rows.some((r) => r.g0 === "JUMBF") && targets.some((r) => r.g0 === "JUMBF")) notes.push("C2PA content credentials are removed as a whole.");

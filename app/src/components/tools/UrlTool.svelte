@@ -30,6 +30,14 @@
       return null;
     }
   });
+  // a URL may contain a malformed % escape in its path; decodeURIComponent would throw during render
+  const safeDecode = (s: string) => {
+    try {
+      return decodeURIComponent(s);
+    } catch {
+      return s;
+    }
+  };
 
   async function copy(t: string) {
     await navigator.clipboard.writeText(t);
@@ -61,7 +69,7 @@
     <div class="panel">
       <h2>URL parts</h2>
       <div class="line"><small class="k">Host</small><span class="grow cut">{parsed.u.host}</span></div>
-      <div class="line"><small class="k">Path</small><span class="grow cut">{decodeURIComponent(parsed.u.pathname)}</span></div>
+      <div class="line"><small class="k">Path</small><span class="grow cut">{safeDecode(parsed.u.pathname)}</span></div>
       {#each parsed.params as [k, v]}
         <div class="line"><small class="k">{k}</small><span class="grow cut mono">{v}</span><button class="icon" aria-label="Copy value" onclick={() => copy(v)}><Icon name="copy" /></button></div>
       {/each}

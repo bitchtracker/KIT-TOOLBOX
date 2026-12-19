@@ -134,5 +134,10 @@ export const VIDEO_EXT = ["mp4", "mov", "mkv", "webm", "avi", "m4v", "wmv", "flv
 export const AUDIO_EXT = ["mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "wma", "aiff", "aif", "alac", "amr", "ac3", "mka", "m4b"];
 export const IMAGE_EXT = ["jpg", "jpeg", "jfif", "png", "webp", "bmp", "tif", "tiff", "heic", "heif", "avif", "gif"];
 
-/** Escape a Windows path for use inside an ffmpeg filter option value ('C\\:/dir/file'). */
-export const filterPath = (p: string) => `'${p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'")}'`;
+/** Escape a Windows path for use inside an ffmpeg filter option value.
+ *  ffmpeg unescapes twice (option value level, then filtergraph level) and a single quote can't be escaped
+ *  inside a quoted string, so escape both levels and leave the value unquoted. */
+export const filterPath = (p: string) => {
+  const l1 = p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+  return l1.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\[/g, "\\[").replace(/\]/g, "\\]").replace(/,/g, "\\,").replace(/;/g, "\\;");
+};

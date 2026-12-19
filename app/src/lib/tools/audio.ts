@@ -26,13 +26,15 @@ export function keepFormat(f: InFile): [string, string[]] {
 const isVideoFile = (f: InFile) => VIDEO_EXT.includes(extOf(f.name));
 /** Map args: keep video (if any) + first audio track; keep cover art for audio files. */
 const mapFor = (f: InFile) => (isVideoFile(f) ? ["-map", "0:v:0?", "-map", "0:a:0"] : ["-map", "0:a:0"]);
+/** When keepFormat falls back to an audio container (m4a) the picture can't be copied into it. */
+const mapForOutput = (f: InFile, enc: string[]) => (enc.includes("-c:v") ? mapFor(f) : ["-vn", "-map", "0:a:0"]);
 
 export async function filterAudio(f: InFile, ctx: RunCtx, af: string, suffix: string) {
   const p = await probe(f.path);
   if (!p.hasAudio) throw new Error("No audio found in this file.");
   const [ext, enc] = keepFormat(f);
   const out = await ctx.out(outName(f, suffix, ext));
-  await ctx.ffmpeg(["-i", f.path, ...mapFor(f), "-af", af, ...enc, "-map_metadata", "0", ...(ext === "mp4" || ext === "mov" ? ["-movflags", "+faststart"] : []), out], p.duration);
+  await ctx.ffmpeg(["-i", f.path, ...mapForOutput(f, enc), "-af", af, ...enc, "-map_metadata", "0", ...(ext === "mp4" || ext === "mov" ? ["-movflags", "+faststart"] : []), out], p.duration);
   ctx.addOutput(out);
 }
 
@@ -227,7 +229,7 @@ export const audioTools: ToolDef[] = [
       const [ext, enc] = keepFormat(f);
       const out = await ctx.out(outName(f, "-normalized", ext));
       ctx.status(f.name);
-      await ctx.ffmpeg(["-i", f.path, ...mapFor(f), "-af", af, ...enc, "-map_metadata", "0", out], p.duration, [0.5, 1]);
+      await ctx.ffmpeg(["-i", f.path, ...mapForOutput(f, enc), "-af", af, ...enc, "-map_metadata", "0", out], p.duration, [0.5, 1]);
       ctx.addOutput(out);
       ctx.note(`${f.name}: ${Number(j.input_i).toFixed(1)} → ${I} LUFS`);
     },
@@ -276,7 +278,7 @@ export const audioTools: ToolDef[] = [
       const af = ctx.opts.pitch ? atempoChain(s) : `asetrate=${Math.round(rate * s)},aresample=${rate}`;
       const [ext, enc] = keepFormat(f);
       const out = await ctx.out(outName(f, `-${s}x`, ext));
-      await ctx.ffmpeg(["-i", f.path, "-map", "0:a:0", "-af", af, ...enc, "-map_metadata", "0", out], p.duration / s);
+      await ctx.ffmpeg(["-i", f.path, ...mapForOutput(f, enc), "-af", af, ...enc, "-map_metadata", "0", out], p.duration / s);
       ctx.addOutput(out);
     },
   },

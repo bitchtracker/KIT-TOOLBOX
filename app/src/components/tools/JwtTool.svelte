@@ -49,15 +49,22 @@
     return { bad: false, text: "No expiry set" };
   });
 
+  let verifySeq = 0;
   $effect(() => {
     void token;
     void secret;
     verify = null;
+    verifySeq++;
   });
 
   async function doVerify() {
     const p = parsed as any;
     if (!p?.header) return;
+    // the token or key may change while the signature check is running: ignore a stale result then
+    const my = ++verifySeq;
+    const set = (r: { ok: boolean; msg: string }) => {
+      if (my === verifySeq) verify = r;
+    };
     const alg: string = p.header.alg ?? "";
     const data = new TextEncoder().encode(`${p.parts[0]}.${p.parts[1]}`);
     const sig = b64urlBytes(p.parts[2]);
@@ -76,12 +83,12 @@
         const vp: any = alg.startsWith("PS") ? { name: "RSA-PSS", saltLength: Number(alg.slice(2)) / 8 } : alg.startsWith("ES") ? { name: "ECDSA", hash } : algo;
         ok = await crypto.subtle.verify(vp, key, sig, data);
       } else if (alg === "none") {
-        verify = { ok: false, msg: "alg is \"none\": the token is not signed at all." };
+        set({ ok: false, msg: "alg is \"none\": the token is not signed at all." });
         return;
       } else throw new Error(`Algorithm ${alg} is not supported here.`);
-      verify = ok ? { ok: true, msg: `Signature verified (${alg}).` } : { ok: false, msg: `Signature does NOT match (${alg}).` };
+      set(ok ? { ok: true, msg: `Signature verified (${alg}).` } : { ok: false, msg: `Signature does NOT match (${alg}).` });
     } catch (e: any) {
-      verify = { ok: false, msg: e?.message ?? String(e) };
+      set({ ok: false, msg: e?.message ?? String(e) });
     }
   }
   const pretty = (o: unknown) => JSON.stringify(o, null, 2);

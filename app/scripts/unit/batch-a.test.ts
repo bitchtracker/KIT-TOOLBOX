@@ -298,5 +298,26 @@ check("cidr: invalid input friendly errors", () => {
   for (const bad of ["", "300.1.1.1/24", "10.0.0.1/33", "2001:db8::/129", "hello", "01.2.3.4"]) assert.equal(parseCidr(bad).ok, false, bad);
 });
 
+// ---------- review regressions ----------
+check("extractor: csv cells that look like formulas are neutralised", () => {
+  const gs = extract("Call +49 30 1234567", ["phone"], { unique: true, sort: false, maskCards: false });
+  assert.equal(groupsToCsv(gs), "kind,value\r\nphone,'+49 30 1234567");
+});
+check("lines: trailing newline does not add an empty line", () => {
+  const r = processLines("a\nb\n", defaultOptions());
+  assert.equal(r.linesIn, 2);
+  assert.equal(r.output, "a\nb");
+  assert.equal(processLines("a\n", defaultOptions()).linesOut, 1);
+});
+check("lines: regex without unicode-only escapes", () => {
+  const r = processLines("a-b#c", opts({ find: "\\-", replace: "+", regex: true }));
+  assert.equal(r.error, "");
+  assert.equal(r.output, "a+b#c");
+});
+check("cron: day-of-week 7 with a step", () => {
+  assert.equal(parseCron("0 0 * * 7/1").ok, true);
+  assert.deepEqual(runs("0 0 * * 7/1", FROM, 1), ["2026-01-04 00:00:00"]);
+});
+
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail) process.exit(1);

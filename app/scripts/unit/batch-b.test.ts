@@ -1,6 +1,6 @@
 // Unit tests for batch B logic modules. Run: node scripts/unit/batch-b.test.ts
 import {
-  convertData, detectFormat, parseData, serializeData, formatFromPath, DEFAULT_OPTIONS, type ConvOptions,
+  convertData, detectFormat, parseData, serializeData, formatFromPath, sortKeysDeep, DEFAULT_OPTIONS, type ConvOptions,
 } from "../../src/lib/dataconv.ts";
 import {
   detectLang, formatCode, minifyCode, minifyMarkup, minifySql, formatXml, sizeStats, langFromPath, DEFAULT_FORMAT,
@@ -304,6 +304,23 @@ check("148 named colors", Object.keys(NAMED_COLORS).length === 148, String(Objec
   check("linear 90deg line left→right", near(line[0], 0, 1e-6) && near(line[1], 540, 1e-6) && near(line[2], 1920, 1e-6));
   const l180 = linearGradientLine(180, 1920, 1080);
   check("linear 180deg line top→bottom", near(l180[1], 0, 1e-6) && near(l180[3], 1080, 1e-6));
+}
+
+// ================================================================ review regressions
+{
+  check("sql minify backslash-escaped quote", minifySql("SELECT 'it\\'s -- here' AS a, b FROM t") === "SELECT 'it\\'s -- here' AS a,b FROM t", minifySql("SELECT 'it\\'s -- here' AS a, b FROM t"));
+  check("sql minify hash comment at line start", minifySql("SELECT 1\n# secret\nFROM t") === "SELECT 1 FROM t", minifySql("SELECT 1\n# secret\nFROM t"));
+  check("sql minify keeps the postgres # operator", minifySql("SELECT data #> '{a}' FROM t") === "SELECT data #> '{a}' FROM t", minifySql("SELECT data #> '{a}' FROM t"));
+  const html = '<input value="a = b">';
+  check("html minify keeps spaces inside quoted attribute values", minifyMarkup(html) === html, minifyMarkup(html));
+}
+await checkAsync("minify json keeps big integers exact", async () => (await minifyCode('{ "n": 12345678901234567890, "a": [1, 2] }', "json")) === '{"n":12345678901234567890,"a":[1,2]}');
+{
+  const o = sortKeysDeep(JSON.parse('{"__proto__": {"x": 1}, "b": 2, "a": 1}')) as Record<string, unknown>;
+  check("dataconv keeps __proto__ as an own key", Object.prototype.hasOwnProperty.call(o, "__proto__") && Object.getPrototypeOf(o) === Object.prototype && o.a === 1, JSON.stringify(Object.keys(o)));
+  let msg = "";
+  try { parseColor("constructor"); } catch (e) { msg = (e as Error).message; }
+  check("colors: prototype names give a friendly error", msg !== "" && !/is not a function/.test(msg), msg);
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);

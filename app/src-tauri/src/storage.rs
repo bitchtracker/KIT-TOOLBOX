@@ -301,7 +301,11 @@ fn build_tree(v: &[NodeRec], idx: usize, budget: &mut usize, depth: usize) -> St
 
 /// Total size of a folder (recursive, skips reparse points). Missing folders are 0.
 #[tauri::command]
-pub fn dir_size(path: String) -> u64 {
+pub async fn dir_size(path: String) -> u64 {
+    tokio::task::spawn_blocking(move || dir_size_sync(&path)).await.unwrap_or(0)
+}
+
+fn dir_size_sync(path: &str) -> u64 {
     fn sum(p: &Path) -> u64 {
         let Ok(rd) = std::fs::read_dir(p) else { return 0 };
         let mut total = 0u64;
@@ -324,7 +328,7 @@ pub fn dir_size(path: String) -> u64 {
         }
         total
     }
-    sum(Path::new(&path))
+    sum(Path::new(path))
 }
 
 // ------------------------------------------------------------------ drives
@@ -511,6 +515,8 @@ fn run_disk_test(app: &AppHandle, dir: &str, opts: &DiskSpeedOpts, cancel: Arc<A
         if blocks == 0 {
             return Err("test size must be at least one block".into());
         }
+        // The file is exactly blocks * block_bytes long; random offsets must stay inside it.
+        let file_bytes = blocks * block_bytes;
         let base = Path::new(dir);
         if !base.is_dir() {
             return Err(format!("{dir} is not a folder"));
@@ -589,7 +595,7 @@ fn run_disk_test(app: &AppHandle, dir: &str, opts: &DiskSpeedOpts, cancel: Arc<A
 
         // random 4K write + read
         const R: usize = 4096;
-        let slots = size_bytes / R;
+        let slots = file_bytes / R;
         let mut s: u64 = stamp | 1;
         let mut next = || {
             s ^= s << 13;

@@ -35,11 +35,15 @@
   ];
 
   function unwrapUrl(u: URL): URL | null {
-    for (const [h, p, key] of WRAPPERS) {
-      if (!h.test(u.hostname) || !p.test(u.pathname)) continue;
-      let target = key ? u.searchParams.get(key) : decodeURIComponent(u.search.slice(1));
-      if (u.hostname === "www.bing.com" && target?.startsWith("a1")) target = atob(target.slice(2).replace(/-/g, "+").replace(/_/g, "/"));
-      if (target && /^https?:\/\//i.test(target)) return new URL(target);
+    try {
+      for (const [h, p, key] of WRAPPERS) {
+        if (!h.test(u.hostname) || !p.test(u.pathname)) continue;
+        let target = key ? u.searchParams.get(key) : decodeURIComponent(u.search.slice(1));
+        if (u.hostname === "www.bing.com" && target?.startsWith("a1")) target = atob(target.slice(2).replace(/-/g, "+").replace(/_/g, "/"));
+        if (target && /^https?:\/\//i.test(target)) return new URL(target);
+      }
+    } catch {
+      // malformed percent-escapes, base64 or nested URL: leave the link as it is
     }
     return null;
   }
@@ -47,22 +51,26 @@
   function clean(raw: string): { out: string; removed: string[] } {
     let u: URL;
     try { u = new URL(raw); } catch { return { out: raw, removed: [] }; }
-    const removed: string[] = [];
-    for (let i = 0; unwrap && i < 3; i++) {
-      const inner = unwrapUrl(u);
-      if (!inner) break;
-      removed.push(`redirect via ${u.hostname}`);
-      u = inner;
+    try {
+      const removed: string[] = [];
+      for (let i = 0; unwrap && i < 3; i++) {
+        const inner = unwrapUrl(u);
+        if (!inner) break;
+        removed.push(`redirect via ${u.hostname}`);
+        u = inner;
+      }
+      for (const k of [...u.searchParams.keys()]) if (isTracker(k, u.hostname)) { u.searchParams.delete(k); removed.push(k); }
+      if (amazon && /(^|\.)amazon\.[a-z.]+$/.test(u.hostname)) {
+        const m = /\/(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{10})/.exec(u.pathname);
+        if (m) { const before = u.pathname + u.search; u.pathname = `/dp/${m[1]}`; u.search = ""; if (before !== u.pathname) removed.push("amazon extras"); }
+      }
+      if (/^#(?:Echobox|xtor)=/.test(u.hash)) { removed.push(u.hash); u.hash = ""; }
+      let out = u.toString();
+      if (!u.search && out.endsWith("?")) out = out.slice(0, -1);
+      return { out, removed };
+    } catch {
+      return { out: raw, removed: [] };
     }
-    for (const k of [...u.searchParams.keys()]) if (isTracker(k, u.hostname)) { u.searchParams.delete(k); removed.push(k); }
-    if (amazon && /(^|\.)amazon\.[a-z.]+$/.test(u.hostname)) {
-      const m = /\/(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{10})/.exec(u.pathname);
-      if (m) { const before = u.pathname + u.search; u.pathname = `/dp/${m[1]}`; u.search = ""; if (before !== u.pathname) removed.push("amazon extras"); }
-    }
-    if (/^#(?:Echobox|xtor)=/.test(u.hash)) { removed.push(u.hash); u.hash = ""; }
-    let out = u.toString();
-    if (!u.search && out.endsWith("?")) out = out.slice(0, -1);
-    return { out, removed };
   }
 
   const URL_RE = /\bhttps?:\/\/[^\s<>"'`)\]]+[^\s<>"'`)\].,;:!?]/gi;

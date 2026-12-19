@@ -137,8 +137,9 @@ export function parseWifiProfile(name: string, xml: string): ParsedWifi {
   const enc = xmlTag(xml, "encryption").toLowerCase();
   const nonBroadcast = /<nonBroadcast>\s*true\s*<\/nonBroadcast>/i.test(xml);
   let kind: ParsedWifi["auth"] = "WPA";
-  if (auth === "OPEN" || auth === "" || enc === "none") kind = "nopass";
-  else if (auth.startsWith("WEP") || enc === "wep") kind = "WEP";
+  // Windows stores WEP profiles with authentication "open" or "shared" plus encryption WEP
+  if (enc === "wep" || auth.startsWith("WEP") || auth === "SHARED") kind = "WEP";
+  else if (auth === "OPEN" || auth === "" || enc === "none") kind = "nopass";
   const security = kind === "nopass" ? "Open (no password)" : `${auth || kind}${enc ? " · " + enc.toUpperCase() : ""}`;
   return { ssid: name, key, auth: kind, security, hidden: nonBroadcast };
 }
@@ -320,12 +321,19 @@ export function findLeftoverCandidates(appName: string, folders: LeftoverFolder[
 // ---- Startup items ----
 const KIND_ORDER: Record<string, number> = { registry: 0, folder: 1, task: 2 };
 
+/** Order of the sections: user registry, machine registry, machine 32-bit, user folder, all-users folder, tasks. */
+function locationRank(it: StartupItem): number {
+  if (it.kind === "registry") return it.scope === "user" ? 0 : /32-bit/.test(it.location) ? 2 : 1;
+  if (it.kind === "folder") return it.scope === "user" ? 3 : 4;
+  return 5;
+}
+
 export function sortStartup(items: StartupItem[]): StartupItem[] {
   return [...items].sort((a, b) => {
     const k = (KIND_ORDER[a.kind] ?? 9) - (KIND_ORDER[b.kind] ?? 9);
     if (k) return k;
-    if (a.kind === "registry" && a.scope !== b.scope) return a.scope === "user" ? -1 : 1;
-    if (a.kind === "folder" && a.scope !== b.scope) return a.scope === "user" ? -1 : 1;
+    const r = locationRank(a) - locationRank(b);
+    if (r) return r;
     return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
   });
 }
@@ -335,10 +343,15 @@ export interface StartupGroup { location: string; items: StartupItem[] }
 export function groupStartup(items: StartupItem[]): StartupGroup[] {
   const sorted = sortStartup(items);
   const groups: StartupGroup[] = [];
+  const byLocation = new Map<string, StartupGroup>();
   for (const it of sorted) {
-    const last = groups[groups.length - 1];
-    if (last && last.location === it.location) last.items.push(it);
-    else groups.push({ location: it.location, items: [it] });
+    let g = byLocation.get(it.location);
+    if (!g) {
+      g = { location: it.location, items: [] };
+      byLocation.set(it.location, g);
+      groups.push(g);
+    }
+    g.items.push(it);
   }
   return groups;
 }

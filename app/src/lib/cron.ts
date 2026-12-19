@@ -74,7 +74,8 @@ function parseField(raw: string, def: (typeof DEFS)[number]): CronField {
       if (lo > hi) throw new Error(`${def.name}: range ${a}-${b} goes backwards`);
     } else {
       lo = num(range);
-      hi = stepStr !== undefined ? (def.key === "dow" ? 6 : def.max) : lo;
+      // 7 is Sunday in day-of-week: a range starting at 7 with a step must not have its upper bound reduced to 6
+      hi = stepStr !== undefined ? (def.key === "dow" ? (lo === 7 ? 7 : 6) : def.max) : lo;
     }
     for (let v = lo; v <= hi; v += step) set.add(def.key === "dow" && v === 7 ? 0 : v);
   }

@@ -6,6 +6,8 @@
   import { parseZone, zoneList, zoneUnblock, type ZoneItem } from "../../../lib/system";
 
   let chosen = $state<string[]>([]);
+  /** single entries the user removed from the list (e.g. a marked file found inside a chosen folder) */
+  let ignored = $state<string[]>([]);
   let items = $state<ZoneItem[]>([]);
   let loading = $state(false);
   let busy = $state(false);
@@ -17,6 +19,9 @@
   async function add(paths: string[]) {
     const next = [...new Set([...chosen, ...paths])];
     chosen = next;
+    // adding a path again brings back entries that were removed from the list earlier
+    const under = (p: string) => paths.some((n) => p === n || p.startsWith(n.replace(/[\\/]+$/, "") + "\\"));
+    ignored = ignored.filter((p) => !under(p));
     await refresh();
   }
   async function refresh() {
@@ -27,7 +32,7 @@
     loading = true;
     error = "";
     try {
-      items = await zoneList(chosen);
+      items = (await zoneList(chosen)).filter((it) => !ignored.includes(it.path));
     } catch (e) {
       error = String(e);
     } finally {
@@ -53,7 +58,8 @@
     busy = true;
     error = "";
     try {
-      const res = await zoneUnblock(chosen);
+      // only the listed entries (an entry removed from the list stays untouched)
+      const res = await zoneUnblock(items.map((it) => it.path));
       lastResult = `Removed the mark from ${res.removed} file${res.removed === 1 ? "" : "s"}${res.failed.length ? ` · ${res.failed.length} could not be changed` : ""}.`;
       toast(lastResult);
       await refresh();
@@ -65,12 +71,14 @@
   }
   function clear() {
     chosen = [];
+    ignored = [];
     items = [];
     lastResult = "";
   }
   function removePath(p: string) {
-    chosen = chosen.filter((x) => x !== p);
-    refresh();
+    if (chosen.includes(p)) chosen = chosen.filter((x) => x !== p);
+    else ignored = [...ignored, p]; // a file found inside a chosen folder
+    void refresh();
   }
   function info(raw: string | null) {
     return parseZone(raw ?? "");

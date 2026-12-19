@@ -40,7 +40,7 @@
     if (typeof p === "string") url = p;
   }
   async function go() {
-    if (!valid) return;
+    if (!valid || busy) return;
     busy = true;
     try {
       const dir = await makeOutputDir(settings.outputRoot);
@@ -48,11 +48,12 @@
       await htmlToPdf(normalized, out, { paper, landscape, backgrounds, margin: 0.4, wait_ms: wait * 1000 });
       last = out;
       toast(`Saved ${baseName(out)}`);
-      await reveal(out);
+      reveal(out).catch(() => {});
     } catch (e) {
       toast(String(e));
+    } finally {
+      busy = false;
     }
-    busy = false;
   }
 </script>
 

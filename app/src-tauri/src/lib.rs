@@ -290,24 +290,30 @@ fn walk(p: &Path, out: &mut Vec<FileEntry>, depth: usize) {
 
 /// Stat dropped/picked paths; folders are expanded recursively.
 #[tauri::command]
-fn expand_paths(paths: Vec<String>) -> Vec<FileEntry> {
-    let mut out = Vec::new();
-    for p in paths {
-        walk(Path::new(&p), &mut out, 0);
-    }
-    out
+async fn expand_paths(paths: Vec<String>) -> Vec<FileEntry> {
+    tokio::task::spawn_blocking(move || {
+        let mut out = Vec::new();
+        for p in paths {
+            walk(Path::new(&p), &mut out, 0);
+        }
+        out
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
-fn read_file(path: String) -> Result<tauri::ipc::Response, String> {
-    std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| format!("{path}: {e}"))
+async fn read_file(path: String) -> Result<tauri::ipc::Response, String> {
+    tokio::task::spawn_blocking(move || std::fs::read(&path).map(tauri::ipc::Response::new).map_err(|e| format!("{path}: {e}")))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-fn read_text(path: String) -> Result<String, String> {
-    std::fs::read(&path)
-        .map(|b| String::from_utf8_lossy(&b).to_string())
-        .map_err(|e| format!("{path}: {e}"))
+async fn read_text(path: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).to_string()).map_err(|e| format!("{path}: {e}")))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Raw-body write: the bytes are the request body, the target path is the `path` header (URI-encoded).
@@ -360,24 +366,35 @@ fn make_dir(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn file_size(path: String) -> u64 {
-    let p = Path::new(&path);
-    if p.is_dir() {
-        let mut v = Vec::new();
-        walk(p, &mut v, 0);
-        return v.iter().map(|e| e.size).sum();
-    }
-    std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+async fn file_size(path: String) -> u64 {
+    tokio::task::spawn_blocking(move || {
+        let p = Path::new(&path);
+        if p.is_dir() {
+            let mut v = Vec::new();
+            walk(p, &mut v, 0);
+            return v.iter().map(|e| e.size).sum();
+        }
+        std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
+    })
+    .await
+    .unwrap_or(0)
 }
 
 #[tauri::command]
-fn remove_file(path: String) -> Result<(), String> {
+async fn remove_file(path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || remove_file_sync(&path)).await.map_err(|e| e.to_string())?
+}
+
+fn remove_file_sync(path: &str) -> Result<(), String> {
     // Files: our own temp files and intermediate results. Folders: only inside our temp folder
     // (LibreOffice profiles, scratch dirs), never anywhere else.
-    let p = Path::new(&path);
+    let p = Path::new(path);
     if p.is_dir() {
+        use std::path::Component;
         let tmp = std::env::temp_dir().join("kit-tools");
-        if p.starts_with(&tmp) && p != tmp {
+        // Reject traversal components so a lexical prefix match can never escape the temp folder.
+        let has_parent = p.components().any(|c| matches!(c, Component::ParentDir));
+        if !has_parent && p.starts_with(&tmp) && p != tmp {
             let _ = std::fs::remove_dir_all(p);
         }
         return Ok(());

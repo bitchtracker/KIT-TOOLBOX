@@ -52,12 +52,14 @@ mod reg {
         };
         let mut ty = REG_VALUE_TYPE::default();
         let mut size = 0u32;
-        let r = unsafe { RegGetValueW(root, PCWSTR(pw.as_ptr()), nptr, RRF_RT_ANY, Some(&mut ty), None, Some(&mut size)) };
+        // RRF_NOEXPAND: return REG_EXPAND_SZ values unexpanded, and keep their real type
+        let flags = RRF_RT_ANY | RRF_NOEXPAND;
+        let r = unsafe { RegGetValueW(root, PCWSTR(pw.as_ptr()), nptr, flags, Some(&mut ty), None, Some(&mut size)) };
         if r != ERROR_SUCCESS {
             return None;
         }
         let mut buf = vec![0u8; (size as usize).max(1)];
-        let r = unsafe { RegGetValueW(root, PCWSTR(pw.as_ptr()), nptr, RRF_RT_ANY, Some(&mut ty), Some(buf.as_mut_ptr() as *mut _), Some(&mut size)) };
+        let r = unsafe { RegGetValueW(root, PCWSTR(pw.as_ptr()), nptr, flags, Some(&mut ty), Some(buf.as_mut_ptr() as *mut _), Some(&mut size)) };
         if r != ERROR_SUCCESS {
             return None;
         }
@@ -74,13 +76,18 @@ mod reg {
     }
 
     pub fn get_string(root: HKEY, path: &str, name: Option<&str>) -> Option<String> {
+        get_string_typed(root, path, name).map(|(s, _)| s)
+    }
+
+    /// Like get_string, but also returns the registry value type (REG_SZ / REG_EXPAND_SZ).
+    pub fn get_string_typed(root: HKEY, path: &str, name: Option<&str>) -> Option<(String, u32)> {
         let (ty, b) = get_raw(root, path, name)?;
         if ty != REG_SZ.0 && ty != REG_EXPAND_SZ.0 {
             return None;
         }
         let units: Vec<u16> = b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         let len = units.iter().position(|&c| c == 0).unwrap_or(units.len());
-        Some(String::from_utf16_lossy(&units[..len]))
+        Some((String::from_utf16_lossy(&units[..len]), ty))
     }
 
     pub fn exists(root: HKEY, path: &str) -> bool {
@@ -122,12 +129,17 @@ mod reg {
     }
 
     pub fn set_string(root: HKEY, path: &str, name: Option<&str>, v: &str) -> Result<(), String> {
+        set_string_typed(root, path, name, v, REG_SZ.0)
+    }
+
+    pub fn set_string_typed(root: HKEY, path: &str, name: Option<&str>, v: &str, ty: u32) -> Result<(), String> {
         let h = create(root, path)?;
         let nw = name.map(w);
         let ptr = nw.as_ref().map_or(PCWSTR::null(), |x| PCWSTR(x.as_ptr()));
         let wv: Vec<u16> = v.encode_utf16().chain(std::iter::once(0)).collect();
         let bytes: &[u8] = unsafe { std::slice::from_raw_parts(wv.as_ptr() as *const u8, wv.len() * 2) };
-        let r = unsafe { RegSetValueExW(h, ptr, None, REG_SZ, Some(bytes)) };
+        let ty = if ty == REG_EXPAND_SZ.0 { REG_EXPAND_SZ } else { REG_SZ };
+        let r = unsafe { RegSetValueExW(h, ptr, None, ty, Some(bytes)) };
         unsafe {
             let _ = RegCloseKey(h);
         }
@@ -226,9 +238,11 @@ mod reg {
     pub fn get_raw(_: usize, _: &str, _: Option<&str>) -> Option<(u32, Vec<u8>)> { None }
     pub fn get_dword(_: usize, _: &str, _: Option<&str>) -> Option<u32> { None }
     pub fn get_string(_: usize, _: &str, _: Option<&str>) -> Option<String> { None }
+    pub fn get_string_typed(_: usize, _: &str, _: Option<&str>) -> Option<(String, u32)> { None }
     pub fn exists(_: usize, _: &str) -> bool { false }
     pub fn set_dword(_: usize, _: &str, _: Option<&str>, _: u32) -> Result<(), String> { Err("only on Windows".into()) }
     pub fn set_string(_: usize, _: &str, _: Option<&str>, _: &str) -> Result<(), String> { Err("only on Windows".into()) }
+    pub fn set_string_typed(_: usize, _: &str, _: Option<&str>, _: &str, _: u32) -> Result<(), String> { Err("only on Windows".into()) }
     pub fn delete_value(_: usize, _: &str, _: &str) -> Result<(), String> { Err("only on Windows".into()) }
     pub fn delete_tree(_: usize, _: &str) -> Result<(), String> { Err("only on Windows".into()) }
     pub fn enum_values(_: usize, _: &str) -> Vec<(String, String)> { vec![] }
@@ -460,19 +474,25 @@ static ESC_SINCE: LazyLock<Mutex<Option<Instant>>> = LazyLock::new(|| Mutex::new
 #[cfg(windows)]
 unsafe extern "system" fn kb_hook(code: i32, wparam: windows::Win32::Foundation::WPARAM, lparam: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::Foundation::LRESULT;
-    use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    use windows::Win32::UI::WindowsAndMessaging::KBDLLHOOKSTRUCT;
     if code >= 0 {
-        // Holding Esc for 2 seconds unlocks (emergency exit).
-        let down = (GetAsyncKeyState(0x1B) as u16 & 0x8000) != 0;
-        let mut since = ESC_SINCE.lock().unwrap();
-        if down {
-            match *since {
-                Some(t) if t.elapsed() >= Duration::from_millis(2000) => KB_STOP.store(true, Ordering::SeqCst),
-                Some(_) => {}
-                None => *since = Some(Instant::now()),
+        // Holding Esc for 2 seconds unlocks (emergency exit). The key events must come from the hook itself:
+        // GetAsyncKeyState does not report keys that the hook swallows (returns 0).
+        let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+        if kb.vkCode == 0x1B {
+            let msg = wparam.0 as u32;
+            let mut since = ESC_SINCE.lock().unwrap();
+            if msg == 0x0100 || msg == 0x0104 {
+                // WM_KEYDOWN / WM_SYSKEYDOWN (also sent repeatedly while the key is held)
+                match *since {
+                    Some(t) if t.elapsed() >= Duration::from_millis(2000) => KB_STOP.store(true, Ordering::SeqCst),
+                    Some(_) => {}
+                    None => *since = Some(Instant::now()),
+                }
+            } else if msg == 0x0101 || msg == 0x0105 {
+                // WM_KEYUP / WM_SYSKEYUP
+                *since = None;
             }
-        } else {
-            *since = None;
         }
         return LRESULT(1);
     }
@@ -534,6 +554,10 @@ pub fn keyboard_lock_start(duration_ms: u64) -> Result<(), String> {
         }
         let duration_ms = duration_ms.clamp(1000, 24 * 3600 * 1000);
         KB_STOP.store(false, Ordering::SeqCst);
+        #[cfg(windows)]
+        {
+            *ESC_SINCE.lock().unwrap() = None;
+        }
         KB_UNTIL_MS.store(now_ms() + duration_ms, Ordering::SeqCst);
         KB_ACTIVE.store(true, Ordering::SeqCst);
         let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
@@ -589,8 +613,16 @@ pub fn keyboard_lock_start(duration_ms: u64) -> Result<(), String> {
                 {
                     use windows::Win32::Foundation::{LPARAM, WPARAM};
                     use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
-                    let esc_down = unsafe { (windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x1B) as u16 & 0x8000) != 0 };
-                    if KB_STOP.load(Ordering::SeqCst) || now_ms() >= KB_UNTIL_MS.load(Ordering::SeqCst) || esc_down {
+                    // kb_hook records when Esc went down; end the lock once it has been held for 2 seconds.
+                    {
+                        let since = ESC_SINCE.lock().unwrap();
+                        if let Some(t) = *since {
+                            if t.elapsed() >= Duration::from_millis(2000) {
+                                KB_STOP.store(true, Ordering::SeqCst);
+                            }
+                        }
+                    }
+                    if KB_STOP.load(Ordering::SeqCst) || now_ms() >= KB_UNTIL_MS.load(Ordering::SeqCst) {
                         let tid = KB_THREAD.load(Ordering::SeqCst);
                         if tid != 0 {
                             unsafe {
@@ -1187,13 +1219,17 @@ fn collect_zone(path: &str, out: &mut Vec<ZoneItem>, depth: usize) {
     }
 }
 
-#[tauri::command]
-pub fn zone_list(paths: Vec<String>) -> Vec<ZoneItem> {
+fn zone_list_sync(paths: Vec<String>) -> Vec<ZoneItem> {
     let mut out = Vec::new();
     for p in paths {
         collect_zone(&p, &mut out, 0);
     }
     out
+}
+
+#[tauri::command]
+pub async fn zone_list(paths: Vec<String>) -> Vec<ZoneItem> {
+    tokio::task::spawn_blocking(move || zone_list_sync(paths)).await.unwrap_or_default()
 }
 
 #[derive(Serialize)]
@@ -1204,8 +1240,12 @@ pub struct ZoneResult {
 }
 
 #[tauri::command]
-pub fn zone_unblock(paths: Vec<String>) -> ZoneResult {
-    let items = zone_list(paths);
+pub async fn zone_unblock(paths: Vec<String>) -> ZoneResult {
+    tokio::task::spawn_blocking(move || zone_unblock_sync(paths)).await.unwrap_or(ZoneResult { checked: 0, removed: 0, failed: Vec::new() })
+}
+
+fn zone_unblock_sync(paths: Vec<String>) -> ZoneResult {
+    let items = zone_list_sync(paths);
     let mut res = ZoneResult { checked: 0, removed: 0, failed: Vec::new() };
     for it in items {
         if it.raw.is_none() {
@@ -1434,6 +1474,31 @@ fn disk_instance_ids() -> Vec<(u32, String)> {
     out
 }
 
+/// Best-effort: flush the volume's cache, lock it and dismount it so the eject below is clean.
+/// Opening a volume handle can be denied without administrator rights; in that case Windows' PnP
+/// eject request still gets a chance to flush.
+#[cfg(windows)]
+fn flush_and_dismount_volume(letter: char) {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE};
+    use windows::Win32::Storage::FileSystem::{CreateFileW, FlushFileBuffers, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+    use windows::Win32::System::IO::DeviceIoControl;
+    const FSCTL_LOCK_VOLUME: u32 = 0x0009_0018;
+    const FSCTL_DISMOUNT_VOLUME: u32 = 0x0009_0020;
+    let wp = wide(&format!("\\\\.\\{letter}:"));
+    let Ok(h) = (unsafe {
+        CreateFileW(PCWSTR(wp.as_ptr()), (GENERIC_READ | GENERIC_WRITE).0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None)
+    }) else {
+        return;
+    };
+    unsafe {
+        let _ = FlushFileBuffers(h);
+        let _ = DeviceIoControl(h, FSCTL_LOCK_VOLUME, None, 0, None, 0, None, None);
+        let _ = DeviceIoControl(h, FSCTL_DISMOUNT_VOLUME, None, 0, None, 0, None, None);
+        let _ = CloseHandle(h);
+    }
+}
+
 #[tauri::command]
 pub fn eject_drive(letter: String) -> Result<(), String> {
     #[cfg(windows)]
@@ -1446,6 +1511,7 @@ pub fn eject_drive(letter: String) -> Result<(), String> {
             return Err("The Windows drive cannot be ejected.".into());
         }
         let disk = volume_first_disk(&l.to_string()).ok_or("Could not find that drive")?;
+        flush_and_dismount_volume(l);
         let ids = disk_instance_ids();
         let Some((_, instance)) = ids.iter().find(|(d, _)| *d == disk) else {
             return Err("Could not find the drive's device".into());
@@ -1581,7 +1647,11 @@ pub struct LeftoverFolder {
 }
 
 #[tauri::command]
-pub fn leftover_folders() -> Vec<LeftoverFolder> {
+pub async fn leftover_folders() -> Vec<LeftoverFolder> {
+    tokio::task::spawn_blocking(leftover_folders_sync).await.unwrap_or_default()
+}
+
+fn leftover_folders_sync() -> Vec<LeftoverFolder> {
     let mut roots: Vec<(String, PathBuf)> = Vec::new();
     if let Ok(a) = std::env::var("APPDATA") {
         roots.push(("AppData\\Roaming".into(), PathBuf::from(a)));
@@ -1853,15 +1923,15 @@ pub fn startup_set(id: String, on: bool) -> Result<(), String> {
         let (hive, _key, name) = (parts[0], parts[1], parts[2]);
         let (root, path) = reg_root_for(hive);
         if on {
-            let cmd = reg::get_string(HKEY_CURRENT_USER, STARTUP_BACKUP, Some(&id)).ok_or("The saved command was not found")?;
-            reg::set_string(root, &path, Some(name), &cmd)?;
+            let (cmd, ty) = reg::get_string_typed(HKEY_CURRENT_USER, STARTUP_BACKUP, Some(&id)).ok_or("The saved command was not found")?;
+            reg::set_string_typed(root, &path, Some(name), &cmd, ty)?;
             reg::delete_value(HKEY_CURRENT_USER, STARTUP_BACKUP, &id)?;
         } else {
             if hive != "hku" {
                 return Err("This item belongs to all users. Disabling it needs administrator rights.".into());
             }
-            let cmd = reg::get_string(root, &path, Some(name)).ok_or("This item no longer exists")?;
-            reg::set_string(HKEY_CURRENT_USER, STARTUP_BACKUP, Some(&id), &cmd)?;
+            let (cmd, ty) = reg::get_string_typed(root, &path, Some(name)).ok_or("This item no longer exists")?;
+            reg::set_string_typed(HKEY_CURRENT_USER, STARTUP_BACKUP, Some(&id), &cmd, ty)?;
             reg::delete_value(root, &path, name)?;
         }
         return Ok(());

@@ -47,13 +47,19 @@
     }
   }
 
-  async function load() {
+  async function load(keepUndo = false) {
     if (!folder) return;
     loading = true;
-    undo = [];
-    const list = (await listDir(folder)).filter((e) => !e.is_dir && !SKIP.test(e.name));
-    entries = await Promise.all(list.map(async (e) => ({ ...e, site: await siteOf(e.path) })));
-    loading = false;
+    if (!keepUndo) undo = [];
+    try {
+      const list = (await listDir(folder)).filter((e) => !e.is_dir && !SKIP.test(e.name));
+      entries = await Promise.all(list.map(async (e) => ({ ...e, site: await siteOf(e.path) })));
+    } catch (e) {
+      entries = [];
+      toast(String(e));
+    } finally {
+      loading = false;
+    }
   }
   $effect(() => {
     if (!folder) defaultOutputRoot().then((p) => { folder = dirName(p); load(); });
@@ -81,30 +87,38 @@
     busy = true;
     const done: { from: string; to: string }[] = [];
     let error = "";
-    for (const p of plan) {
-      try {
-        const to = await uniquePath(`${folder}\\${p.dest}`, p.e.name);
-        await movePath(p.e.path, to);
-        done.push({ from: p.e.path, to });
-      } catch (e) {
-        error ||= String(e);
+    const folderCount = summary.length;
+    try {
+      for (const p of plan) {
+        try {
+          const to = await uniquePath(`${folder}\\${p.dest}`, p.e.name);
+          await movePath(p.e.path, to);
+          done.push({ from: p.e.path, to });
+        } catch (e) {
+          error ||= String(e);
+        }
       }
+      undo = done;
+      entries = [];
+      toast(error ? `Moved ${done.length}; problem: ${error}` : `Moved ${done.length} files into ${folderCount} folders`);
+    } finally {
+      busy = false;
     }
-    undo = done;
-    entries = [];
-    busy = false;
-    toast(error ? `Moved ${done.length}; problem: ${error}` : `Moved ${done.length} files into ${summary.length} folders`);
   }
   async function revert() {
     busy = true;
     let n = 0;
-    for (const u of undo) {
-      try { await movePath(u.to, u.from); n++; } catch { /* keep going */ }
+    const left: { from: string; to: string }[] = [];
+    try {
+      for (const u of undo) {
+        try { await movePath(u.to, u.from); n++; } catch { left.push(u); }
+      }
+    } finally {
+      undo = left;
+      busy = false;
+      toast(left.length ? `Moved ${n} files back; ${left.length} could not be moved back` : `Moved ${n} files back`);
+      void load(true);
     }
-    undo = [];
-    busy = false;
-    toast(`Moved ${n} files back`);
-    load();
   }
 </script>
 

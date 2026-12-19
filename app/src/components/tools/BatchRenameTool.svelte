@@ -98,9 +98,13 @@
 
   /** Two-phase rename (via temporary names) so swaps and chains like a→b, b→c work. */
   async function renameAll(moves: { from: string; to: string }[]): Promise<{ done: { from: string; to: string }[]; error: string }> {
-    const sources = new Set(moves.map((m) => m.from.toLowerCase()));
-    for (const m of moves) {
-      if (!sources.has(m.to.toLowerCase()) && m.to.toLowerCase() !== m.from.toLowerCase() && (await pathExists(m.to))) return { done: [], error: `${baseName(m.to)} already exists in that folder.` };
+    try {
+      const sources = new Set(moves.map((m) => m.from.toLowerCase()));
+      for (const m of moves) {
+        if (!sources.has(m.to.toLowerCase()) && m.to.toLowerCase() !== m.from.toLowerCase() && (await pathExists(m.to))) return { done: [], error: `${baseName(m.to)} already exists in that folder.` };
+      }
+    } catch (e) {
+      return { done: [], error: String(e) };
     }
     const stamp = Date.now().toString(36);
     const tmp: { from: string; tmp: string; to: string }[] = [];
@@ -130,22 +134,35 @@
 
   async function apply() {
     busy = true;
-    const moves = changes.map((r) => ({ from: r.f.path, to: `${r.dir}\\${r.to}` }));
-    const { done, error } = await renameAll(moves);
-    const map = new Map(done.map((d) => [d.from.toLowerCase(), d.to]));
-    files = files.map((f) => (map.has(f.path.toLowerCase()) ? { ...f, path: map.get(f.path.toLowerCase())!, name: baseName(map.get(f.path.toLowerCase())!) } : f));
-    undo = done;
-    busy = false;
-    toast(error ? `Renamed ${done.length}; problem: ${error}` : `Renamed ${done.length} file${done.length === 1 ? "" : "s"}`);
+    try {
+      const moves = changes.map((r) => ({ from: r.f.path, to: `${r.dir}\\${r.to}` }));
+      const { done, error } = await renameAll(moves);
+      const map = new Map(done.map((d) => [d.from.toLowerCase(), d.to]));
+      files = files.map((f) => (map.has(f.path.toLowerCase()) ? { ...f, path: map.get(f.path.toLowerCase())!, name: baseName(map.get(f.path.toLowerCase())!) } : f));
+      undo = done;
+      toast(error ? `Renamed ${done.length}; problem: ${error}` : `Renamed ${done.length} file${done.length === 1 ? "" : "s"}`);
+    } catch (e) {
+      toast(String(e));
+    } finally {
+      busy = false;
+    }
   }
   async function revert() {
     busy = true;
-    const { done, error } = await renameAll(undo.map((u) => ({ from: u.to, to: u.from })));
-    const map = new Map(done.map((d) => [d.from.toLowerCase(), d.to]));
-    files = files.map((f) => (map.has(f.path.toLowerCase()) ? { ...f, path: map.get(f.path.toLowerCase())!, name: baseName(map.get(f.path.toLowerCase())!) } : f));
-    undo = [];
-    busy = false;
-    toast(error ? `Undo incomplete: ${error}` : `Restored ${done.length} name${done.length === 1 ? "" : "s"}`);
+    try {
+      const pending = undo;
+      const { done, error } = await renameAll(pending.map((u) => ({ from: u.to, to: u.from })));
+      const map = new Map(done.map((d) => [d.from.toLowerCase(), d.to]));
+      files = files.map((f) => (map.has(f.path.toLowerCase()) ? { ...f, path: map.get(f.path.toLowerCase())!, name: baseName(map.get(f.path.toLowerCase())!) } : f));
+      // keep the entries that could not be undone so the user can try again
+      const ok = new Set(done.map((d) => d.from.toLowerCase()));
+      undo = pending.filter((u) => !ok.has(u.to.toLowerCase()));
+      toast(error ? `Undo incomplete: ${error}` : `Restored ${done.length} name${done.length === 1 ? "" : "s"}`);
+    } catch (e) {
+      toast(String(e));
+    } finally {
+      busy = false;
+    }
   }
 </script>
 

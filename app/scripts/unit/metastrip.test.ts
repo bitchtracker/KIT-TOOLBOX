@@ -123,6 +123,9 @@ const photo = rows({
   ok(p2.targets.some((r) => S.isIcc(r)) && p2.keptByChoice.length === 0, "ICC targeted when not kept");
   const upright = photo.map((r) => (r.name === "Orientation" ? { ...r, val: "Horizontal (normal)", num: 1 } : r));
   ok(!S.planStrip(upright, "all").args.includes("-tagsFromFile"), "normal orientation isn't copied back");
+  const upPlan = S.planStrip(upright, "all");
+  ok(upPlan.targets.some(S.isOrientation) && !upPlan.preserve.some(S.isOrientation), "upright orientation is removed, not expected to stay");
+  ok(!upPlan.keptByChoice.some(S.isOrientation), "upright orientation isn't listed as kept by choice");
   const empty = rows({ "File:FileType": "PNG", "PNG:ImageWidth": 10, "PNG:ImageHeight": 10 });
   eq(S.planStrip(empty, "all").args, [], "nothing to remove → no args");
 }

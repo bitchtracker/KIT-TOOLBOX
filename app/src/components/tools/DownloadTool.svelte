@@ -82,11 +82,23 @@
     return ["-f", "bv*+ba/b", ...(res ? ["-S", res] : []), "--merge-output-format", "mp4/mkv"];
   }
 
+  let starting = $state(false);
   async function start() {
     if (!urls.length) {
       toast("Paste a link first.");
       return;
     }
+    if (starting) return;
+    starting = true;
+    try {
+      await beginDownload();
+    } catch (e) {
+      toast(String(e));
+    } finally {
+      starting = false;
+    }
+  }
+  async function beginDownload() {
     rememberOptions(def, st.opts);
     const bin = (await engines()).bin_dir;
     const opts = $state.snapshot(st.opts);
@@ -187,7 +199,7 @@
   </div>
   <footer>
     <div class="flex grow"><Icon name="Download" /><span>{urls.length} link{urls.length === 1 ? "" : "s"}</span></div>
-    <button class="primary" disabled={!urls.length} onclick={start}>{mode === "subs" ? "Get subtitles" : mode === "thumb" ? "Get thumbnail" : "Download"} <Icon name="play" size={13} /></button>
+    <button class="primary" disabled={!urls.length || starting} onclick={start}>{mode === "subs" ? "Get subtitles" : mode === "thumb" ? "Get thumbnail" : "Download"} <Icon name="play" size={13} /></button>
   </footer>
 {/if}
 

@@ -235,7 +235,37 @@ function tidyTag(tag: string): string {
       if (!out.endsWith(" ")) out += " ";
     } else out += c;
   }
-  return out.replace(/\s+(\/?>)$/, "$1").replace(/\s*=\s*/g, (m) => (m.includes("=") ? "=" : m));
+  return tidyEquals(out).replace(/\s+(\/?>)$/, "$1");
+}
+
+/** Remove whitespace around "=" in a tag, but never inside quoted attribute values. */
+function tidyEquals(tag: string): string {
+  let out = "", q = "";
+  for (let k = 0; k < tag.length; k++) {
+    const c = tag[k];
+    if (q) {
+      out += c;
+      if (c === q) q = "";
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      q = c;
+      out += c;
+      continue;
+    }
+    if (c === " ") {
+      if (out.endsWith("=") || tag[k + 1] === "=") continue;
+      out += c;
+      continue;
+    }
+    if (c === "=") {
+      if (out.endsWith(" ")) out = out.slice(0, -1);
+      out += c;
+      continue;
+    }
+    out += c;
+  }
+  return out;
 }
 
 const isConditional = (c: string) => /^<!--\s*\[if\b|^<!--\s*<!\[endif\]|\[endif\]\s*-->$|^<!--\s*<!-->/i.test(c);
@@ -355,9 +385,31 @@ export function minifySql(src: string): string {
       space();
       continue;
     }
+    if (c === "#") {
+      // MySQL-style line comment, only at the start of a line (# is also a PostgreSQL operator)
+      let lineStart = true;
+      for (let j = i - 1; j >= 0; j--) {
+        if (src[j] === "\n" || src[j] === "\r") break;
+        if (!/\s/.test(src[j])) {
+          lineStart = false;
+          break;
+        }
+      }
+      if (lineStart) {
+        const e = src.indexOf("\n", i);
+        i = e < 0 ? src.length : e + 1;
+        space();
+        continue;
+      }
+    }
     if (c === "'" || c === '"' || c === "`") {
       let k = i + 1;
       for (; k < src.length; k++) {
+        if (src[k] === "\\") {
+          // backslash escapes (MySQL, PostgreSQL E'...' strings): skip the escaped character
+          k++;
+          continue;
+        }
         if (src[k] === c) {
           if (src[k + 1] === c) k++;
           else break;
@@ -445,6 +497,26 @@ export async function formatCode(code: string, lang: CodeLang, opts: FormatOptio
   return prettierFormat(code, PARSER[lang]!, opts);
 }
 
+/** Strip insignificant whitespace from JSON text without re-serialising values
+ *  (JSON.parse/stringify would round big integers and drop duplicate keys). */
+function compactJson(src: string): string {
+  let out = "";
+  let inStr = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (inStr) {
+      out += c;
+      if (c === "\\") {
+        if (i + 1 < src.length) out += src[++i];
+      } else if (c === '"') inStr = false;
+    } else if (c === '"') {
+      inStr = true;
+      out += c;
+    } else if (!/\s/.test(c)) out += c;
+  }
+  return out;
+}
+
 /** Minify code. Throws on syntax errors or unsupported languages. */
 export async function minifyCode(code: string, lang: CodeLang): Promise<string> {
   switch (lang) {
@@ -458,7 +530,8 @@ export async function minifyCode(code: string, lang: CodeLang): Promise<string> 
       return csso.minify(code, { restructure: true }).css;
     }
     case "json":
-      return JSON.stringify(JSON.parse(code));
+      JSON.parse(code); // validates and gives a precise syntax error
+      return compactJson(code);
     case "html":
       return minifyMarkup(code, false);
     case "xml":

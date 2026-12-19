@@ -157,6 +157,11 @@ function lineColFromPos(text: string, pos: number): [number, number] {
   return [line, column];
 }
 
+/** Assign an own property even for keys like "__proto__" (plain assignment would change the prototype). */
+function setOwn(o: Record<string, unknown>, k: string, v: unknown): void {
+  Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
+}
+
 /** TOML dates → ISO strings, Date → ISO; leaves everything else intact. */
 function normalize(v: unknown): unknown {
   if (v instanceof Date) {
@@ -166,7 +171,7 @@ function normalize(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(normalize);
   if (v && typeof v === "object") {
     const o: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v)) o[k] = normalize(x);
+    for (const [k, x] of Object.entries(v)) setOwn(o, k, normalize(x));
     return o;
   }
   if (typeof v === "bigint") return Number.isSafeInteger(Number(v)) ? Number(v) : v.toString();
@@ -177,7 +182,7 @@ export function sortKeysDeep(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(sortKeysDeep);
   if (v && typeof v === "object") {
     const o: Record<string, unknown> = {};
-    for (const k of Object.keys(v).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) o[k] = sortKeysDeep((v as Record<string, unknown>)[k]);
+    for (const k of Object.keys(v).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) setOwn(o, k, sortKeysDeep((v as Record<string, unknown>)[k]));
     return o;
   }
   return v;

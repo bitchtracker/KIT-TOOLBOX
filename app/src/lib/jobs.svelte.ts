@@ -19,7 +19,8 @@ export class Cancelled extends Error {
 
 export const runningCount = () => jobs.filter((j) => j.status === "running").length;
 
-function updateAwake() {
+/** Apply the keep-awake setting to the current state (called when jobs start/end and when the setting changes). */
+export function syncKeepAwake() {
   keepAwake(settings.keepAwake && runningCount() > 0).catch(() => {});
 }
 
@@ -63,7 +64,7 @@ export function startJob(tool: ToolDef, files: InFile[], opts: Record<string, an
 }
 
 async function run(job: Job, tool: ToolDef, files: InFile[], opts: Record<string, any>) {
-  updateAwake();
+  syncKeepAwake();
   const temps: string[] = [];
   let tmpRoot = "";
   try {
@@ -73,7 +74,7 @@ async function run(job: Job, tool: ToolDef, files: InFile[], opts: Record<string
     job.status = "failed";
     job.error = `Could not create the output folder: ${e}`;
     job.endedAt = Date.now();
-    updateAwake();
+    syncKeepAwake();
     return;
   }
 
@@ -231,7 +232,7 @@ async function run(job: Job, tool: ToolDef, files: InFile[], opts: Record<string
     job.endedAt = Date.now();
     job.statusText =
       job.status === "done" ? "Done" : job.status === "cancelled" ? "Cancelled" : "Failed";
-    updateAwake();
+    syncKeepAwake();
     if (job.status === "done" && settings.openWhenDone && job.outputs.length) reveal(job.outputs[0]).catch(() => {});
   }
 }

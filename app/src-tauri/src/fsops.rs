@@ -53,7 +53,11 @@ pub struct DirEntry {
 }
 
 #[tauri::command]
-pub fn list_dir(path: String) -> Result<Vec<DirEntry>, String> {
+pub async fn list_dir(path: String) -> Result<Vec<DirEntry>, String> {
+    tokio::task::spawn_blocking(move || list_dir_sync(path)).await.map_err(|e| e.to_string())?
+}
+
+fn list_dir_sync(path: String) -> Result<Vec<DirEntry>, String> {
     let rd = std::fs::read_dir(&path).map_err(|e| format!("{path}: {e}"))?;
     let mut out = Vec::new();
     for e in rd.flatten() {

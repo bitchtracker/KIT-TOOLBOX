@@ -66,7 +66,10 @@ export function unescapeSep(s: string): string {
 
 export function splitLines(text: string): string[] {
   if (text === "") return [];
-  return text.replace(/\r\n?/g, "\n").split("\n");
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  // a final newline terminates the last line, it doesn't start an empty one
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+  return lines;
 }
 
 const collatorNatural = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -134,7 +137,15 @@ export function processLines(text: string, o: LineOptions, rng: (n: number) => n
   if (o.find) {
     let re: RegExp;
     try {
-      re = new RegExp(o.regex ? o.find : escapeRe(o.find), o.findCase ? "gu" : "giu");
+      const src = o.regex ? o.find : escapeRe(o.find);
+      const flags = o.findCase ? "g" : "gi";
+      try {
+        re = new RegExp(src, flags + "u");
+      } catch (e) {
+        // patterns like \- or \# are fine without the unicode flag
+        if (!o.regex) throw e;
+        re = new RegExp(src, flags);
+      }
     } catch (e) {
       res.error = "Invalid regular expression: " + (e instanceof Error ? e.message.replace(/^Invalid regular expression: /, "") : String(e));
       re = /(?!)/g;
