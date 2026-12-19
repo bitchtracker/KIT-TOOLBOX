@@ -379,12 +379,19 @@ pub fn clipboard_list() -> Vec<ClipEntry> {
 }
 
 fn mark_own_write() {
-    let mut s = STORE.lock().unwrap();
-    s.skip_next = true;
-    #[cfg(windows)]
-    {
-        s.seq = win::sequence();
-    }
+  let mut s = STORE.lock().unwrap();
+  s.skip_next = true;
+  #[cfg(windows)]
+  {
+    s.seq = win::sequence();
+  }
+}
+
+/// The clipboard write didn't happen, so the next real copy must not be skipped.
+fn abort_own_write() {
+  if let Ok(mut s) = STORE.lock() {
+    s.skip_next = false;
+  }
 }
 
 #[tauri::command]
@@ -392,7 +399,10 @@ pub fn clipboard_copy_text(text: String) -> Result<(), String> {
     mark_own_write();
     #[cfg(windows)]
     {
-        win::write_text(&text)?;
+        if let Err(e) = win::write_text(&text) {
+            abort_own_write();
+            return Err(e);
+        }
         let seq = win::sequence();
         let mut s = STORE.lock().unwrap();
         s.seq = seq;
@@ -418,7 +428,10 @@ pub fn clipboard_copy(id: String) -> Result<(), String> {
             let img = image::open(&path).map_err(|err| format!("The image file is gone: {err}"))?.to_rgba8();
             let dib = rgba_to_dib(&img);
             mark_own_write();
-            win::write_dib(&dib)?;
+            if let Err(e) = win::write_dib(&dib) {
+                abort_own_write();
+                return Err(e);
+            }
             let seq = win::sequence();
             STORE.lock().unwrap().seq = seq;
             Ok(())

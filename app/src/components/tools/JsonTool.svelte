@@ -70,10 +70,14 @@
     toast("Copied to clipboard");
   }
   async function openFile() {
-    const p = await open({ filters: [{ name: "JSON", extensions: ["json", "txt", "geojson", "jsonc"] }] });
-    if (typeof p === "string") {
-      input = await readText(p);
-      pretty();
+    try {
+      const p = await open({ filters: [{ name: "JSON", extensions: ["json", "txt", "geojson", "jsonc"] }] });
+      if (typeof p === "string") {
+        input = await readText(p);
+        pretty();
+      }
+    } catch (e) {
+      toast(`Could not open the file: ${e}`);
     }
   }
   async function saveFile() {

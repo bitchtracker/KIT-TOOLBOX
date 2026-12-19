@@ -189,9 +189,13 @@ async fn run_process(
     let status = child.wait().await.map_err(|e| e.to_string())?;
     let stdout = out.await.unwrap_or_default();
     let stderr = err.await.unwrap_or_default();
-    procs.pids.lock().unwrap().remove(&id);
+    // `pids` is always locked before `cancelled`, so cancel_process can't leave a stale cancelled flag.
+    let cancelled = {
+        let mut pids = procs.pids.lock().unwrap();
+        pids.remove(&id);
+        procs.cancelled.lock().unwrap().remove(&id).unwrap_or(false)
+    };
     procs.stdins.lock().await.remove(&id);
-    let cancelled = procs.cancelled.lock().unwrap().remove(&id).unwrap_or(false);
     Ok(ProcResult { code: status.code().unwrap_or(-1), cancelled, stdout, stderr })
 }
 
@@ -245,9 +249,11 @@ async fn run_capture(app: AppHandle, program: String, args: Vec<String>) -> Resu
 /// Kill a running process and its children (yt-dlp spawns ffmpeg).
 #[tauri::command]
 async fn cancel_process(procs: State<'_, Arc<Procs>>, id: String) -> Result<(), String> {
-    let pid = procs.pids.lock().unwrap().get(&id).copied();
+    let pids = procs.pids.lock().unwrap();
+    let pid = pids.get(&id).copied();
     if let Some(pid) = pid {
-        procs.cancelled.lock().unwrap().insert(id, true);
+        procs.cancelled.lock().unwrap().insert(id, true); // while pids is held: the flag belongs to the running process
+        drop(pids);
         let mut cmd = std::process::Command::new("taskkill");
         cmd.args(["/T", "/F", "/PID", &pid.to_string()]);
         #[cfg(windows)]
@@ -267,7 +273,25 @@ struct FileEntry {
     size: u64,
 }
 
+/// Junctions, mount points and symlinks: never descend into them when expanding dropped folders.
+fn is_link_like(p: &Path) -> bool {
+    let Ok(m) = std::fs::symlink_metadata(p) else { return true };
+    if m.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        return m.file_attributes() & 0x400 != 0; // FILE_ATTRIBUTE_REPARSE_POINT
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 fn walk(p: &Path, out: &mut Vec<FileEntry>, depth: usize) {
+    if is_link_like(p) {
+        return;
+    }
     if p.is_dir() {
         if depth > 8 {
             return;
@@ -335,13 +359,21 @@ fn write_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
 }
 
 fn percent_decode(s: &str) -> String {
+    let hex = |c: u8| -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        }
+    };
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                out.push(v);
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push((h << 4) | l);
                 i += 3;
                 continue;
             }

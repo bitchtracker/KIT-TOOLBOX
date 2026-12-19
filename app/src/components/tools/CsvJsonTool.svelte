@@ -5,6 +5,7 @@
   import ToolHeader from "../ToolHeader.svelte";
   import { baseName, readText, stemOf } from "../../lib/backend";
   import { copyText, saveAndShow } from "../../lib/toolkit";
+  import { toast } from "../../lib/state.svelte";
 
   let dir = $state<"csv2json" | "json2csv">("csv2json");
   let input = $state("");
@@ -51,11 +52,15 @@
   });
 
   async function load() {
-    const p = await open({ multiple: false, filters: [{ name: "CSV / JSON", extensions: ["csv", "tsv", "txt", "json"] }] });
-    if (typeof p !== "string") return;
-    input = await readText(p);
-    name = stemOf(baseName(p));
-    dir = /\.json$/i.test(p) ? "json2csv" : "csv2json";
+    try {
+      const p = await open({ multiple: false, filters: [{ name: "CSV / JSON", extensions: ["csv", "tsv", "txt", "json"] }] });
+      if (typeof p !== "string") return;
+      input = await readText(p);
+      name = stemOf(baseName(p));
+      dir = /\.json$/i.test(p) ? "json2csv" : "csv2json";
+    } catch (e) {
+      toast(`Could not open the file: ${e}`);
+    }
   }
   const outExt = $derived(dir === "csv2json" ? "json" : "csv");
 </script>

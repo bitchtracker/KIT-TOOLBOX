@@ -70,7 +70,8 @@ export async function saveCanvas(c: HTMLCanvasElement, name: string, fmt: "png" 
 }
 
 export async function copyCanvas(c: HTMLCanvasElement) {
-  const blob: Blob = await new Promise((res) => c.toBlob((b) => res(b!), "image/png"));
+  const blob: Blob | null = await new Promise((res) => c.toBlob(res, "image/png"));
+  if (!blob) throw new Error("Could not encode the image for the clipboard.");
   await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
 }
 
@@ -395,14 +396,25 @@ export function renderBeautify(c: HTMLCanvasElement, img: CanvasImageSource & { 
     ctx.roundRect(x, y, iw, ih, r);
   };
   if (o.shadow > 0) {
-    ctx.save();
-    ctx.shadowColor = `rgba(0,0,0,${(0.15 + o.shadow / 200).toFixed(2)})`;
-    ctx.shadowBlur = (o.shadow / 100) * 60 * s;
-    ctx.shadowOffsetY = (o.shadow / 100) * 18 * s;
-    path();
-    ctx.fillStyle = "#000";
-    ctx.fill();
-    ctx.restore();
+    // Draw only the shadow: fill the rounded rect on a scratch canvas, then punch the rect out again so it
+    // doesn't show as a solid black box through transparent or semi-transparent image pixels.
+    const sc = document.createElement("canvas");
+    sc.width = c.width;
+    sc.height = c.height;
+    const sx = sc.getContext("2d")!;
+    sx.shadowColor = `rgba(0,0,0,${(0.15 + o.shadow / 200).toFixed(2)})`;
+    sx.shadowBlur = (o.shadow / 100) * 60 * s;
+    sx.shadowOffsetY = (o.shadow / 100) * 18 * s;
+    sx.fillStyle = "#000";
+    sx.beginPath();
+    sx.roundRect(x, y, iw, ih, r);
+    sx.fill();
+    sx.shadowColor = "transparent";
+    sx.globalCompositeOperation = "destination-out";
+    sx.beginPath();
+    sx.roundRect(x, y, iw, ih, r);
+    sx.fill();
+    ctx.drawImage(sc, 0, 0);
   }
   ctx.save();
   path();

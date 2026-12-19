@@ -30,6 +30,14 @@ impl NetSpeed {
     }
 }
 
+/// Removes the cancel token however the command ends (error, cancel, timeout, …).
+struct TokenGuard(Arc<NetSpeed>, String);
+impl Drop for TokenGuard {
+    fn drop(&mut self) {
+        self.0.done(&self.1);
+    }
+}
+
 #[tauri::command]
 pub fn netspeed_cancel(state: State<'_, Arc<NetSpeed>>, id: String) {
     if let Some(n) = state.cancels.lock().unwrap().get(&id) {
@@ -144,36 +152,34 @@ pub async fn netspeed_ping(state: State<'_, Arc<NetSpeed>>, id: String, test: Op
         let base = base_url(&test);
         let url = format!("{base}/__down?bytes=0");
         let cancel = state.token(&id);
+        let _guard = TokenGuard(Arc::clone(&state), id.clone());
         let mut samples = Vec::new();
         let timeout = timeout_for(&test, 15_000);
-        // One warm-up request so the first sample isn't a cold TLS connection.
+        // One client for all samples (keeps the connection warm) and one warm-up request so the first
+        // sample isn't a cold connection.
+        let client = make_client()?;
         {
-            let client = make_client()?;
             let op = client.GetAsync(&Uri::CreateUri(&HSTRING::from(url.as_str())).map_err(|e| map_http_error(&e))?).map_err(|e| map_http_error(&e))?;
             let resp = await_op!(op, cancel, timeout);
             let status = resp.StatusCode().map_err(|e| map_http_error(&e))?.0 as u16;
             if !(200..300).contains(&status) {
-                state.done(&id);
                 return Err(format!("service: The speed test service answered with HTTP {status}."));
             }
             let read = resp.Content().and_then(|c| c.ReadAsStringAsync()).map_err(|e| map_http_error(&e))?;
             let _ = await_op!(read, cancel, timeout);
         }
         for _ in 0..5 {
-            let client = make_client()?;
             let started = std::time::Instant::now();
             let op = client.GetAsync(&Uri::CreateUri(&HSTRING::from(url.as_str())).map_err(|e| map_http_error(&e))?).map_err(|e| map_http_error(&e))?;
             let resp = await_op!(op, cancel, timeout);
             let status = resp.StatusCode().map_err(|e| map_http_error(&e))?.0 as u16;
             if !(200..300).contains(&status) {
-                state.done(&id);
                 return Err(format!("service: The speed test service answered with HTTP {status}."));
             }
             let read = resp.Content().and_then(|c| c.ReadAsStringAsync()).map_err(|e| map_http_error(&e))?;
             let _ = await_op!(read, cancel, timeout);
             samples.push(started.elapsed().as_secs_f64() * 1000.0);
         }
-        state.done(&id);
         let min = samples.iter().cloned().fold(f64::INFINITY, f64::min);
         let avg = samples.iter().sum::<f64>() / samples.len() as f64;
         let jitter = if samples.len() > 1 {
@@ -202,6 +208,7 @@ pub async fn netspeed_download(state: State<'_, Arc<NetSpeed>>, id: String, byte
         let base = base_url(&test);
         let url = format!("{base}/__down?bytes={bytes}");
         let cancel = state.token(&id);
+        let _guard = TokenGuard(Arc::clone(&state), id.clone());
         let timeout = timeout_for(&test, 60_000);
         let client = make_client()?;
         let started = std::time::Instant::now();
@@ -209,7 +216,6 @@ pub async fn netspeed_download(state: State<'_, Arc<NetSpeed>>, id: String, byte
         let resp = await_op!(op, cancel, timeout);
         let status = resp.StatusCode().map_err(|e| map_http_error(&e))?.0 as u16;
         if !(200..300).contains(&status) {
-            state.done(&id);
             return Err(format!("service: The speed test service answered with HTTP {status}."));
         }
         let read = resp.Content().and_then(|c| c.ReadAsBufferAsync()).map_err(|e| map_http_error(&e))?;
@@ -228,7 +234,6 @@ pub async fn netspeed_download(state: State<'_, Arc<NetSpeed>>, id: String, byte
             _ = tokio::time::sleep(timeout) => { let _ = handle.Cancel(); return Err("timeout: The speed test service did not answer in time.".into()); }
         };
         let ms = started.elapsed().as_secs_f64() * 1000.0;
-        state.done(&id);
         if len == 0 {
             return Err("service: The speed test service sent no data.".into());
         }
@@ -255,6 +260,7 @@ pub async fn netspeed_upload(state: State<'_, Arc<NetSpeed>>, id: String, bytes:
         let base = base_url(&test);
         let url = format!("{base}/__up");
         let cancel = state.token(&id);
+        let _guard = TokenGuard(Arc::clone(&state), id.clone());
         let timeout = timeout_for(&test, 60_000);
         // Deterministic payload (repeating pattern) so the server gets real, incompressible-enough data.
         let chunk = "Kit-Speed-Test-0123456789abcdefghijklmnopqrstuvwxyz-ABCDEFGHIJKLMNOPQRSTUVWXYZ!";
@@ -276,13 +282,11 @@ pub async fn netspeed_upload(state: State<'_, Arc<NetSpeed>>, id: String, bytes:
         let resp = await_op!(op, cancel, timeout);
         let status = resp.StatusCode().map_err(|e| map_http_error(&e))?.0 as u16;
         if !(200..300).contains(&status) {
-            state.done(&id);
             return Err(format!("service: The speed test service answered with HTTP {status}."));
         }
         let read = resp.Content().and_then(|c| c.ReadAsStringAsync()).map_err(|e| map_http_error(&e))?;
         let _ = await_op!(read, cancel, timeout);
         let ms = started.elapsed().as_secs_f64() * 1000.0;
-        state.done(&id);
         let secs = (ms / 1000.0).max(1e-6);
         Ok(TransferResult { bytes: bytes as u64, ms, mbps: bytes as f64 * 8.0 / secs / 1_000_000.0 })
     }

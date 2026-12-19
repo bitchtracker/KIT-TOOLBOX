@@ -142,6 +142,8 @@ check("ro: reject create", !ro("  CREATE TABLE z(a)"));
 check("ro: reject alter", !ro("ALTER TABLE t ADD c"));
 check("ro: reject update", !ro("UPDATE t SET a=1"));
 check("ro: reject pragma assignment", !ro("PRAGMA query_only = OFF"));
+check("ro: reject function-style pragma assignment", !ro("PRAGMA cache_size(10)") && !ro("PRAGMA wal_checkpoint(TRUNCATE)"));
+check("ro: allow function-style metadata pragmas", ro("PRAGMA table_info('customers')") && ro("PRAGMA foreign_key_list('orders')") && ro("PRAGMA integrity_check(1)"));
 check("ro: reject empty", !ro("  -- only a comment"));
 const rej = Q.checkReadOnly("DELETE FROM t");
 check("ro: friendly message", !rej.ok && /read-only/.test(rej.reason), rej);

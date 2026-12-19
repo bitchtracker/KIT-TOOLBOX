@@ -4,6 +4,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { readText } from "../../lib/backend";
   import { copyText } from "../../lib/toolkit";
+  import { toast } from "../../lib/state.svelte";
 
   let text = $state("");
   const STOP = new Set("the a an and or of to in is it that for on with as was at by be this are from but not have has had you i he she they we his her its their our your my me them do does did so if then than there here what which who when where why how all any can will would should could just also into about over more most no yes up out der die das und ist ein eine zu den von mit sich des auf für im dem nicht es als auch an er sie wir ich".split(" "));
@@ -32,8 +33,12 @@
   };
 
   async function load() {
-    const p = await open({ multiple: false, filters: [{ name: "Text", extensions: ["txt", "md", "csv", "html", "srt", "log", "json", "xml"] }] });
-    if (typeof p === "string") text = await readText(p);
+    try {
+      const p = await open({ multiple: false, filters: [{ name: "Text", extensions: ["txt", "md", "csv", "html", "srt", "log", "json", "xml"] }] });
+      if (typeof p === "string") text = await readText(p);
+    } catch (e) {
+      toast(`Could not open the file: ${e}`);
+    }
   }
 </script>
 

@@ -5,6 +5,7 @@
   import ToolHeader from "../ToolHeader.svelte";
   import { baseName, readText } from "../../lib/backend";
   import { copyText } from "../../lib/toolkit";
+  import { toast } from "../../lib/state.svelte";
 
   let a = $state("");
   let b = $state("");
@@ -60,10 +61,14 @@
   const patch = () => createTwoFilesPatch(aName, bName, a.replace(/\r\n?/g, "\n"), b.replace(/\r\n?/g, "\n"), "", "", { context: 3 });
 
   async function load(which: "a" | "b") {
-    const p = await open({ multiple: false });
-    if (typeof p !== "string") return;
-    const t = await readText(p);
-    if (which === "a") { a = t; aName = baseName(p); } else { b = t; bName = baseName(p); }
+    try {
+      const p = await open({ multiple: false });
+      if (typeof p !== "string") return;
+      const t = await readText(p);
+      if (which === "a") { a = t; aName = baseName(p); } else { b = t; bName = baseName(p); }
+    } catch (e) {
+      toast(`Could not open the file: ${e}`);
+    }
   }
 </script>
 

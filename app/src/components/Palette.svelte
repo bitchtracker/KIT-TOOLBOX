@@ -52,7 +52,12 @@
   onclose={close}
   oncancel={(e) => { e.preventDefault(); close(); }}
   onkeydown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } }}
-  onpointerdown={(e) => { if (e.target === dlg) close(); }}
+  onpointerdown={(e) => {
+    if (e.target !== dlg) return;
+    // only clicks outside the dialog box close it; its own padding is not the backdrop
+    const r = dlg.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close();
+  }}
 >
   <div class="field">
     <Icon name="search" />

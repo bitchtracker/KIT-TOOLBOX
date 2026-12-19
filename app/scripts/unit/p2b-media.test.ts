@@ -1,7 +1,7 @@
 // Unit tests for the Phase 2b pure modules. Run: node scripts/unit/p2b-media.test.ts
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { decodeSubtitle, parseCues, retime, retimeAss, toSrt, toVtt, vttToTranscript, parseStamp } from "../../src/lib/subtitles.ts";
+import { decodeSubtitle, parseCues, retime, retimeAss, toSrt, toVtt, vttToTranscript, parseStamp, plainText } from "../../src/lib/subtitles.ts";
 import { buildIco, icoSizes } from "../../src/lib/ico.ts";
 import { detectType } from "../../src/lib/filetype.ts";
 
@@ -117,6 +117,10 @@ check("cues: a separator line with spaces still splits cues", () => {
   for (let i = 0; i < text.length; i++) { u16[2 + i * 2] = text.charCodeAt(i) & 0xff; u16[3 + i * 2] = text.charCodeAt(i) >> 8; }
   eq(detectType(u16, "x.reg")?.ext, "txt");
 }
+
+// ---------- review regressions (35-39) ----------
+eq(plainText("Tom &amp; Jerry &amp;lt;b&amp;gt;"), "Tom & Jerry &lt;b&gt;");
+eq(plainText("<i>Hi</i> &lt;ok&gt;"), "Hi <ok>");
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

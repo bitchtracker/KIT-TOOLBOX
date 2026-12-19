@@ -155,6 +155,19 @@ export async function listFields(path: string): Promise<FieldInfo[]> {
   });
 }
 
+// The standard Helvetica font only encodes Windows-1252. Characters outside it (Cyrillic, Greek, CJK,
+// emoji…) make pdf-lib throw an unhelpful WinAnsi error, so check up front and say what's wrong.
+const WIN_ANSI_EXTRA = new Set("€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ");
+function winAnsiSafe(s: string): boolean {
+  for (const ch of s) {
+    const c = ch.codePointAt(0)!;
+    if ((c >= 0x20 && c <= 0x7e) || (c >= 0xa0 && c <= 0xff) || c === 0x09 || c === 0x0a || c === 0x0d) continue;
+    if (WIN_ANSI_EXTRA.has(ch)) continue;
+    return false;
+  }
+  return true;
+}
+
 export async function fillForm(path: string, values: Record<string, string | boolean>, flatten: boolean): Promise<Uint8Array> {
   const lib = await loadPdfLib(path);
   const form = lib.getForm();
@@ -162,7 +175,11 @@ export async function fillForm(path: string, values: Record<string, string | boo
   for (const [name, v] of Object.entries(values)) {
     const f = form.getFieldMaybe(name);
     if (!f || f.isReadOnly()) continue;
-    if (f instanceof PDFTextField) f.setText(String(v ?? ""));
+    if (f instanceof PDFTextField) {
+      const text = String(v ?? "");
+      if (!winAnsiSafe(text)) throw new Error(`The field "${name}" contains characters the built-in PDF font can't show (only Latin text and common symbols are supported).`);
+      f.setText(text);
+    }
     else if (f instanceof PDFCheckBox) (v ? f.check() : f.uncheck());
     else if (f instanceof PDFDropdown || f instanceof PDFOptionList) { if (v) f.select(String(v)); else f.clear(); }
     else if (f instanceof PDFRadioGroup) { if (v) f.select(String(v)); else f.clear(); }

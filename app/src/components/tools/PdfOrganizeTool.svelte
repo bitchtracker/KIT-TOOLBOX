@@ -101,7 +101,8 @@
     if (drag?.active && drag.over !== drag.from) {
       const arr = [...pages];
       const [m] = arr.splice(drag.from, 1);
-      arr.splice(drag.over, 0, m);
+      // the drop marker sits before the hovered page; after removing the dragged item, indices above it shift by one
+      arr.splice(drag.over > drag.from ? drag.over - 1 : drag.over, 0, m);
       pages = arr;
     }
     setTimeout(() => (drag = null));

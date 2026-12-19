@@ -54,15 +54,19 @@
   const error = $derived(saveError || result.err);
 
   async function encodeFile() {
-    const p = await open({});
-    if (typeof p !== "string") return;
-    const b = await readFile(p);
-    mode = "encode";
-    input = "";
-    const enc = bytesToB64(b);
-    fileNote = `${baseName(p)} · ${fmtBytes(b.length)} → ${fmtBytes(enc.length)} of text`;
-    await navigator.clipboard.writeText(enc);
-    toast("Base64 copied to clipboard");
+    try {
+      const p = await open({});
+      if (typeof p !== "string") return;
+      const b = await readFile(p);
+      mode = "encode";
+      input = "";
+      const enc = bytesToB64(b);
+      fileNote = `${baseName(p)} · ${fmtBytes(b.length)} → ${fmtBytes(enc.length)} of text`;
+      await navigator.clipboard.writeText(enc);
+      toast("Base64 copied to clipboard");
+    } catch (e) {
+      toast(`Could not encode the file: ${e}`);
+    }
   }
   async function saveDecoded() {
     saveError = "";

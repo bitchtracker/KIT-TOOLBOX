@@ -7,7 +7,15 @@
   const STORE = "kit.colors.v1";
   let hex = $state("#3fb68b");
   let input = $state("");
-  let history = $state<string[]>(JSON.parse(localStorage.getItem(STORE) ?? "[]"));
+  function loadHistory(): string[] {
+    try {
+      const v = JSON.parse(localStorage.getItem(STORE) ?? "[]");
+      return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  }
+  let history = $state<string[]>(loadHistory());
   const canEyedrop = typeof (window as any).EyeDropper === "function";
 
   // ---- conversions ----

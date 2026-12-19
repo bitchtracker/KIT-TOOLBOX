@@ -20,7 +20,24 @@ fn read_json(name: &str) -> Option<serde_json::Value> {
 }
 
 fn write_json(name: &str, v: &serde_json::Value) {
-    let _ = std::fs::write(kit_data().join(name), v.to_string());
+    // Write a temp file and swap it in, so a crash can't leave a half-written state file behind.
+    let dir = kit_data();
+    let tmp = dir.join(format!("{name}.tmp"));
+    if std::fs::write(&tmp, v.to_string()).is_err() {
+        return;
+    }
+    #[cfg(windows)]
+    unsafe {
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
+        let from = wide(&tmp.to_string_lossy());
+        let to = wide(&dir.join(name).to_string_lossy());
+        let _ = MoveFileExW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr()), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::fs::rename(&tmp, dir.join(name));
+    }
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -650,19 +667,22 @@ pub fn keyboard_lock_start(duration_ms: u64) -> Result<(), String> {
 #[tauri::command]
 pub async fn pixel_test_open(app: tauri::AppHandle, monitor: Option<usize>) -> Result<(), String> {
     use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
-    if let Some(w) = app.get_webview_window("pixel-test") {
-        let _ = w.close();
-    }
     let monitors = app.available_monitors().unwrap_or_default();
-    let win = WebviewWindowBuilder::new(&app, "pixel-test", WebviewUrl::App("index.html?pixel=1".into()))
-        .title("Dead Pixel Test")
-        .decorations(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .inner_size(640.0, 480.0)
-        .build()
-        .map_err(|e| format!("Could not open the test window: {e}"))?;
+    // Reuse the window if it's already open: closing and immediately re-creating the same label can race
+    // ("label already exists").
+    let win = if let Some(w) = app.get_webview_window("pixel-test") {
+        w
+    } else {
+        WebviewWindowBuilder::new(&app, "pixel-test", WebviewUrl::App("index.html?pixel=1".into()))
+            .title("Dead Pixel Test")
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .inner_size(640.0, 480.0)
+            .build()
+            .map_err(|e| format!("Could not open the test window: {e}"))?
+    };
     if let Some(m) = monitor.and_then(|i| monitors.get(i)) {
         let _ = win.set_fullscreen_on_monitor(tauri::PhysicalPosition::new(m.position().x as f64, m.position().y as f64));
     } else {

@@ -342,7 +342,7 @@ export const pdfTools: ToolDef[] = [
       const size = Number(ctx.opts.size) || 10;
       const start = Number(ctx.opts.start) || 0;
       const skip = ctx.opts.skipFirst ? 1 : 0;
-      const total = pages.length - skip + start - 1;
+      const total = pages.length - skip;
       pages.forEach((page, i) => {
         if (i < skip) return;
         const n = i - skip + start;
@@ -476,6 +476,7 @@ export const pdfTools: ToolDef[] = [
       const pdf = await loadPdfJs(f.path);
       const parts: string[] = [];
       for (let i = 1; i <= pdf.numPages; i++) {
+        if (ctx.isCancelled()) break;
         const page = await pdf.getPage(i);
         const tc = await page.getTextContent();
         let s = "";
@@ -489,6 +490,7 @@ export const pdfTools: ToolDef[] = [
         ctx.progress(i / pdf.numPages);
       }
       await pdf.destroy();
+      if (ctx.isCancelled()) return; // don't write a truncated text file
       const text = parts.join("\n\n").trim();
       const empty = !text.replace(/--- Page \d+ ---/g, "").trim();
       if (empty) {

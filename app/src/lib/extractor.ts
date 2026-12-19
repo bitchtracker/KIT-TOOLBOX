@@ -77,7 +77,12 @@ export function luhn(digits: string): boolean {
 
 export function maskCard(digits: string): string {
   const d = digits.replace(/\D/g, "");
-  return "•".repeat(Math.max(0, d.length - 4)).replace(/(.{4})/g, "$1 ") + d.slice(-4);
+  if (d.length <= 4) return d;
+  const hidden = "•".repeat(d.length - 4);
+  const parts: string[] = [];
+  for (let i = 0; i < hidden.length; i += 4) parts.push(hidden.slice(i, i + 4));
+  parts.push(d.slice(-4));
+  return parts.join(" ");
 }
 
 function validDate(y: number, m: number, d: number): boolean {
@@ -135,7 +140,7 @@ function findPhones(text: string): string[] {
   return out;
 }
 
-function findKind(kind: Kind, text: string): string[] {
+function findKind(kind: Kind, text: string, colorSelected = true): string[] {
   switch (kind) {
     case "email":
       return all(/(?<![\w.%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,}(?![\w-])/g, text).map((m) => m[0]);
@@ -153,7 +158,7 @@ function findKind(kind: Kind, text: string): string[] {
       return findPhones(text);
     case "hashtag":
       return all(/(?<![\p{L}\p{N}_&#\/])#([\p{L}\p{N}_]*\p{L}[\p{L}\p{N}_]*)/gu, text)
-        .filter((m) => !isHexColorBody(m[1]))
+        .filter((m) => !colorSelected || !isHexColorBody(m[1])) // #cafe only yields to the colour kind when that kind is wanted
         .map((m) => m[0]);
     case "mention":
       return all(/(?<![\w.@])@([A-Za-z0-9_](?:[A-Za-z0-9_.]*[A-Za-z0-9_])?)(?![\w@])/g, text).map((m) => m[0]);
@@ -179,7 +184,7 @@ export function extract(text: string, kinds: Kind[], o: ExtractOptions): Group[]
     if (!kinds.includes(k.id)) continue;
     let values: string[];
     try {
-      values = findKind(k.id, text);
+      values = findKind(k.id, text, kinds.includes("color"));
     } catch {
       values = [];
     }

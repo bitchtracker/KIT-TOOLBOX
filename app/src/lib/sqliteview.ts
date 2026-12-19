@@ -105,6 +105,13 @@ const WRITE_WORDS = /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|ATTACH|DETACH|VAC
 
 export type ReadOnlyCheck = { ok: true; statements: string[] } | { ok: false; reason: string };
 
+// Function-style PRAGMAs that only read metadata; any other PRAGMA name(...) may be an assignment.
+const READ_PRAGMA_FNS: Record<string, true> = {
+  table_info: true, table_xinfo: true, table_list: true, index_list: true, index_info: true, index_xinfo: true,
+  foreign_key_list: true, foreign_key_check: true, integrity_check: true, quick_check: true, database_list: true,
+  compile_options: true, function_list: true, module_list: true, pragma_list: true, collation_list: true,
+};
+
 /**
  * Only SELECT / PRAGMA (reading) / EXPLAIN / WITH / VALUES statements are allowed.
  * Comments, leading whitespace and multiple statements are handled; keywords inside strings are ignored;
@@ -127,7 +134,11 @@ export function checkReadOnly(sql: string): ReadOnlyCheck {
       if (w === "REPLACE" && m[2]) continue; // replace(x, y, z) string function
       return { ok: false, reason: `The query contains ${w}, which would modify the database. This viewer is read-only.` };
     }
-    if (/^PRAGMA\b/i.test(s) && /=/.test(bare)) return { ok: false, reason: "PRAGMA assignments change settings and are not allowed: this viewer is read-only." };
+    // Function-style PRAGMA name(arg) can also assign (PRAGMA x(y)); only allow the metadata readers.
+    const pm = /^PRAGMA\s+(?:[A-Za-z_]\w*\.)?([A-Za-z_]\w*)\s*\(/i.exec(bare);
+    if (/^PRAGMA\b/i.test(s) && (/=/.test(bare) || (pm && !Object.hasOwn(READ_PRAGMA_FNS, pm[1].toLowerCase())))) {
+      return { ok: false, reason: "PRAGMA assignments change settings and are not allowed: this viewer is read-only." };
+    }
   }
   return { ok: true, statements };
 }

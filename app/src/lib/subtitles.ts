@@ -120,7 +120,8 @@ export function retimeAss(text: string, offset: number, factor = 1): string {
 
 /** Strip tags (<i>, {\an8}, <c.colorE5E5E5>, <00:00:01.000>) from cue text. */
 export const plainText = (t: string) =>
-  t.replace(/<[^>]*>/g, "").replace(/\{\\[^}]*\}/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+  // &amp; is decoded last so a literal "&amp;lt;" doesn't turn into "<"
+  t.replace(/<[^>]*>/g, "").replace(/\{\\[^}]*\}/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 /**
  * WebVTT → readable transcript. YouTube auto-captions repeat each line 2-3 times as they scroll;

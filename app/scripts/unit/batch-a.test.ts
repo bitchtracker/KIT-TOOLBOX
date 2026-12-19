@@ -97,9 +97,11 @@ check("extract: phones", () => {
 check("extract: phones skip dates and IPs", () => assert.deepEqual(get("2024-01-15 and 15.01.2024 and 192.168.1.1", "phone"), []));
 check("extract: hashtags, mentions, colors", () => {
   const t = "Hi @anna_b and @x.y! #summer2024 #fff color #FF00AA a@b.com";
-  assert.deepEqual(get(t, "hashtag"), ["#summer2024"]);
   assert.deepEqual(get(t, "mention"), ["@anna_b", "@x.y"]);
   assert.deepEqual(get(t, "color"), ["#fff", "#FF00AA"]);
+  // hex-looking tags yield to the colour kind when it's on, and stay hashtags when it's off
+  assert.deepEqual(extract(t, ["hashtag", "color"], { unique: true, sort: false, maskCards: true }).map((g) => g.values), [["#summer2024"], ["#fff", "#FF00AA"]]);
+  assert.deepEqual(get(t, "hashtag"), ["#summer2024", "#fff", "#FF00AA"]);
 });
 check("extract: numbers", () => assert.deepEqual(get("x 42, -3.5 and 1,234.56 and 1e3 abc12", "number"), ["42", "-3.5", "1,234.56", "1e3"]));
 check("extract: dates (valid only)", () => assert.deepEqual(get("2024-02-29 2023-02-29 31.12.2024 12/31/2024 13/01/2024 2024-01-15T10:00:00Z", "date"), ["2024-02-29", "31.12.2024", "12/31/2024", "2024-01-15T10:00:00Z"]));
@@ -317,6 +319,15 @@ check("lines: regex without unicode-only escapes", () => {
 check("cron: day-of-week 7 with a step", () => {
   assert.equal(parseCron("0 0 * * 7/1").ok, true);
   assert.deepEqual(runs("0 0 * * 7/1", FROM, 1), ["2026-01-04 00:00:00"]);
+});
+
+// ---------- review regressions (35-39) ----------
+check("extract: 15-digit cards mask with a space before the last four", () => assert.equal(maskCard("378282246310005"), "•••• •••• ••• 0005"));
+check("extract: hex-looking hashtags stay hashtags when the colour kind is off", () => {
+  const t = "tags #cafe #face #decade and colour #ff00aa";
+  assert.deepEqual(get(t, "hashtag"), ["#cafe", "#face", "#decade", "#ff00aa"]);
+  const both = extract(t, ["hashtag", "color"], { unique: true, sort: false, maskCards: false });
+  assert.deepEqual(both.map((g) => g.values), [[], ["#cafe", "#face", "#decade", "#ff00aa"]]);
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

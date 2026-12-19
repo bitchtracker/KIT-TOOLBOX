@@ -24,7 +24,11 @@
       qpdf: q ? (/version (\S+)/.exec(q.stdout)?.[1] ?? first(q.stdout)) : "missing",
       "yt-dlp": y ? first(y.stdout) : "missing",
     };
-    soffice = (await engines()).soffice;
+    try {
+      soffice = (await engines()).soffice;
+    } catch {
+      soffice = null;
+    }
     appVersion = await getVersion().catch(() => "");
   }
   $effect(() => {

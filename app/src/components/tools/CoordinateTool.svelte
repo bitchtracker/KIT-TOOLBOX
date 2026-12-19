@@ -17,8 +17,16 @@
   let manual = $state("");
   let lastReq = 0;
 
+  function savedView() {
+    try {
+      const v = JSON.parse(localStorage.getItem(STORE) ?? "null");
+      if (v && Number.isFinite(v.lat) && Number.isFinite(v.lon) && Number.isFinite(v.z)) return v as { lat: number; lon: number; z: number };
+    } catch {}
+    return { lat: 51.1657, lon: 10.4515, z: 6 };
+  }
+
   $effect(() => {
-    const saved = JSON.parse(localStorage.getItem(STORE) ?? "null") ?? { lat: 51.1657, lon: 10.4515, z: 6 };
+    const saved = savedView();
     map = L.map(mapEl, { zoomControl: true, attributionControl: true }).setView([saved.lat, saved.lon], saved.z);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
     map.on("click", (e: L.LeafletMouseEvent) => set(e.latlng.lat, e.latlng.lng, false));
