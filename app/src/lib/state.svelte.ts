@@ -35,6 +35,8 @@ interface Settings {
   videoEncoder: string;
   /** Settings → AI (engines, server address, model names; never an API key: those live in Credential Manager) */
   ai: AiSettings;
+  /** The first-run setup was finished or skipped at this version (setup.ts: SETUP_VERSION); 0 = never. */
+  setupVersion: number;
 }
 
 const defaults: Settings = {
@@ -52,6 +54,7 @@ const defaults: Settings = {
   engineUpdates: cleanPrefs(undefined),
   videoEncoder: "auto",
   ai: normalizeAi(undefined),
+  setupVersion: 0,
 };
 
 function load(): Settings {
@@ -59,7 +62,8 @@ function load(): Settings {
     const saved = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
     const keybinds = migrateHotkey(saved); // before 5B the global hotkey had its own `hotkey` setting
     delete (saved as { hotkey?: string }).hotkey;
-    return migrateSettings({ ...saved, keybinds, engineUpdates: cleanPrefs(saved.engineUpdates), ai: normalizeAi(saved.ai) });
+    const setupVersion = Number.isFinite(saved.setupVersion) && saved.setupVersion > 0 ? Math.floor(saved.setupVersion) : 0;
+    return migrateSettings({ ...saved, keybinds, engineUpdates: cleanPrefs(saved.engineUpdates), ai: normalizeAi(saved.ai), setupVersion });
   } catch {
     return { ...defaults };
   }
@@ -117,7 +121,9 @@ export const ui = $state<{
   toast: string;
   dragging: boolean;
   dropped: import("./types").InFile[];
-}>({ palette: false, jobs: false, toast: "", dragging: false, dropped: [] });
+  /** the first-run setup is open */
+  setup: boolean;
+}>({ palette: false, jobs: false, toast: "", dragging: false, dropped: [], setup: false });
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 export function toast(msg: string) {

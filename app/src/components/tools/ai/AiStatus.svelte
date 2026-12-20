@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from "../../Icon.svelte";
-  import { LOCAL_SERVERS, cloudProvider, hostOf, type AiError, type AiTask } from "../../../lib/ai";
+  import { LOCAL_SERVERS, hostOf, resolveCloud, type AiError, type AiTask } from "../../../lib/ai";
   import { openUrl } from "../../../lib/backend";
   import { nav, settings, toolNet } from "../../../lib/state.svelte";
 
@@ -10,7 +10,7 @@
   const net = $derived(toolNet({ network: "optional", aiTask: task }));
   const where = $derived(
     engine === "cloud"
-      ? `${cloudProvider(settings.ai.cloud.provider).name} · ${settings.ai.cloud.model || cloudProvider(settings.ai.cloud.provider).model}`
+      ? `${resolveCloud(settings.ai).name} · ${(settings.ai.cloud.provider !== "custom" && settings.ai.cloud.model) || resolveCloud(settings.ai).model || "no model chosen"}`
       : settings.ai.llm.baseUrl
         ? `${hostOf(settings.ai.llm.baseUrl)} · ${settings.ai.llm.model || "no model chosen"}`
         : "no LLM server set up yet",

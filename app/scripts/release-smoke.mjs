@@ -168,6 +168,8 @@ const r2 = await ev(`(async () => {
   // (a machine where the user already installed an update resolves that engine from the engine cache instead)
   const ffUpdated = eList.find((r) => r.id === "ffmpeg")?.source === "updated";
   const engineCheck = { rows: eList.length, allBundled: eList.every((r) => !!r.installed && (r.source === "bundled" || r.source === "updated")), updated: eList.filter((r) => r.source === "updated").map((r) => r.id), ffmpegFromBundle: ffUpdated ? eEng.ffmpeg_dir !== eEng.bin_dir : eEng.ffmpeg_dir === eEng.bin_dir };
+  // First-run setup (Phase 5D): the smoke run is started with KIT_NO_SETUP=1, so the intro must not be on screen.
+  const setupCheck = { suppressed: await inv("setup_suppressed"), overlay: !!document.querySelector("#setup-overlay") };
   const e = await inv("engines");
   const bin = String(e.bin_dir).replace(/^[\\\\][\\\\][?][\\\\]/, "");
   const size = (p) => inv("file_size", { path: p }).then((n) => n, (err) => -1);
@@ -176,16 +178,16 @@ const r2 = await ev(`(async () => {
   console.error = oe;
   window.removeEventListener("error", onErr);
   window.removeEventListener("unhandledrejection", onErr);
-  return { sidebar, allTools, opened, keybinds, engineCheck, binDir: bin, exiftoolExe, exiftoolPl, errors, uiVersion };
+  return { sidebar, allTools, opened, keybinds, engineCheck, setupCheck, binDir: bin, exiftoolExe, exiftoolPl, errors, uiVersion };
 })()`);
 console.log(JSON.stringify(r2, null, 2));
-const EXPECT_VERSION = "0.15.0";
+const EXPECT_VERSION = "0.16.0";
 const installer = join(ROOT, "src-tauri", "target", "release", "bundle", "nsis", `Kit_${EXPECT_VERSION}_x64-setup.exe`);
 const openOk = Object.entries(r2.opened).every(([n, o]) => o.found && o.heading === n && o.errors.length === 0);
 const expectCats = { All: 159, Video: 28, Audio: 16, Images: 20, PDF: 21, Documents: 7, Files: 12, "AI Tools": 8, Converters: 3, Developer: 24, System: 20 };
 const catsOk = Object.entries(expectCats).every(([c, n]) => r2.sidebar[c] === n);
 const versionOk = r2.uiVersion === EXPECT_VERSION && existsSync(installer);
-const ok2 = r2.allTools === 159 && catsOk && versionOk && openOk && r2.exiftoolExe > 0 && r2.exiftoolPl > 0 && r2.errors.length === 0 && r2.keybinds.found && r2.keybinds.heading === "Keybinds" && r2.keybinds.rows >= 40 && r2.keybinds.errors.length === 0 && r2.engineCheck.rows === 5 && r2.engineCheck.allBundled && r2.engineCheck.ffmpegFromBundle;
+const ok2 = r2.allTools === 159 && catsOk && versionOk && openOk && r2.exiftoolExe > 0 && r2.exiftoolPl > 0 && r2.errors.length === 0 && r2.keybinds.found && r2.keybinds.heading === "Keybinds" && r2.keybinds.rows >= 40 && r2.keybinds.errors.length === 0 && r2.engineCheck.rows === 5 && r2.engineCheck.allBundled && r2.engineCheck.ffmpegFromBundle && r2.setupCheck.suppressed && !r2.setupCheck.overlay;
 console.log(`version UI=${r2.uiVersion} (want ${EXPECT_VERSION}), installer ${existsSync(installer) ? "present" : "MISSING"}: ${installer}`);
 console.log(ok2 ? "RELEASE ROUND-3 CHECKS: PASS" : "RELEASE ROUND-3 CHECKS: FAIL");
 

@@ -153,7 +153,8 @@ fn parse_version(id: &str, text: &str) -> Option<String> {
     let first = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("perl:") && !l.starts_with("LC_") && !l.starts_with("LANG") && !l.starts_with("are supported") && !l.starts_with("Please check"))?;
     match id {
         "ffmpeg" => first.split("ffmpeg version ").nth(1)?.split_whitespace().next().map(str::to_string),
-        "qpdf" => first.strip_prefix("qpdf version ").map(|s| s.trim().to_string()),
+        // qpdf prints the name it was started with, which can include a path ("C:\…\qpdf version 12.4.3")
+        "qpdf" => first.split_once("qpdf version ").map(|(_, v)| v.trim().to_string()),
         "7zip" => text.lines().find_map(|l| l.trim().strip_prefix("7-Zip ").map(|r| r.split_whitespace().next().unwrap_or("").to_string())).filter(|s| !s.is_empty()),
         _ => Some(first.to_string()),
     }
@@ -749,6 +750,7 @@ mod tests {
     fn versions_and_labels() {
         assert_eq!(parse_version("ffmpeg", "ffmpeg version n9.1-55-g7b14643730-20261218 Copyright (c) 2000-2026").as_deref(), Some("n9.1-55-g7b14643730-20261218"));
         assert_eq!(parse_version("qpdf", "qpdf version 12.4.3\nRun qpdf --copyright").as_deref(), Some("12.4.3"));
+        assert_eq!(parse_version("qpdf", "engines-test\\.tmp\\staged\\qpdf version 12.4.3\r\nRun x --copyright").as_deref(), Some("12.4.3"), "name with a path in front");
         assert_eq!(parse_version("7zip", "\n7-Zip 26.06 (x64) : Copyright (c) 1999-2026 Igor Pavlov : 2026-11-06\n").as_deref(), Some("26.06"));
         assert_eq!(parse_version("exiftool", "perl: warning: Setting locale failed.\nLC_ALL = \"C.UTF-8\"\n13.69").as_deref(), Some("13.69"));
         assert_eq!(parse_version("yt-dlp", "2026.12.12\n").as_deref(), Some("2026.12.12"));

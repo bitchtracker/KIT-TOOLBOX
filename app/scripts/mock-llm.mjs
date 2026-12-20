@@ -10,9 +10,15 @@ export function startMock(o = {}) {
     let raw = "";
     for await (const c of req) raw += c;
     const body = raw ? JSON.parse(raw) : undefined;
-    seen.push({ path: req.url, auth: req.headers.authorization, body });
+    seen.push({ path: req.url, auth: req.headers.authorization, xkey: req.headers["x-api-key"], body });
     const json = (code, obj) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
     if (o.requireKey && req.headers.authorization !== `Bearer ${o.requireKey}`) return json(401, { error: { message: "Incorrect API key provided" } });
+    // Anthropic Messages API (non-streaming), for the cloud-provider tests of the first-run setup
+    if (req.url === "/v1/messages") {
+      if (o.requireKey && req.headers["x-api-key"] !== o.requireKey) return json(401, { error: { type: "authentication_error", message: "invalid x-api-key" } });
+      const text = o.reply ? o.reply(body) : "ready";
+      return json(200, { content: [{ type: "text", text }], stop_reason: "end_turn", usage: { output_tokens: Math.ceil(text.length / 4) } });
+    }
     if (req.url === "/v1/models") return json(200, { data: (o.models ?? ["mock-model"]).map((id) => ({ id })) });
     if (req.url === "/api/extra/true_max_context_length" && o.kobold) return json(200, { value: o.kobold });
     if (req.url === "/v1/embeddings") {

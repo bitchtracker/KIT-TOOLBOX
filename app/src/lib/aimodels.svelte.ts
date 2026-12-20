@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { modelById, type ModelDef } from "./aimodels";
 import { parseBackendError } from "./ai";
+import { dismissNote, patchNote, postNote } from "./notify.svelte";
 
 export interface InstalledModel {
   id: string;
@@ -93,4 +94,66 @@ export async function cancelDialog() {
     return; // startDownload() closes the dialog when Rust reports "cancelled"
   }
   close(null);
+}
+
+// ---------------------------------------------------------------- background downloads (first-run setup)
+
+/** State of the models queued from the setup, by model id. */
+export const bg = $state<Record<string, "queued" | "downloading" | "done" | "failed">>({});
+const queue: string[] = [];
+let running = false;
+
+const noteId = (id: string) => `model-${id}`;
+
+/** Download these models one after the other in the background; each one shows progress in the notification box. */
+export function downloadInBackground(ids: string[]) {
+  if (!models.loaded) void refreshModels();
+  for (const id of ids) {
+    if (bg[id] === "queued" || bg[id] === "downloading") continue;
+    bg[id] = "queued";
+    queue.push(id);
+  }
+  void drain();
+}
+
+async function drain() {
+  if (running) return;
+  running = true;
+  try {
+    for (let id = queue.shift(); id; id = queue.shift()) await downloadOne(id);
+  } finally {
+    running = false;
+  }
+}
+
+async function downloadOne(id: string) {
+  const def = modelById(id);
+  if (!def) return void delete bg[id];
+  await refreshModels().catch(() => {});
+  if (installedPath(id)) return void (bg[id] = "done");
+  bg[id] = "downloading";
+  const nid = noteId(id);
+  const base = { id: nid, kind: "progress" as const, title: `Downloading ${def.name}`, step: "downloading", stepIndex: 1, stepCount: 1, done: 0, total: def.bytes };
+  const cancel = { label: "Cancel", run: () => void invoke("ai_model_cancel", { id }) };
+  await postNote({ ...base, actions: [cancel] });
+  const un = await listen<{ id: string; file: string; done: number; total: number }>("ai-dl", (e) => {
+    if (e.payload.id === id) patchNote(nid, { done: e.payload.done, total: e.payload.total || def.bytes });
+  });
+  try {
+    await invoke<string>("ai_model_download", { id, files: def.files.map((f) => ({ name: f.name, url: f.url, sha256: f.sha256 ?? null, unzip: f.unzip ?? null })) });
+    await refreshModels();
+    bg[id] = "done";
+    await postNote({ id: nid, kind: "done", title: `${def.name} is ready`, text: "Downloaded, checked and installed.", actions: [], autoDismissMs: 6000 });
+  } catch (e) {
+    const err = parseBackendError(e);
+    if (err.code === "cancelled") {
+      delete bg[id];
+      dismissNote(nid);
+    } else {
+      bg[id] = "failed";
+      await postNote({ id: nid, kind: "failed", title: `Could not download ${def.name}`, text: err.message, details: err.message, actions: [{ label: "Try again", run: () => downloadInBackground([id]), primary: true }] });
+    }
+  } finally {
+    un();
+  }
 }

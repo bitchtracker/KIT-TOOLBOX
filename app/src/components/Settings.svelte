@@ -7,7 +7,7 @@
   import { LICENSES } from "../lib/aimodels";
   import { getVersion } from "@tauri-apps/api/app";
   import { engines, defaultOutputRoot, reveal } from "../lib/backend";
-  import { ACCENTS, applyAppearance, nav, saveSettings, settings, toast } from "../lib/state.svelte";
+  import { ACCENTS, applyAppearance, nav, saveSettings, settings, toast, ui } from "../lib/state.svelte";
   import { syncKeepAwake } from "../lib/jobs.svelte";
   import { encoderState, loadEncoders } from "../lib/encoder.svelte";
 
@@ -72,6 +72,14 @@
       <div class="between">
         Keep the PC awake while jobs run
         <button role="switch" aria-label="Keep awake" aria-checked={settings.keepAwake} class="switch" onclick={() => { set("keepAwake", !settings.keepAwake); syncKeepAwake(); }}></button>
+      </div>
+    </section>
+
+    <section class="panel stack" id="settings-setup">
+      <h2>First-run setup</h2>
+      <div class="between">
+        <div class="grow">The short intro with the internet explanation, engine updates, DeepL, AI models and providers.</div>
+        <button class="outline" id="run-setup-again" onclick={() => (ui.setup = true)}>Run setup again</button>
       </div>
     </section>
 

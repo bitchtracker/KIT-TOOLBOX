@@ -3,9 +3,9 @@
 Free, offline file tools for Windows. It's a clean-room rebuild of the *functionality* of
 "Toolbox for Windows": none of its code, assets or branding are used. See `../PLAN.md` for the roadmap.
 
-## Status: Phase 1, 2, 2b, the Changes round, the improvements round, Phase 3, Phase 4 (4A–4D) and Phase 5A–5C done (159 tools) — version 0.15.0
+## Status: Phase 1, 2, 2b, the Changes round, the improvements round, Phase 3, Phase 4 (4A–4D) and Phase 5A–5D done (159 tools) — version 0.16.0
 
-Version 0.15.0 = round 15 (Phase 5C: engine updates and the notification box); 0.14.0 = round 14 (Phase 5B: Keybinds page and one keybinding registry); 0.13.0 = round 13 (Phase 5A: UI audit + polish, all AI tools in the AI Tools category). Phase 5 has four parts (5A–5D, see `../PHASE5.md`); the app's version counts finished rounds: one minor version per round (see `../PLAN.md`). **Count note:** the 5A brief expected 160 tools after Phase 4; the real state after 4D is 159 (see the 4C/4D count notes), and 5A adds or removes no tool.
+Version 0.16.0 = round 16 (Phase 5D: first-run setup; **Phase 5 is complete**); 0.15.0 = round 15 (Phase 5C: engine updates and the notification box); 0.14.0 = round 14 (Phase 5B: Keybinds page and one keybinding registry); 0.13.0 = round 13 (Phase 5A: UI audit + polish, all AI tools in the AI Tools category). Phase 5 has four parts (5A–5D, see `../PHASE5.md`); the app's version counts finished rounds: one minor version per round (see `../PLAN.md`). **Count note:** the 5A brief expected 160 tools after Phase 4; the real state after 4D is 159 (see the 4C/4D count notes), and 5A adds or removes no tool.
 
 Counts as shown in the app's sidebar (159 in total). Phase 2 tools are **bold**, Phase 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Phase 3 tools are marked ◆, 4A merges are noted in place, Phase 4C tools are marked ◇, and Phase 4D tools are marked ✦ (all carry the **AI** pill).
 
@@ -44,6 +44,38 @@ Rules every tool follows:
   - **Compress to Size → Compress Video** (`compress-to-size` removed; alias `compress to size`). New **Mode** switch: **Quality** (the previous behavior) and **Target size** (10/25/50/100 MB presets, custom MB, two-pass bitrate, automatic resolution cap and audio choice from Compress to Size).
   - `src/lib/migrate.ts` remaps favorites, recents and saved `toolOptions` from the old tool IDs on load (`kit.settings.v1`), including Compress to Size options → Compress Video `mode: "size"`.
 - **Tests:** `scripts/unit/search.test.ts` covers aliases, typos, ranking and migration; `scripts/unit/system.test.ts` unchanged; Rust tests now 11 (hotkey accelerator parsing). CDP checks run against `tauri dev` (see below); release smoke checks 141 tools, counts (Video 28, Images 20), Screenshot and the merged tools.
+
+## Phase 5D: First-run setup (round 16, version 0.16.0)
+**Tools:** no count change (159). A short intro for new users that sets up what Kit can't guess. Code: `src/components/Setup.svelte` (the dialog), `src/lib/setup.ts` (the rules, pure, unit-tested), `src/lib/aisetup.svelte.ts` (the AI actions Settings and the setup share).
+
+### 4.1 When it shows
+- **First start** (no settings) and **once after updating to 0.16.0** (existing users; every step is prefilled from their current settings). `settings.setupVersion` stores the version that was finished or skipped (`SETUP_VERSION` in `setup.ts`; 0 = never); it shows whenever the stored value is lower, so a later release with new questions can raise it.
+- **Settings → First-run setup → "Run setup again"** opens it any time.
+- **Tests never see it:** the Rust command `setup_suppressed` is true when Kit was started with the environment variable `KIT_NO_SETUP=1` (start the release exe for `release-smoke.mjs` with it; `release-smoke.mjs` asserts the command returns true and no `#setup-overlay` exists). `useTestSettings` (`scripts/cdp.mjs`) sets `setupVersion` high, closes the dialog and `restoreSettings` puts the real value back. Dev runs without `KIT_NO_SETUP` do show it, so a plain `tauri dev` on a profile that never finished it opens the intro.
+- **Nothing goes online by itself while it is open:** engine update checks (`checkAll`) wait while `ui.setup` is on and run when it is closed.
+- Closing the window mid-setup keeps whatever was already saved (every choice is written as it is made) and does not count as finished, so the intro comes back next start. **Skip setup** and **Finish** both count as finished.
+
+### 4.2 Steps (Back / Skip / Next on every step, "Skip setup" always; progress dots; Tab stays inside the dialog and the heading gets the focus on each step; fits 960×640 without scrolling, at 125–150 % scaling the body scrolls and the card stays on screen)
+1. **Welcome / the internet.** Offline explanation, then two lists **generated from the registry's `network` field** (`networkGroups()` over `TOOLS`: "Uses Internet" 7 tools, "Internet optional" 5 tools at the time of writing, each with its `networkNote` = what is sent where), plus a sentence explaining the two labels.
+2. **Engine updates:** Off / Notify me (preselected for new users) / Install automatically with one sentence each (`UPDATE_MODES`, the same texts as Settings → Engine updates).
+3. **Translator (DeepL):** plan Free/Pro, key field with Save / **Test key** (reads `/v2/usage`, shows the used characters) / Remove, a **"Get a free DeepL API key"** button (opens deepl.com in the browser) and a note about the monthly character limit of the Free plan.
+4. **AI on this PC:** *Local LLM server* — **Find local servers** (KoboldCpp 5001, Ollama 11434, LM Studio 1234, llama.cpp 8080, Jan 1337), "Use", address field, model picker, **Test connection**; with no server found, a short note on how to start one. *Built-in models* — a checklist of the small defaults per tool (Transcribe: whisper.cpp engine + Whisper base; Text to Speech: Piper + an English and a German voice; Remove Background: u2netp; Blur Faces: YuNet; `MODEL_CHOICES`), each with size and licence; **Download now** queues the ticked ones in the background (`downloadInBackground`, one after the other, SHA-256 checked as always) with progress and Cancel in the notification box. Unticked = "Later", downloaded on first use as before. The big optional downloads (CUDA engine, large Whisper models) are not offered here.
+5. **Cloud AI providers (optional):** tabs for **Anthropic (Claude), OpenAI (ChatGPT), xAI (Grok), Google (Gemini) and a custom OpenAI-compatible provider** (address + model), each with Save / Test / Remove, a "Get an API key" button (except custom) and "Use … for the tools". It says plainly that a ChatGPT Plus, Claude Pro or SuperGrok subscription is not an API key (API use is billed separately) and that Kit only ever uses API keys, no account sign-in. The first provider whose key is saved becomes the one in use when none with a key was chosen yet.
+6. **Done:** summary of the choices, "You can change all of this in Settings", and two tips: the command-palette hotkeys (read from the keybinding registry, so they show the user's own shortcuts) and an **Open Keybinds** button.
+
+### 4.3 One code path with Settings
+- The setup writes only through the functions Settings → AI and Settings → Engine updates use: `setEngineMode` / `setEngineInterval` (`engines.svelte.ts`), `LlmSetup` (find / use / address / model / test; one class, used by both pages), `testCloudKey`, `testDeeplKey`, `setDeeplPlan`, `setCloudProvider`, `setCustomUrl`, `setCustomModel` (`aisetup.svelte.ts`), the `KeyField` component and `ensureModel`'s download command. Nothing is stored twice; the CDP test checks both directions (set in the setup → shown in Settings; set in Settings → prefilled in the setup).
+- `KeyField` got a `scope` prop: the setup can open over the Settings page, and both show the same key, so their element ids must differ.
+- **API keys:** Windows Credential Manager only (`Kit/ai/<name>`). New Rust command `ai_key_hint` returns the **last 4 characters** (keys shorter than 12 characters give nothing); `KeyField` shows "Stored in Windows Credential Manager · ends in 1234" in the setup and in Settings, and the full key never comes back to the UI.
+- **Providers:** `xai` (api.x.ai, OpenAI-compatible, default model grok-3-mini; host added to the fixed cloud list in `ai.rs`) and `custom` (address `ai.cloud.customUrl`, model `ai.cloud.customModel`, https unless it is on this PC; its host is passed to Rust like the LLM server's, `extraServerHosts`). `resolveCloud(ai, id)` gives a provider with its real address. `settings.ai.cloud` gained `customUrl` and `customModel`. Settings → AI has the same Address/Model fields for "Custom". The Rust link list for the browser buttons gained console.anthropic.com, platform.openai.com, console.x.ai and aistudio.google.com.
+- **Dev-build test hooks** (`testHooks` in `ai.ts`, honoured only when `import.meta.env.DEV`): a key-name prefix (tests store keys as `selftest-…` and never touch the user's real ones), a DeepL base address and per-provider base addresses, so the fixed provider hosts can be pointed at loopback mocks.
+- `qpdf --version` prints the name it was started with; `parse_version` now accepts a path in front of "qpdf version" (found while running the 5C engine test from a mixed-slash `KIT_ENGINES_DIR`).
+
+### Tests
+- `scripts/unit/setup.test.ts` (when it shows, registry-generated lists, steps, licence one-liners, every suggested model exists/is small/commercial-OK), `ai.test.ts` extended (xAI, custom provider, key names, host list); `cargo test --lib` 52 (key tail, key-page links, xAI host, qpdf name with a path).
+- `scripts/setup-test.mjs` (117 checks; needs `tauri dev` on 9333, started with `KIT_ENGINES_DIR=<repo>\app\test\out\engines-test`; with `KIT_NO_SETUP=1` it checks that the intro does *not* open by itself, without it that it does): mock DeepL and mock OpenAI/Anthropic servers with fake keys under the `selftest-` prefix, every step, stored settings, Settings shows the same values and the other way round, Skip, Skip setup, close midway (reload) and prefilled values, Tab/Shift+Tab/Enter, 960×640 and 150 % layouts, one real model download (Blur Faces, 0.2 MB; an installed copy is removed first and downloaded again), then the test keys are deleted from Credential Manager and the user's settings restored. Screenshots: `test/shots/phase5d/`.
+- **Checks run after the last edit:** svelte-check 0 errors; all unit suites; `cargo test --lib` 52; setup-test 117 (both with and without `KIT_NO_SETUP`); open-all-tools 159/159; e2e 137; ui-test 21; keybinds-test 48; engine-update-test 57; ai-test 21; ai-text-test 34; ai-translator-test 44; ai-vision-test 45; ai-ocrpdf-test; ai-transcribe-test 32; ai-tts-test 23; then `npx tauri build` and `release-smoke.mjs` against the release exe (started with `KIT_NO_SETUP=1`).
+- **Not done / limits:** no browser sign-in or OAuth of any kind (by design); the real provider hosts could not be contacted with real keys (mocks only); the model download failure path (offline) is not exercised; the notification box moves to the top-right corner while the setup is open so it never covers Back / Next.
 
 ## Phase 5C: Engine updates (round 15, version 0.15.0)
 **Tools:** no count change (159). Kit's own app update is out of scope.
@@ -299,6 +331,12 @@ After round 8 the whole program was reviewed read-only — the Rust core (`lib.r
 
 **Checks after the fixes:** svelte-check 0 errors; unit tests batch-a 59, batch-b 127, batch-c 138, changes 151, metastrip 165, p2b-media 17, songid 122, system 83; `cargo test --lib` 8; open-all-tools 144/144; system-test 22; changes-test 12; bulk-metadata-test 8; song-id-test 25 (10 real Shazam recognitions); ui-test 21; p2-tools-test 14; p2b-test 7; p2b-ui-test 13; reveal-test 6; e2e 137. Installer rebuilt (`Kit_0.8.0_x64-setup.exe`) and `release-smoke.mjs` passed.
 
+## Release notes (Kit 0.16.0)
+- **First-run setup:** a short intro on the first start (and once after this update, with your current settings filled in): how Kit uses the internet (the list of tools that go online is generated from the app itself), engine updates (Off / Notify me / Install automatically), your DeepL key, the local AI server and the small built-in AI models (download now in the background, or later), and optional cloud AI keys for Anthropic (Claude), OpenAI (ChatGPT), xAI (Grok), Google (Gemini) or any OpenAI-compatible service. You can skip any step or the whole thing, and run it again from Settings → First-run setup.
+- API keys are kept in Windows Credential Manager; Kit shows only the last 4 characters. A ChatGPT Plus, Claude Pro or SuperGrok subscription is not an API key.
+- New cloud providers in Settings → AI: **xAI (Grok)** and **Custom (OpenAI-compatible)** with its own address and model.
+- Fixed: the engine update check could not read qpdf's version when it was started from a path with mixed slashes.
+
 ## Release notes (Kit 0.15.0)
 - **Engine updates:** Kit can check for newer versions of FFmpeg, yt-dlp, qpdf, 7-Zip and ExifTool and install them safely (Settings → Engine updates: Off / Notify me / Install automatically, daily or weekly checks, Check now). Downloads are verified against the publisher's checksum where one exists, tested (FFmpeg must still have every encoder and filter Kit uses) and only then switched on, never while a job uses that engine; **Roll back** returns to the previous version. The copies installed with Kit are never changed. The old "Update yt-dlp" button is part of this now.
 - **Notification box** in the bottom-right corner for everything that needs your attention: an update is available, progress with Cancel, done with Roll back, failed with Details and Retry; it waits while Presentation Mode is on.
@@ -373,6 +411,7 @@ node scripts/song-id-test.mjs           # 31 Song Identifier checks: file mode (
 node scripts/phase4b-test.mjs           # 10 Phase 4B checks: encoder detection/Settings, GPU + CPU-only jobs and notes, per-tool override,
                                         #   all five live previews, video size estimate within ±15 %
 node scripts/engine-update-test.mjs       # 57 Phase 5C checks against a fake publisher (start the dev app with KIT_ENGINES_DIR=<repo>\app\test\out\engines-test)
+node scripts/setup-test.mjs            # 117 Phase 5D checks: first-run setup with mock servers and fake keys (dev app started with KIT_ENGINES_DIR=<repo>\app\test\out\engines-test; with KIT_NO_SETUP=1 it checks the intro stays closed, without it that it opens)
 node scripts/keybinds-test.mjs         # 48 Phase 5B checks: Keybinds page with real key events (record, use, reset, conflicts, global hotkey, German layout)
 node scripts/ui-audit.mjs [--tag=after]   # Phase 5A UI audit: every page and tool at 4 viewports, report + contact sheets in test/out/ui-audit/
 node scripts/changes-shots.mjs          # review screenshots → test/shots/changes/ (no screen capture)
@@ -392,9 +431,9 @@ Test output goes to `test/out` (git-ignored); your real output-folder setting is
 
 ## Build the installer
 ```bash
-npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.15.0_x64-setup.exe
+npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.16.0_x64-setup.exe
 # smoke-test the release exe (no dev hooks): start it with CDP, then
-WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 src-tauri/target/release/kit.exe &
+KIT_NO_SETUP=1 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 src-tauri/target/release/kit.exe &   # KIT_NO_SETUP: no first-run intro over the smoke run
 node scripts/release-smoke.mjs       # engines, a real conversion, print-to-PDF, ExifTool 13.69 read/write + Metadata Viewer UI,
                                      #   159 tools + sidebar counts (Video 28, Images 22, PDF 22, AI Tools 5, Converters 3, System 20), version 0.12.0 (settings + installer + app getVersion),
                                      #   Song Identifier / Bulk Remove Metadata / Screenshot / Color Tools / Compress Video / system tools open

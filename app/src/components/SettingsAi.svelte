@@ -2,122 +2,39 @@
   import { openUrl } from "../lib/backend";
   import NetworkBadge from "./NetworkBadge.svelte";
   import KeyField from "./KeyField.svelte";
-  import {
-    AiError, CLOUD_PROVIDERS, LOCAL_SERVERS, Provider, TASK_ENGINES, TASK_NAMES, aiNetState, cloudProvider, deeplUsage, findLocalServers, hostOf, isLocalUrl,
-    keyName, normalizeBaseUrl, providerFor, type AiTask, type FoundServer,
-  } from "../lib/ai";
+  import { CLOUD_PROVIDERS, LOCAL_SERVERS, TASK_ENGINES, TASK_NAMES, aiNetState, hostOf, isLocalUrl, keyName, resolveCloud, type AiTask } from "../lib/ai";
+  import { LlmSetup, setCloudModel, setCloudProvider, setCustomModel, setCustomUrl, setDeeplPlan, testCloudKey, testDeeplKey } from "../lib/aisetup.svelte";
   import { MODELS, formatBytes } from "../lib/aimodels";
   import { deleteModel, ensureModel, models, refreshModels } from "../lib/aimodels.svelte";
-  import { applyServers, contextFor, forgetContext, keys, refreshKey } from "../lib/aiclient.svelte";
-  import { tauriTransport } from "../lib/aitransport";
+  import { refreshKey } from "../lib/aiclient.svelte";
   import { encoderState } from "../lib/encoder.svelte";
   import { saveSettings, settings, toast } from "../lib/state.svelte";
 
   const ai = settings.ai;
-  let found = $state<FoundServer[] | null>(null);
-  let finding = $state(false);
-  let urlDraft = $state(ai.llm.baseUrl);
-  let llmModels = $state<string[]>([]);
-  let llmError = $state("");
-  let testing = $state(false);
-  let testResult = $state("");
-  let detectedCtx = $state<number | null>(null);
+  const llm = new LlmSetup();
   let usage = $state("");
 
-  const persist = () => {
-    saveSettings();
-    void applyServers();
-  };
+  const persist = llm.persist;
+  // the first-run setup opens over this page and can change the address: follow the stored value
+  $effect(() => {
+    llm.urlDraft = ai.llm.baseUrl;
+  });
   const tasks = Object.keys(TASK_ENGINES) as AiTask[];
   const llmLocal = $derived(!ai.llm.baseUrl || isLocalUrl(ai.llm.baseUrl));
-  const provider = $derived(cloudProvider(ai.cloud.provider));
+  const provider = $derived(resolveCloud(ai));
   const gpus = $derived([...new Set((encoderState.info?.encoders ?? []).map((e) => e.vendor))]);
 
   $effect(() => {
     void refreshKey(keyName.llm);
     void refreshModels();
-    if (ai.llm.baseUrl) void loadModels(true);
+    if (ai.llm.baseUrl) void llm.loadModels(true);
   });
 
-  const message = (e: unknown) => (e instanceof AiError ? e.message : e instanceof Error ? e.message : String(e));
-
-  async function find() {
-    finding = true;
-    llmError = "";
-    try {
-      found = await findLocalServers(tauriTransport);
-    } finally {
-      finding = false;
-    }
-  }
-  function useServer(s: FoundServer) {
-    ai.llm.baseUrl = s.baseUrl;
-    urlDraft = s.baseUrl;
-    llmModels = s.models;
-    if (!s.models.includes(ai.llm.model)) ai.llm.model = s.models[0] ?? "";
-    forgetContext();
-    persist();
-    void loadContext();
-  }
-  async function commitUrl() {
-    const u = normalizeBaseUrl(urlDraft);
-    urlDraft = u;
-    if (u === ai.llm.baseUrl) return;
-    ai.llm.baseUrl = u;
-    forgetContext();
-    persist();
-    llmModels = [];
-    detectedCtx = null;
-    if (u) await loadModels(false);
-  }
-  async function loadModels(quiet: boolean) {
-    if (!ai.llm.baseUrl) return;
-    llmError = "";
-    try {
-      await applyServers();
-      const { cfg } = providerFor("llm", ai, !!keys[keyName.llm]);
-      llmModels = await new Provider(cfg, tauriTransport).listModels();
-      if (llmModels.length && !llmModels.includes(ai.llm.model)) {
-        ai.llm.model = llmModels[0];
-        persist();
-      }
-      void loadContext();
-    } catch (e) {
-      if (!quiet) llmError = message(e);
-    }
-  }
-  async function loadContext() {
-    detectedCtx = null;
-    if (!ai.llm.baseUrl || !ai.llm.model) return;
-    forgetContext();
-    const c = await contextFor("llm").catch(() => null);
-    detectedCtx = c;
-  }
-  async function testLlm() {
-    testing = true;
-    testResult = "";
-    llmError = "";
-    try {
-      await applyServers();
-      const { cfg, model } = providerFor("llm", ai, !!keys[keyName.llm]);
-      const r = await new Provider(cfg, tauriTransport).test(model);
-      testResult = `Reply: “${r.text.trim().slice(0, 80)}” · ${r.tokensPerSec.toFixed(1)} tokens/s · ${(r.ms / 1000).toFixed(1)} s`;
-    } catch (e) {
-      llmError = message(e);
-    } finally {
-      testing = false;
-    }
-  }
-  async function testCloud(): Promise<string> {
-    const { cfg, model } = providerFor("cloud", ai, false);
-    const r = await new Provider(cfg, tauriTransport).test(model);
-    return `Key works. ${provider.name} replied “${r.text.trim().slice(0, 60)}” in ${(r.ms / 1000).toFixed(1)} s.`;
-  }
+  const testCloud = () => testCloudKey();
   async function testDeepl(): Promise<string> {
-    await applyServers();
-    const u = await deeplUsage(tauriTransport, ai.deeplPlan);
-    usage = `${u.used.toLocaleString("en-US")} of ${u.limit.toLocaleString("en-US")} characters used this billing period`;
-    return `Key works (${ai.deeplPlan === "pro" ? "Pro" : "Free"} plan). ${usage}.`;
+    const r = await testDeeplKey();
+    usage = r.usage;
+    return r.text;
   }
   const engineNote = (t: AiTask) => {
     const n = aiNetState(t, ai, { network: t === "translate" ? "required" : "none", note: "" });
@@ -131,15 +48,15 @@
 
   <h3>Local LLM server <small>for Summarize and Ask a Document</small></h3>
   <div class="flex">
-    <button class="outline" id="find-servers" disabled={finding} onclick={find}>{finding ? "Looking…" : "Find local servers"}</button>
+    <button class="outline" id="find-servers" disabled={llm.finding} onclick={() => llm.find()}>{llm.finding ? "Looking…" : "Find local servers"}</button>
     <small>Checks this PC's usual ports (KoboldCpp, Ollama, LM Studio, llama.cpp, Jan) once, now.</small>
   </div>
-  {#if found}
-    {#if found.length}
-      {#each found as s (s.baseUrl)}
+  {#if llm.found}
+    {#if llm.found.length}
+      {#each llm.found as s (s.baseUrl)}
         <div class="line" data-found={s.name}>
           <span class="grow">{s.name} <small>{s.baseUrl} · {s.models.length} model{s.models.length === 1 ? "" : "s"}</small></span>
-          <button class="outline" onclick={() => useServer(s)}>Use</button>
+          <button class="outline" onclick={() => llm.use(s)}>Use</button>
         </div>
       {/each}
     {:else}
@@ -154,40 +71,52 @@
   {/if}
   <div class="between">
     <label for="llm-url" class="grow">Server address</label>
-    <div class="field grow"><input id="llm-url" placeholder="http://127.0.0.1:5001/v1" bind:value={urlDraft} onchange={commitUrl} onkeydown={(e) => e.key === "Enter" && commitUrl()} /></div>
+    <div class="field grow"><input id="llm-url" placeholder="http://127.0.0.1:5001/v1" bind:value={llm.urlDraft} onchange={() => llm.commitUrl()} onkeydown={(e) => e.key === "Enter" && llm.commitUrl()} /></div>
   </div>
   <div class="between">
     <label for="llm-model" class="grow">Model</label>
-    <select id="llm-model" value={ai.llm.model} onchange={(e) => { ai.llm.model = e.currentTarget.value; persist(); void loadContext(); }}>
-      {#if ai.llm.model && !llmModels.includes(ai.llm.model)}<option value={ai.llm.model}>{ai.llm.model}</option>{/if}
-      {#each llmModels as m (m)}<option value={m}>{m}</option>{/each}
-      {#if !ai.llm.model && !llmModels.length}<option value="">(connect to a server first)</option>{/if}
+    <select id="llm-model" value={ai.llm.model} onchange={(e) => llm.setModel(e.currentTarget.value)}>
+      {#if ai.llm.model && !llm.models.includes(ai.llm.model)}<option value={ai.llm.model}>{ai.llm.model}</option>{/if}
+      {#each llm.models as m (m)}<option value={m}>{m}</option>{/each}
+      {#if !ai.llm.model && !llm.models.length}<option value="">(connect to a server first)</option>{/if}
     </select>
-    <button class="outline" disabled={!ai.llm.baseUrl} onclick={() => loadModels(false)}>Refresh</button>
+    <button class="outline" disabled={!ai.llm.baseUrl} onclick={() => llm.loadModels(false)}>Refresh</button>
   </div>
   <div class="between">
-    <label for="llm-ctx" class="grow">Context length <small>{ai.llm.ctx > 0 ? "set by you" : detectedCtx ? `${detectedCtx.toLocaleString("en-US")} tokens from the server` : "the server did not say; 4,096 is assumed"}</small></label>
+    <label for="llm-ctx" class="grow">Context length <small>{ai.llm.ctx > 0 ? "set by you" : llm.detectedCtx ? `${llm.detectedCtx.toLocaleString("en-US")} tokens from the server` : "the server did not say; 4,096 is assumed"}</small></label>
     <div class="field"><input id="llm-ctx" type="number" min="0" step="512" placeholder="auto" value={ai.llm.ctx || ""} onchange={(e) => { ai.llm.ctx = Math.max(0, Math.round(Number(e.currentTarget.value) || 0)); persist(); }} /></div>
   </div>
   <KeyField name={keyName.llm} label="Server API key (optional)" />
   <div class="flex">
-    <button class="outline" id="test-llm" disabled={!ai.llm.baseUrl || !ai.llm.model || testing} onclick={testLlm}>{testing ? "Testing…" : "Test connection"}</button>
+    <button class="outline" id="test-llm" disabled={!ai.llm.baseUrl || !ai.llm.model || llm.testing} onclick={() => llm.test()}>{llm.testing ? "Testing…" : "Test connection"}</button>
     {#if ai.llm.baseUrl && !llmLocal}<NetworkBadge network="required" note={`Your text is sent to ${hostOf(ai.llm.baseUrl)}.`} />{/if}
   </div>
-  {#if testResult}<small class="ok" id="llm-test-result">{testResult}</small>{/if}
-  {#if llmError}<small class="err" id="llm-error">{llmError}</small>{/if}
+  {#if llm.testResult}<small class="ok" id="llm-test-result">{llm.testResult}</small>{/if}
+  {#if llm.error}<small class="err" id="llm-error">{llm.error}</small>{/if}
   {#if ai.llm.baseUrl && !llmLocal}<small id="llm-remote">This address is not on this PC. Text you summarize or ask about is sent to {hostOf(ai.llm.baseUrl)}.</small>{/if}
 
   <h3>Cloud provider <small>optional, your own account</small></h3>
   <div class="between">
     <label for="cloud-provider" class="grow">Provider</label>
-    <select id="cloud-provider" value={ai.cloud.provider} onchange={(e) => { ai.cloud.provider = e.currentTarget.value; ai.cloud.model = ""; persist(); }}>
+    <select id="cloud-provider" value={ai.cloud.provider} onchange={(e) => setCloudProvider(e.currentTarget.value)}>
       {#each CLOUD_PROVIDERS as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
     </select>
   </div>
+  {#if ai.cloud.provider === "custom"}
+    <div class="between">
+      <label for="cloud-url" class="grow">Address</label>
+      <div class="field grow"><input id="cloud-url" placeholder="https://api.example.com/v1" value={ai.cloud.customUrl} onchange={(e) => setCustomUrl(e.currentTarget.value)} /></div>
+    </div>
+  {/if}
   <div class="between">
     <label for="cloud-model" class="grow">Model</label>
-    <div class="field grow"><input id="cloud-model" placeholder={provider.model} value={ai.cloud.model} onchange={(e) => { ai.cloud.model = e.currentTarget.value.trim(); persist(); }} /></div>
+    <div class="field grow">
+      {#if ai.cloud.provider === "custom"}
+        <input id="cloud-model" placeholder="model name" value={ai.cloud.customModel} onchange={(e) => setCustomModel(e.currentTarget.value)} />
+      {:else}
+        <input id="cloud-model" placeholder={provider.model} value={ai.cloud.model} onchange={(e) => setCloudModel(e.currentTarget.value)} />
+      {/if}
+    </div>
   </div>
   {#key ai.cloud.provider}
     <KeyField name={keyName.cloud(ai.cloud.provider)} label="{provider.name} API key" onTest={testCloud} />
@@ -198,8 +127,8 @@
   <div class="between">
     Plan
     <div class="seg">
-      <button class:on={ai.deeplPlan === "free"} onclick={() => { ai.deeplPlan = "free"; persist(); }}>Free</button>
-      <button class:on={ai.deeplPlan === "pro"} onclick={() => { ai.deeplPlan = "pro"; persist(); }}>Pro</button>
+      <button class:on={ai.deeplPlan === "free"} onclick={() => setDeeplPlan("free")}>Free</button>
+      <button class:on={ai.deeplPlan === "pro"} onclick={() => setDeeplPlan("pro")}>Pro</button>
     </div>
   </div>
   <KeyField name={keyName.deepl} label="DeepL API key" onTest={testDeepl} />

@@ -19,7 +19,7 @@ const USER_AGENT: &str = "Kit/0.12 (Windows; AI)";
 /// Cloud hosts that need no configuration (https only).
 const CLOUD_HOSTS: &[&str] = &[
     "api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com", "api.deepl.com", "api-free.deepl.com",
-    "api.mistral.ai", "api.groq.com", "openrouter.ai", "api.together.xyz",
+    "api.mistral.ai", "api.x.ai", "api.groq.com", "openrouter.ai", "api.together.xyz",
 ];
 /// Hosts model files may be downloaded from (https only; redirects to their CDNs are followed).
 const MODEL_HOSTS: &[&str] = &["huggingface.co", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"];
@@ -170,6 +170,18 @@ pub fn ai_key_set(name: String, secret: String) -> Result<(), String> {
 #[tauri::command]
 pub fn ai_key_has(name: String) -> Result<bool, String> {
     Ok(cred_read(&name)?.is_some())
+}
+
+/// The last four characters of a stored key, so the user can tell which key is saved. Keys shorter than 12
+/// characters give nothing (four characters would be too large a part of them); the rest never leaves Rust.
+fn key_tail(secret: &str) -> Option<String> {
+    let chars: Vec<char> = secret.trim().chars().collect();
+    (chars.len() >= 12).then(|| chars[chars.len() - 4..].iter().collect())
+}
+
+#[tauri::command]
+pub fn ai_key_hint(name: String) -> Result<Option<String>, String> {
+    Ok(cred_read(&name)?.and_then(|s| key_tail(&s)))
 }
 
 #[tauri::command]
@@ -736,7 +748,9 @@ pub async fn ai_exec(app: AppHandle, state: State<'_, Arc<Ai>>, id: String, mode
 }
 
 /// Help links the AI settings may open in the browser.
-const LINK_HOSTS: &[&str] = &["github.com", "exiftool.org", "ffmpeg.org", "ollama.com", "lmstudio.ai", "jan.ai", "huggingface.co", "www.deepl.com"];
+const LINK_HOSTS: &[&str] = &["github.com", "exiftool.org", "ffmpeg.org", "ollama.com", "lmstudio.ai", "jan.ai", "huggingface.co", "www.deepl.com",
+    // where the first-run setup sends the user to create an API key
+    "console.anthropic.com", "platform.openai.com", "console.x.ai", "aistudio.google.com"];
 
 #[tauri::command]
 pub fn ai_open(url: String) -> Result<(), String> {
@@ -765,9 +779,27 @@ mod tests {
         assert!(!allowed("https://api.openai.com.evil.com/v1", &extra));
         assert!(!allowed("https://evil.com@api.openai.com/v1", &extra), "userinfo");
         assert!(!allowed("https://api.openai.com:8443/v1", &extra));
+        assert!(allowed("https://api.x.ai/v1/chat/completions", &extra), "xAI");
+        assert!(!allowed("http://api.x.ai/v1/models", &extra));
         assert!(!allowed("file:///C:/x", &extra));
         assert!(!allowed("https://example.org/", &extra));
         assert!(!allowed("http://127.0.0.1.evil.com/", &extra));
+    }
+
+    #[test]
+    fn key_pages_may_be_opened() {
+        for u in ["https://console.anthropic.com/settings/keys", "https://platform.openai.com/api-keys", "https://console.x.ai", "https://aistudio.google.com/apikey", "https://www.deepl.com/en/pro-api"] {
+            assert!(matches!(split_url(u), Some(("https", h, None)) if LINK_HOSTS.contains(&h.as_str())), "{u}");
+        }
+        assert!(!matches!(split_url("https://console.anthropic.com.evil.com/"), Some((_, h, _)) if LINK_HOSTS.contains(&h.as_str())));
+    }
+
+    #[test]
+    fn key_tail_shows_only_long_keys() {
+        assert_eq!(key_tail("sk-abcdefghijklmnop1234").as_deref(), Some("1234"));
+        assert_eq!(key_tail("  sk-abcdefghijk9876 \n").as_deref(), Some("9876"));
+        assert_eq!(key_tail("short-key"), None);
+        assert_eq!(key_tail(""), None);
     }
 
     #[test]

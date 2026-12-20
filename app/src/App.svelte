@@ -1,5 +1,8 @@
 <script lang="ts">
   import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import { invoke } from "@tauri-apps/api/core";
+  import Setup from "./components/Setup.svelte";
+  import { needsSetup } from "./lib/setup";
   import TitleBar from "./components/TitleBar.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import Home from "./components/Home.svelte";
@@ -12,7 +15,7 @@
   import Notifications from "./components/Notifications.svelte";
   import { expandPaths } from "./lib/backend";
   import { applyServers } from "./lib/aiclient.svelte";
-  import { addFiles, nav, ui } from "./lib/state.svelte";
+  import { addFiles, nav, settings, ui } from "./lib/state.svelte";
   import { toolById } from "./lib/tools";
   import { installAutoTitles } from "./lib/tooltips";
   import { hit } from "./lib/keys.svelte";
@@ -24,6 +27,14 @@
   });
 
   $effect(() => installAutoTitles());
+
+  // First start, or the first start after an update that has new questions. Test runs start Kit with KIT_NO_SETUP=1.
+  $effect(() => {
+    if (!needsSetup(settings.setupVersion)) return;
+    void invoke<boolean>("setup_suppressed").then((off) => {
+      if (!off && needsSetup(settings.setupVersion)) ui.setup = true;
+    });
+  });
 
   $effect(() => {
     const un = getCurrentWebview().onDragDropEvent(async (e) => {
@@ -94,6 +105,7 @@
 </div>
 {#if ui.palette}<Palette />{/if}
 {#if ui.jobs}<JobsDrawer />{/if}
+{#if ui.setup}<Setup />{/if}
 <ModelDialog />
 <Notifications />
 {#if ui.dragging}

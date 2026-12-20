@@ -231,6 +231,13 @@ export interface Prefs {
 }
 export const DEFAULT_PREFS: Prefs = { mode: "notify", interval: "daily" };
 
+/** The three choices with their one-line explanation (Settings → Engine updates and the first-run setup). */
+export const UPDATE_MODES: { v: UpdateMode; label: string; help: string }[] = [
+  { v: "off", label: "Off", help: "Kit never asks the internet about engine versions." },
+  { v: "notify", label: "Notify me", help: "Checks and asks before installing." },
+  { v: "auto", label: "Install automatically", help: "Checks and installs (waits until no job is running); you still see the notification." },
+];
+
 export function cleanPrefs(p: unknown): Prefs {
   const o = (p && typeof p === "object" ? p : {}) as Record<string, unknown>;
   return {

@@ -600,6 +600,12 @@ async fn extract_pdf_images(input: String, out_dir: String, min_size: u32) -> Re
         .map_err(|e| e.to_string())?
 }
 
+/// True when the first-run setup must not open by itself (tests and the release smoke run start Kit with `KIT_NO_SETUP=1`).
+#[tauri::command]
+fn setup_suppressed() -> bool {
+    std::env::var("KIT_NO_SETUP").is_ok_and(|v| !v.is_empty() && v != "0")
+}
+
 pub fn run() {
     let awake = Arc::new(AtomicBool::new(false));
     {
@@ -693,6 +699,8 @@ pub fn run() {
             ai::ai_http,
             ai::ai_key_set,
             ai::ai_key_has,
+            ai::ai_key_hint,
+            setup_suppressed,
             ai::ai_key_delete,
             ai::ai_models_list,
             ai::ai_models_root,

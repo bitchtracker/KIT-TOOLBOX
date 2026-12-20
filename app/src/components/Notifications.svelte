@@ -12,7 +12,7 @@
   const speed = (n: Note) => (n.speed ? `${fmtBytes(n.speed)}/s` : "");
 </script>
 
-<div id="notifications" aria-live="polite" aria-atomic="false">
+<div id="notifications" class:setup={ui.setup} aria-live="polite" aria-atomic="false">
   {#each grouped ? [] : notes as n (n.id)}
     {@render card(n)}
   {/each}
@@ -41,7 +41,7 @@
     </div>
     {#if n.text}<small class="txt">{n.text}</small>{/if}
     {#if n.kind === "progress"}
-      <div class="stepline"><span>{stepLabel[n.step ?? ""] ?? n.step}{#if n.step === "downloading"}{pct(n) != null ? ` ${pct(n)}%` : ""}{n.total ? ` · ${fmtBytes(n.done ?? 0)} of ${fmtBytes(n.total)}` : n.done ? ` · ${fmtBytes(n.done)}` : ""}{speed(n) ? ` · ${speed(n)}` : ""}{/if}</span><small>Step {Math.min(n.stepIndex ?? 1, STEPS.length)} of {n.stepCount ?? STEPS.length}</small></div>
+      <div class="stepline"><span>{stepLabel[n.step ?? ""] ?? n.step}{#if n.step === "downloading"}{pct(n) != null ? ` ${pct(n)}%` : ""}{n.total ? ` · ${fmtBytes(n.done ?? 0)} of ${fmtBytes(n.total)}` : n.done ? ` · ${fmtBytes(n.done)}` : ""}{speed(n) ? ` · ${speed(n)}` : ""}{/if}</span>{#if (n.stepCount ?? STEPS.length) > 1}<small>Step {Math.min(n.stepIndex ?? 1, STEPS.length)} of {n.stepCount ?? STEPS.length}</small>{/if}</div>
       {#if n.step === "downloading" && pct(n) != null}
         <progress max="100" value={pct(n)} aria-label="Download progress"></progress>
       {:else}
@@ -73,6 +73,11 @@
     gap: var(--s);
     width: min(380px, calc(100vw - 2 * var(--l)));
     pointer-events: none;
+  }
+  /* While the first-run setup is open its Back / Next buttons sit where this box usually is: go to the top-right corner. */
+  #notifications.setup {
+    top: 50px;
+    bottom: auto;
   }
   .note {
     pointer-events: auto;

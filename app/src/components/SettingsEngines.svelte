@@ -1,16 +1,12 @@
 <script lang="ts">
   import NetworkBadge from "./NetworkBadge.svelte";
   import { openUrl } from "../lib/backend";
-  import { checkAll, eng, installEngine, refreshList, rollbackEngine, statusOf, updatesOff, type EngineRow } from "../lib/engines.svelte";
-  import { shortVersion, type CheckInterval, type UpdateMode } from "../lib/engineupdate";
-  import { saveSettings, settings, toast } from "../lib/state.svelte";
+  import { checkAll, eng, installEngine, refreshList, rollbackEngine, setEngineInterval, setEngineMode, statusOf, updatesOff, type EngineRow } from "../lib/engines.svelte";
+  import { UPDATE_MODES, shortVersion, type CheckInterval } from "../lib/engineupdate";
+  import { settings, toast } from "../lib/state.svelte";
 
   const prefs = settings.engineUpdates;
-  const MODES: { v: UpdateMode; label: string; help: string }[] = [
-    { v: "off", label: "Off", help: "Kit never asks the internet about engine versions." },
-    { v: "notify", label: "Notify me", help: "Checks and asks before installing." },
-    { v: "auto", label: "Install automatically", help: "Checks and installs (waits until no job is running); you still see the notification." },
-  ];
+  const MODES = UPDATE_MODES;
   const INTERVALS: { v: CheckInterval; label: string }[] = [
     { v: "startup", label: "On startup" },
     { v: "daily", label: "Daily" },
@@ -21,15 +17,8 @@
     void refreshList().catch(() => {});
   });
 
-  function setMode(v: UpdateMode) {
-    prefs.mode = v;
-    saveSettings();
-    if (v !== "off") void checkAll(false);
-  }
-  function setInterval_(v: CheckInterval) {
-    prefs.interval = v;
-    saveSettings();
-  }
+  const setMode = setEngineMode;
+  const setInterval_ = setEngineInterval;
   async function checkNow() {
     await checkAll(true);
     toast(eng.rows.some((r) => r.error) ? "Some checks failed. See the status column." : "Checked for updates");

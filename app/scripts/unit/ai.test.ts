@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import {
-  AiError, CLOUD_PROVIDERS, Provider, SseParser, aiDefaults, aiNetState, chunkText, detectContext, effectiveCtx, estimateTokens, findLocalServers,
+  AiError, CLOUD_PROVIDERS, Provider, normalizeCustomUrl, resolveCloud, SseParser, aiDefaults, aiNetState, chunkText, detectContext, effectiveCtx, estimateTokens, findLocalServers,
   inputBudget, isLocalUrl, normalizeAi, normalizeBaseUrl, providerFor, extraServerHosts, httpError, type HttpReq, type Transport,
 } from "../../src/lib/ai.ts";
 
@@ -240,7 +240,36 @@ assert.equal(httpError(429, '{"error":{"message":"quota"}}', "OpenAI").message.i
 assert.equal(httpError(500, "<html>boom</html>", "X").code, "http");
 
 // ---------------------------------------------------------------- providers/cloud config
-for (const c of CLOUD_PROVIDERS) assert.ok(c.baseUrl.startsWith("https://") && c.baseUrl.includes(c.host), c.id);
+for (const c of CLOUD_PROVIDERS.filter((p) => p.id !== "custom")) assert.ok(c.baseUrl.startsWith("https://") && c.baseUrl.includes(c.host), c.id);
+{
+  // xAI is an OpenAI-compatible provider; "custom" gets its address and model from the settings.
+  const xai = CLOUD_PROVIDERS.find((p) => p.id === "xai")!;
+  assert.deepEqual([xai.api, xai.baseUrl, xai.host], ["openai", "https://api.x.ai/v1", "api.x.ai"]);
+  const ai = aiDefaults();
+  ai.cloud.provider = "custom";
+  assert.equal(resolveCloud(ai).baseUrl, "", "custom without an address");
+  ai.cloud.customUrl = "api.example.com/v1/";
+  ai.cloud.customModel = " my-model ";
+  const r = resolveCloud(ai);
+  assert.deepEqual([r.baseUrl, r.host, r.model], ["https://api.example.com/v1", "api.example.com", "my-model"]);
+  assert.equal(normalizeCustomUrl("localhost:8080/v1"), "http://localhost:8080/v1", "this PC defaults to http");
+  assert.equal(normalizeCustomUrl("http://10.0.0.5/v1"), "http://10.0.0.5/v1", "an explicit http stays");
+  const pc = providerFor("cloud", ai, false);
+  assert.deepEqual([pc.cfg.keyName, pc.cfg.baseUrl, pc.model], ["cloud-custom", "https://api.example.com/v1", "my-model"]);
+  assert.deepEqual(extraServerHosts(ai), ["api.example.com"], "the custom host is allowed in Rust");
+  ai.cloud.customUrl = "http://127.0.0.1:9999/v1";
+  assert.deepEqual(extraServerHosts(ai), [], "loopback needs no entry");
+  assert.match(aiNetState("summarize", { ...ai, engines: { ...ai.engines, summarize: "cloud" } }, { network: "optional", note: "" }).note, /Custom/);
+  // another provider's key can be tested while a different one is chosen: it uses that provider's own address and default model
+  ai.cloud.provider = "openai";
+  ai.cloud.model = "gpt-x";
+  const other = providerFor("cloud", ai, false, "xai");
+  assert.deepEqual([other.cfg.keyName, other.model], ["cloud-xai", "grok-3-mini"]);
+  assert.equal(providerFor("cloud", ai, false).model, "gpt-x");
+  const n = normalizeAi({ cloud: { provider: "xai", customUrl: "https://a.b/v1", customModel: "m" } });
+  assert.deepEqual([n.cloud.provider, n.cloud.customUrl, n.cloud.customModel], ["xai", "https://a.b/v1", "m"]);
+  assert.equal(normalizeAi({ cloud: { provider: "nope" } }).cloud.provider, "openai");
+}
 {
   const ai = aiDefaults();
   ai.engines.summarize = "cloud";

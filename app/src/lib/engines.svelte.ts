@@ -12,7 +12,8 @@ import {
 } from "./engineupdate";
 import { runningCount } from "./jobs.svelte";
 import { dismissNote, patchNote, postNote } from "./notify.svelte";
-import { settings, toast } from "./state.svelte";
+import { saveSettings, settings, toast, ui } from "./state.svelte";
+import type { CheckInterval, UpdateMode } from "./engineupdate";
 
 export interface EngineRow {
   id: EngineId;
@@ -137,7 +138,8 @@ export async function checkEngine(id: EngineId, force = false): Promise<boolean>
 
 /** Check every engine, one after the other; then notify or install, depending on the mode. */
 export async function checkAll(force = false) {
-  if (updatesOff() || eng.checking) return;
+  // While the first-run setup is open nothing goes online on its own; it checks when the setup is closed.
+  if (updatesOff() || eng.checking || (!force && ui.setup)) return;
   eng.checking = true;
   try {
     if (!eng.loaded) await refreshList();
@@ -293,6 +295,20 @@ export async function rollbackEngine(id: EngineId) {
     const m = String(e);
     toast(m.startsWith("busy") ? `${r?.name ?? id} is in use. Roll back when the running jobs are finished.` : m);
   }
+}
+
+// ---------------------------------------------------------------- the user's choice (Settings and the first-run setup)
+
+/** Off / Notify me / Install automatically. Switching it on checks right away, unless the setup is open. */
+export function setEngineMode(v: UpdateMode) {
+  settings.engineUpdates.mode = v;
+  saveSettings();
+  if (v !== "off") void checkAll(false);
+}
+
+export function setEngineInterval(v: CheckInterval) {
+  settings.engineUpdates.interval = v;
+  saveSettings();
 }
 
 // ---------------------------------------------------------------- startup

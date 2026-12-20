@@ -49,11 +49,16 @@ export const CLOUD_PROVIDERS: CloudProviderInfo[] = [
   { id: "mistral", name: "Mistral", api: "openai", baseUrl: "https://api.mistral.ai/v1", host: "api.mistral.ai", model: "mistral-small-latest", keyHelp: "console.mistral.ai/api-keys" },
   { id: "groq", name: "Groq", api: "openai", baseUrl: "https://api.groq.com/openai/v1", host: "api.groq.com", model: "llama-3.1-8b-instant", keyHelp: "console.groq.com/keys" },
   { id: "openrouter", name: "OpenRouter", api: "openai", baseUrl: "https://openrouter.ai/api/v1", host: "openrouter.ai", model: "openai/gpt-4o-mini", keyHelp: "openrouter.ai/keys" },
+  // xAI's API is OpenAI-compatible, so it needs no code of its own.
+  { id: "xai", name: "xAI (Grok)", api: "openai", baseUrl: "https://api.x.ai/v1", host: "api.x.ai", model: "grok-3-mini", keyHelp: "console.x.ai" },
+  // Any other OpenAI-compatible service: the address is `settings.ai.cloud.customUrl` (see resolveCloud).
+  { id: "custom", name: "Custom (OpenAI-compatible)", api: "openai", baseUrl: "", host: "", model: "", keyHelp: "your provider's website" },
 ];
 
 export interface AiSettings {
   llm: { baseUrl: string; model: string; /** 0 = detect from the server, else a fixed context length in tokens */ ctx: number };
-  cloud: { provider: string; model: string };
+  /** `customUrl` / `customModel`: address (OpenAI-compatible, ends in /v1) and model of the "custom" provider */
+  cloud: { provider: string; model: string; customUrl: string; customModel: string };
   /** DeepL plan decides the API host (Free keys end in ":fx") */
   deeplPlan: "free" | "pro";
   engines: Record<AiTask, AiEngine>;
@@ -65,7 +70,7 @@ export const DEFAULT_CTX = 4096;
 
 export const aiDefaults = (): AiSettings => ({
   llm: { baseUrl: "", model: "", ctx: 0 },
-  cloud: { provider: "openai", model: "" },
+  cloud: { provider: "openai", model: "", customUrl: "", customModel: "" },
   deeplPlan: "free",
   engines: { transcribe: "local", summarize: "llm", ask: "llm", translate: "deepl", tts: "piper", removebg: "local", blurfaces: "local", ocrpdf: "local" },
   gpu: "auto",
@@ -100,7 +105,7 @@ export function normalizeAi(raw: unknown): AiSettings {
   const ctx = Number(r.llm?.ctx);
   return {
     llm: { baseUrl: String(r.llm?.baseUrl ?? ""), model: String(r.llm?.model ?? ""), ctx: Number.isFinite(ctx) && ctx >= 0 ? Math.round(ctx) : 0 },
-    cloud: { provider: CLOUD_PROVIDERS.some((p) => p.id === r.cloud?.provider) ? r.cloud!.provider : d.cloud.provider, model: String(r.cloud?.model ?? "") },
+    cloud: { provider: CLOUD_PROVIDERS.some((p) => p.id === r.cloud?.provider) ? r.cloud!.provider : d.cloud.provider, model: String(r.cloud?.model ?? ""), customUrl: String(r.cloud?.customUrl ?? ""), customModel: String(r.cloud?.customModel ?? "") },
     deeplPlan: r.deeplPlan === "pro" ? "pro" : "free",
     engines,
     gpu: r.gpu === "cpu" ? "cpu" : "auto",
@@ -134,6 +139,28 @@ export function isLocalUrl(url: string): boolean {
 
 export const cloudProvider = (id: string) => CLOUD_PROVIDERS.find((p) => p.id === id) ?? CLOUD_PROVIDERS[0];
 
+/** Test-only overrides, honoured in development builds only (so tests never touch the real services or the user's real keys). */
+export const testHooks: { keyPrefix: string; deeplBase?: string; cloudBase: Record<string, string> } = { keyPrefix: "", cloudBase: {} };
+const dev = () => !!(import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV;
+
+/** Like `cloudProvider`, with the address of the "custom" provider filled in from the settings. */
+export function resolveCloud(ai: AiSettings, id: string = ai.cloud.provider): CloudProviderInfo {
+  const p = cloudProvider(id);
+  const hooked = dev() ? testHooks.cloudBase[p.id] : undefined;
+  if (hooked) return { ...p, baseUrl: hooked, host: hostOf(hooked) || p.host };
+  if (p.id !== "custom") return p;
+  const baseUrl = normalizeCustomUrl(ai.cloud.customUrl);
+  return { ...p, baseUrl, host: hostOf(baseUrl), model: ai.cloud.customModel.trim() };
+}
+
+/** The custom provider's address: https unless the user wrote http:// (or it is on this PC), trailing slashes removed. */
+export function normalizeCustomUrl(input: string): string {
+  let u = input.trim();
+  if (!u) return "";
+  if (!/^https?:\/\//i.test(u)) u = (/^(localhost|127\.|\[::1\])/i.test(u) ? "http://" : "https://") + u;
+  return trimBase(u);
+}
+
 /**
  * The network badge a task shows right now. A local LLM server on this PC (or a local model) is "none";
  * a server on another machine or a cloud provider switches the badge to "Uses Internet" and says where the data goes.
@@ -144,8 +171,8 @@ export function aiNetState(task: AiTask | undefined, ai: AiSettings, fallback: N
   const e = ai.engines[task];
   const what = task === "transcribe" ? "Your audio" : task === "blurfaces" || task === "removebg" ? "Your images" : "Your text";
   if (e === "cloud") {
-    const p = cloudProvider(ai.cloud.provider);
-    return { network: "required", note: `${what} is sent to ${p.name} (${p.host}).` };
+    const p = resolveCloud(ai);
+    return { network: "required", note: `${what} is sent to ${p.name}${p.host ? ` (${p.host})` : ""}.` };
   }
   if (e === "llm") {
     const url = ai.llm.baseUrl;
@@ -602,25 +629,30 @@ export function chunkText(text: string, maxTokens: number): string[] {
 
 // ------------------------------------------------------------------ cloud keys
 
+/** Credential Manager names. The prefix is empty except in tests, which use their own names. */
 export const keyName = {
-  llm: "llm-server",
-  deepl: "deepl",
-  cloud: (provider: string) => `cloud-${provider}`,
+  get llm() { return `${dev() ? testHooks.keyPrefix : ""}llm-server`; },
+  get deepl() { return `${dev() ? testHooks.keyPrefix : ""}deepl`; },
+  cloud: (provider: string) => `${dev() ? testHooks.keyPrefix : ""}cloud-${provider}`,
 };
 
 /** The provider config for the LLM server or the chosen cloud provider. */
-export function providerFor(engine: "llm" | "cloud", ai: AiSettings, hasLlmKey: boolean): { cfg: ProviderConfig; model: string; ctx: number | null } {
+export function providerFor(engine: "llm" | "cloud", ai: AiSettings, hasLlmKey: boolean, cloudId: string = ai.cloud.provider): { cfg: ProviderConfig; model: string; ctx: number | null } {
   if (engine === "cloud") {
-    const p = cloudProvider(ai.cloud.provider);
-    return { cfg: { api: p.api, baseUrl: p.baseUrl, keyName: keyName.cloud(p.id), who: p.name }, model: ai.cloud.model || p.model, ctx: null };
+    const p = resolveCloud(ai, cloudId);
+    return { cfg: { api: p.api, baseUrl: p.baseUrl, keyName: keyName.cloud(p.id), who: p.name }, model: p.id === "custom" ? p.model : (cloudId === ai.cloud.provider && ai.cloud.model) || p.model, ctx: null };
   }
   return { cfg: { api: "openai", baseUrl: ai.llm.baseUrl, keyName: hasLlmKey ? keyName.llm : undefined, who: hostOf(ai.llm.baseUrl) || "The LLM server" }, model: ai.llm.model, ctx: ai.llm.ctx > 0 ? ai.llm.ctx : null };
 }
 
 /** Hosts the Rust side must allow besides loopback and the fixed cloud hosts. */
 export function extraServerHosts(ai: AiSettings): string[] {
+  const out: string[] = [];
   const h = hostOf(ai.llm.baseUrl);
-  return h && !isLocalUrl(ai.llm.baseUrl) ? [h] : [];
+  if (h && !isLocalUrl(ai.llm.baseUrl)) out.push(h);
+  const c = resolveCloud(ai, "custom");
+  if (c.host && !isLocalUrl(c.baseUrl) && !out.includes(c.host)) out.push(c.host);
+  return out;
 }
 
 // ------------------------------------------------------------------ DeepL
@@ -636,7 +668,7 @@ export interface DeeplUsage {
 export async function deeplUsage(tp: Transport, plan: "free" | "pro", signal?: AbortSignal, over?: { base?: string; key?: string }): Promise<DeeplUsage> {
   let r: { status: number; body: string };
   try {
-    r = await tp.request({ method: "GET", url: `${over?.base ?? deeplBase(plan)}/v2/usage`, key: { key: over?.key ?? keyName.deepl, header: "Authorization", prefix: "DeepL-Auth-Key " }, signal, timeoutMs: 15_000 });
+    r = await tp.request({ method: "GET", url: `${over?.base ?? (dev() ? testHooks.deeplBase : undefined) ?? deeplBase(plan)}/v2/usage`, key: { key: over?.key ?? keyName.deepl, header: "Authorization", prefix: "DeepL-Auth-Key " }, signal, timeoutMs: 15_000 });
   } catch (e) {
     throw parseBackendError(e);
   }

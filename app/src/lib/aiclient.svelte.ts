@@ -7,11 +7,16 @@ import { settings } from "./state.svelte";
 /** Which API keys exist in Credential Manager (names only; a key can never be read back). */
 export const keys = $state<Record<string, boolean>>({});
 
+/** Last four characters of each stored key (only keys of 12+ characters have one), to show which key is saved. */
+export const keyHints = $state<Record<string, string>>({});
+
 export async function refreshKey(name: string) {
   try {
     keys[name] = await invoke<boolean>("ai_key_has", { name });
+    keyHints[name] = keys[name] ? ((await invoke<string | null>("ai_key_hint", { name })) ?? "") : "";
   } catch {
     keys[name] = false;
+    keyHints[name] = "";
   }
 }
 
@@ -21,12 +26,13 @@ export async function saveKey(name: string, secret: string) {
   } catch (e) {
     throw parseBackendError(e);
   }
-  keys[name] = true;
+  await refreshKey(name);
 }
 
 export async function removeKey(name: string) {
   await invoke("ai_key_delete", { name });
   keys[name] = false;
+  keyHints[name] = "";
 }
 
 /** Call after the LLM server address changes (and once at startup). */

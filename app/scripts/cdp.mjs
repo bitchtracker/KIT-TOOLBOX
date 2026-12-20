@@ -48,9 +48,11 @@ export async function useTestSettings(k, outDir) {
   return k.evaluate(`(async () => {
     const s = window.__kit.state.settings;
     const bad = (p) => !/^[A-Za-z]:[\\\\/]/.test(p ?? "") || /[\\\\/]test[\\\\/]out([\\\\/]|$)/i.test(p);
-    const prev = { outputRoot: bad(s.outputRoot) ? await window.__kit.backend.defaultOutputRoot() : s.outputRoot, openWhenDone: s.openWhenDone };
+    const prev = { outputRoot: bad(s.outputRoot) ? await window.__kit.backend.defaultOutputRoot() : s.outputRoot, openWhenDone: s.openWhenDone, setupVersion: s.setupVersion };
     s.outputRoot = ${JSON.stringify(outDir)};
     s.openWhenDone = false;
+    s.setupVersion = 999; // the first-run setup must not open over a test run (restoreSettings puts the real value back)
+    window.__kit.state.ui.setup = false;
     return prev;
   })()`);
 }
