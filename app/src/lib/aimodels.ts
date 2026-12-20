@@ -25,20 +25,18 @@ export interface ModelDef {
   note?: string;
 }
 
-const WHISPER = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
-const whisper = (id: string, name: string, file: string, bytes: number, sha256: string, note?: string): ModelDef => ({
-  id, name, task: "transcribe", bytes, license: "MIT (OpenAI Whisper weights, ggml conversion by whisper.cpp)", licenseUrl: "https://github.com/openai/whisper/blob/main/LICENSE",
-  commercialOk: true, files: [{ name: file, url: WHISPER + file, sha256 }], note,
-});
+/** Third-party licence notes shown in Settings → Licenses and data sources. */
+export interface LicenseNote {
+  id: string;
+  title: string;
+  text: string;
+}
 
-export const MODELS: ModelDef[] = [
-  whisper("whisper-tiny", "Whisper tiny", "ggml-tiny.bin", 77_691_713, "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21", "Fastest, roughly right for clear speech."),
-  whisper("whisper-base", "Whisper base", "ggml-base.bin", 147_951_465, "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe", "Good speed/accuracy balance for short clips."),
-  whisper("whisper-small", "Whisper small", "ggml-small.bin", 487_601_967, "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b", "Solid accuracy on a CPU."),
-  whisper("whisper-medium", "Whisper medium", "ggml-medium.bin", 1_533_763_059, "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208", "Accurate, slow without a GPU."),
-  whisper("whisper-large-v3-turbo", "Whisper large-v3-turbo", "ggml-large-v3-turbo.bin", 1_624_555_275, "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69", "Near large-v3 accuracy at much higher speed."),
-  whisper("whisper-large-v3", "Whisper large-v3", "ggml-large-v3.bin", 3_095_033_483, "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2", "Best accuracy; needs a GPU to be practical."),
-];
+// Each AI tool describes its own downloads in src/lib/aimodels/<tool>.models.ts
+// (exports `models: ModelDef[]` and optional `licenses: LicenseNote[]`).
+const mods = import.meta.glob<{ models?: ModelDef[]; licenses?: LicenseNote[] }>("./aimodels/*.models.ts", { eager: true });
+export const MODELS: ModelDef[] = Object.keys(mods).sort().flatMap((k) => mods[k].models ?? []);
+export const LICENSES: LicenseNote[] = Object.keys(mods).sort().flatMap((k) => mods[k].licenses ?? []);
 
 export const modelById = (id: string) => MODELS.find((m) => m.id === id);
 

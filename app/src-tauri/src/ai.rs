@@ -254,6 +254,8 @@ struct Request<'a> {
     url: &'a str,
     headers: Vec<(String, String)>,
     body: Option<String>,
+    /// multipart/form-data body and its full `Content-Type`
+    form: Option<(Vec<u8>, String)>,
     /// `ResponseHeadersRead` (body is read incrementally)
     streaming: bool,
 }
@@ -263,9 +265,9 @@ struct Request<'a> {
 async fn send(cancel: &Arc<Notify>, rq: Request<'_>, timeout: Duration, who: &str) -> Result<windows::Web::Http::HttpResponseMessage, String> {
     use windows::core::HSTRING;
     use windows::Foundation::Uri;
-    use windows::Storage::Streams::UnicodeEncoding;
+    use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream, UnicodeEncoding};
     use windows::Web::Http::Filters::{HttpBaseProtocolFilter, HttpCacheReadBehavior, HttpCacheWriteBehavior, HttpCookieUsageBehavior};
-    use windows::Web::Http::{HttpClient, HttpCompletionOption, HttpMethod, HttpRequestMessage, HttpStringContent};
+    use windows::Web::Http::{HttpBufferContent, HttpClient, HttpCompletionOption, HttpMethod, HttpRequestMessage, HttpStringContent};
     let op = (|| -> windows::core::Result<_> {
         let filter = HttpBaseProtocolFilter::new()?;
         filter.SetAllowUI(false)?;
@@ -282,6 +284,13 @@ async fn send(cancel: &Arc<Notify>, rq: Request<'_>, timeout: Duration, who: &st
         }
         if let Some(b) = &rq.body {
             let c = HttpStringContent::CreateFromStringWithEncodingAndMediaType(&HSTRING::from(b.as_str()), UnicodeEncoding::Utf8, &HSTRING::from("application/json"))?;
+            msg.SetContent(&c)?;
+        }
+        if let Some((bytes, ctype)) = &rq.form {
+            let w = DataWriter::CreateDataWriter(&InMemoryRandomAccessStream::new()?)?;
+            w.WriteBytes(bytes)?;
+            let c = HttpBufferContent::CreateFromBuffer(&w.DetachBuffer()?)?;
+            c.Headers()?.TryAppendWithoutValidation(&HSTRING::from("Content-Type"), &HSTRING::from(ctype.as_str()))?;
             msg.SetContent(&c)?;
         }
         let opt = if rq.streaming { HttpCompletionOption::ResponseHeadersRead } else { HttpCompletionOption::ResponseContentRead };
@@ -357,7 +366,7 @@ pub async fn ai_http(app: AppHandle, state: State<'_, Arc<Ai>>, id: String, meth
         let started = std::time::Instant::now();
         let timeout = Duration::from_millis(timeout_ms.clamp(500, 3_600_000));
         let res = async {
-            let resp = send(&cancel, Request { method: &method, url: &url, headers, body, streaming: stream }, timeout, &who).await?;
+            let resp = send(&cancel, Request { method: &method, url: &url, headers, body, form: None, streaming: stream }, timeout, &who).await?;
             let status = resp.StatusCode().map_err(|e| map_err(&e, &who))?.0 as u16;
             let mut text = String::new();
             let mut carry: Vec<u8> = Vec::new();
@@ -475,7 +484,7 @@ pub async fn ai_model_download(app: AppHandle, state: State<'_, Arc<Ai>>, id: St
         let res: Result<(), String> = async {
             for f in &files {
                 let part = dir.join(format!("{}.part", f.name));
-                let resp = send(&cancel, Request { method: "GET", url: &f.url, headers: vec![], body: None, streaming: true }, Duration::from_secs(60), "the download server").await?;
+                let resp = send(&cancel, Request { method: "GET", url: &f.url, headers: vec![], body: None, form: None, streaming: true }, Duration::from_secs(60), "the download server").await?;
                 let status = resp.StatusCode().map_err(|e| map_err(&e, "the download server"))?.0;
                 if status != 200 {
                     return Err(format!("network: The download server answered HTTP {status} for {}.", f.name));
@@ -537,6 +546,193 @@ pub async fn ai_model_download(app: AppHandle, state: State<'_, Arc<Ai>>, id: St
 #[tauri::command]
 pub fn ai_model_cancel(state: State<'_, Arc<Ai>>, id: String) {
     ai_cancel(state, format!("dl:{id}"));
+}
+
+// ---------------------------------------------------------------- multipart upload, file download, engine processes
+
+#[derive(Deserialize)]
+pub struct FormFile {
+    field: String,
+    path: String,
+    mime: String,
+}
+
+fn multipart(boundary: &str, fields: &[(String, String)], file: Option<(&FormFile, Vec<u8>)>) -> Vec<u8> {
+    let mut b: Vec<u8> = Vec::new();
+    for (k, v) in fields {
+        b.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"\r\n\r\n{v}\r\n", k.replace('"', "")).as_bytes());
+    }
+    if let Some((f, bytes)) = file {
+        let name = std::path::Path::new(&f.path).file_name().map(|n| n.to_string_lossy().replace(['"', '\r', '\n'], "_")).unwrap_or_else(|| "file".into());
+        b.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{name}\"\r\nContent-Type: {}\r\n\r\n", f.field.replace('"', ""), f.mime.replace(['\r', '\n'], "")).as_bytes());
+        b.extend_from_slice(&bytes);
+        b.extend_from_slice(b"\r\n");
+    }
+    b.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    b
+}
+
+/// POST multipart/form-data (text fields + one file read from disk) to an allow-listed AI endpoint.
+/// Used for cloud transcription and DeepL document translation. Files up to 200 MB.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn ai_form(state: State<'_, Arc<Ai>>, id: String, url: String, fields: Vec<(String, String)>, file: Option<FormFile>, key: Option<KeyHeader>, timeout_ms: u64) -> Result<AiReply, String> {
+    let extra = state.servers.lock().unwrap().clone();
+    if !allowed(&url, &extra) {
+        return Err("blocked: This address is not on Kit's list of AI servers. Add it in Settings → AI first.".into());
+    }
+    #[cfg(windows)]
+    {
+        let who = split_url(&url).map(|(_, h, _)| h).unwrap_or_default();
+        let mut headers = vec![];
+        if let Some(k) = key {
+            let secret = cred_read(&k.key)?.ok_or_else(|| "nokey: No API key is stored for this service. Enter it in Settings → AI.".to_string())?;
+            headers.push((k.header, format!("{}{}", k.prefix, secret)));
+        }
+        let bytes = match &file {
+            Some(f) => {
+                let len = std::fs::metadata(&f.path).map_err(|e| format!("file: {e}"))?.len();
+                if len > 200 * 1024 * 1024 {
+                    return Err("file: The file is larger than 200 MB, which is more than Kit uploads.".into());
+                }
+                Some(std::fs::read(&f.path).map_err(|e| format!("file: {e}"))?)
+            }
+            None => None,
+        };
+        let boundary = format!("----KitForm{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+        let body = multipart(&boundary, &fields, file.as_ref().zip(bytes).map(|(f, b)| (f, b)));
+        let cancel = state.token(&id);
+        let started = std::time::Instant::now();
+        let timeout = Duration::from_millis(timeout_ms.clamp(1000, 3_600_000));
+        let res = async {
+            let resp = send(&cancel, Request { method: "POST", url: &url, headers, body: None, form: Some((body, format!("multipart/form-data; boundary={boundary}"))), streaming: false }, timeout, &who).await?;
+            let status = resp.StatusCode().map_err(|e| map_err(&e, &who))?.0 as u16;
+            let mut text = String::new();
+            read_body(&cancel, &resp, timeout, &who, |b| {
+                text.push_str(&String::from_utf8_lossy(b));
+                Ok(())
+            })
+            .await?;
+            Ok::<_, String>(AiReply { status, body: text, ms: started.elapsed().as_millis() as u64 })
+        }
+        .await;
+        state.done(&id);
+        res
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (id, fields, file, key, timeout_ms);
+        Err("network: AI features need Windows.".into())
+    }
+}
+
+/// Download a binary answer (DeepL translated document, cloud audio) to `dest` (written as `.part`, then renamed).
+/// `body` is sent as JSON when given. Status >= 400 returns an error `http: <status> <body>`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn ai_fetch_file(app: AppHandle, state: State<'_, Arc<Ai>>, id: String, method: String, url: String, body: Option<String>, key: Option<KeyHeader>, dest: String, timeout_ms: u64) -> Result<u64, String> {
+    let extra = state.servers.lock().unwrap().clone();
+    if !allowed(&url, &extra) || !matches!(method.as_str(), "GET" | "POST") {
+        return Err("blocked: This address is not on Kit's list of AI servers. Add it in Settings → AI first.".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::io::Write;
+        let who = split_url(&url).map(|(_, h, _)| h).unwrap_or_default();
+        let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+        if let Some(k) = key {
+            let secret = cred_read(&k.key)?.ok_or_else(|| "nokey: No API key is stored for this service. Enter it in Settings → AI.".to_string())?;
+            headers.push((k.header, format!("{}{}", k.prefix, secret)));
+        }
+        let cancel = state.token(&id);
+        let timeout = Duration::from_millis(timeout_ms.clamp(1000, 3_600_000));
+        let part = format!("{dest}.part");
+        let res = async {
+            let resp = send(&cancel, Request { method: &method, url: &url, headers, body, form: None, streaming: true }, timeout, &who).await?;
+            let status = resp.StatusCode().map_err(|e| map_err(&e, &who))?.0;
+            if status >= 400 {
+                let mut text = String::new();
+                read_body(&cancel, &resp, timeout, &who, |b| { text.push_str(&String::from_utf8_lossy(b)); Ok(()) }).await?;
+                return Err(format!("http: {status} {}", text.chars().take(400).collect::<String>()));
+            }
+            let mut out = std::fs::File::create(&part).map_err(|e| format!("disk: {e}"))?;
+            let mut n = 0u64;
+            let mut last = std::time::Instant::now();
+            read_body(&cancel, &resp, timeout, &who, |b| {
+                out.write_all(b).map_err(|e| format!("disk: {e}"))?;
+                n += b.len() as u64;
+                if last.elapsed() > Duration::from_millis(200) {
+                    last = std::time::Instant::now();
+                    let _ = app.emit("ai-dl", DlEvent { id: id.clone(), file: dest.clone(), done: n, total: 0 });
+                }
+                Ok(())
+            })
+            .await?;
+            drop(out);
+            std::fs::rename(&part, &dest).map_err(|e| format!("disk: {e}"))?;
+            Ok::<_, String>(n)
+        }
+        .await;
+        state.done(&id);
+        if res.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        res
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, id, body, key, dest, timeout_ms);
+        Err("network: AI features need Windows.".into())
+    }
+}
+
+#[derive(Serialize)]
+pub struct ExecResult {
+    code: i32,
+    cancelled: bool,
+    stdout: String,
+    stderr: String,
+}
+
+/// Run an executable from an installed model/engine folder (`models\<model>\<exe>`), with no console window.
+/// Output lines stream as `proc-line` events (`id`, `stream`, `line`); `ai_cancel(id)` kills it. `stdin_text` is written to its stdin.
+#[tauri::command]
+pub async fn ai_exec(app: AppHandle, state: State<'_, Arc<Ai>>, id: String, model: String, exe: String, args: Vec<String>, stdin_text: Option<String>, keep_lines: Option<usize>) -> Result<ExecResult, String> {
+    use tokio::io::AsyncWriteExt;
+    if !valid_id(&model) || exe.is_empty() || exe.contains("..") || exe.contains(':') || exe.starts_with(['/', '\\']) {
+        return Err("Invalid engine path.".into());
+    }
+    let dir = models_dir().join(&model);
+    if !dir.join(".complete").is_file() {
+        return Err(format!("{model} is not installed."));
+    }
+    let path = dir.join(exe.replace('/', "\\"));
+    if !path.is_file() {
+        return Err(format!("{exe} was not found in {model}."));
+    }
+    let mut cmd = crate::base_command(&path);
+    cmd.args(&args).current_dir(&dir);
+    if stdin_text.is_some() {
+        cmd.stdin(std::process::Stdio::piped());
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("Could not start {exe}: {e}"))?;
+    if let (Some(text), Some(mut si)) = (stdin_text, child.stdin.take()) {
+        tokio::spawn(async move {
+            let _ = si.write_all(text.as_bytes()).await;
+            let _ = si.shutdown().await;
+        });
+    }
+    let keep = keep_lines.unwrap_or(200);
+    let out = tokio::spawn(crate::pump(child.stdout.take().unwrap(), app.clone(), id.clone(), "out", keep));
+    let err = tokio::spawn(crate::pump(child.stderr.take().unwrap(), app.clone(), id.clone(), "err", keep));
+    let cancel = state.token(&id);
+    let mut cancelled = false;
+    let status = tokio::select! {
+        s = child.wait() => s.map_err(|e| e.to_string())?,
+        _ = cancel.notified() => { cancelled = true; let _ = child.kill().await; child.wait().await.map_err(|e| e.to_string())? }
+    };
+    state.done(&id);
+    Ok(ExecResult { code: status.code().unwrap_or(-1), cancelled, stdout: out.await.unwrap_or_default(), stderr: err.await.unwrap_or_default() })
 }
 
 /// Help links the AI settings may open in the browser.

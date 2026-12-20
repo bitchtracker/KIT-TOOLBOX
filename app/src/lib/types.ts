@@ -1,7 +1,7 @@
 import type { Component } from "svelte";
 import type { AiTask } from "./ai";
 
-export const CATEGORIES = ["Video", "Audio", "Images", "PDF", "Documents", "Files", "Converters", "Developer", "System"] as const;
+export const CATEGORIES = ["Video", "Audio", "Images", "PDF", "Documents", "Files", "AI Tools", "Converters", "Developer", "System"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
 export interface InFile {

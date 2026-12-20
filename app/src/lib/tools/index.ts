@@ -6,6 +6,7 @@ import { fileTools } from "./files";
 import { mediaTools2 } from "./media2";
 import { docTools } from "./docs";
 import { p2bTools } from "./p2b";
+import { aiTools } from "./ai";
 import TagEditorTool from "../../components/tools/TagEditorTool.svelte";
 import TextLinesTool from "../../components/tools/TextLinesTool.svelte";
 import ExtractorTool from "../../components/tools/ExtractorTool.svelte";
@@ -164,7 +165,7 @@ const customTools: ToolDef[] = [
   { id: "mock-data", name: "Mock Data Generator", desc: "Generate realistic fake data (names, addresses, IBANs, dates…) as CSV, JSON, SQL or Excel", cat: "Developer", icon: "dice", kind: "custom", component: MockDataTool, keywords: "mock fake data generator test data faker names emails addresses iban uuid csv json jsonl sql insert excel seed rows schema", network: "none", aliases: ["fake data", "faker", "test data", "dummy data"] },
 ];
 
-const ALL: ToolDef[] = [...videoTools, ...mediaTools2.filter((t) => t.cat === "Video"), ...audioTools, ...imageTools, ...mediaTools2.filter((t) => t.cat !== "Video"), ...pdfTools, ...docTools, ...fileTools, ...p2bTools, ...customTools];
+const ALL: ToolDef[] = [...videoTools, ...mediaTools2.filter((t) => t.cat === "Video"), ...audioTools, ...imageTools, ...mediaTools2.filter((t) => t.cat !== "Video"), ...pdfTools, ...docTools, ...fileTools, ...p2bTools, ...customTools, ...aiTools];
 // group by category (stable: keeps the order inside each category)
 export const TOOLS: ToolDef[] = ALL.map((t, i) => [t, i] as const)
   .sort((a, b) => CATEGORIES.indexOf(a[0].cat) - CATEGORIES.indexOf(b[0].cat) || a[1] - b[1])

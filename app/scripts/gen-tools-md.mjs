@@ -7,7 +7,7 @@ import ts from "typescript";
 
 const APP = resolve(import.meta.dirname, "..");
 const OUT = resolve(APP, "..", "TOOLS.md");
-const CATEGORIES = ["Video", "Audio", "Images", "PDF", "Documents", "Files", "Converters", "Developer", "System"];
+const CATEGORIES = ["Video", "Audio", "Images", "PDF", "Documents", "Files", "AI Tools", "Converters", "Developer", "System"];
 
 const files = ["video", "media2", "audio", "images", "pdf", "docs", "files", "p2b", "index"];
 const scopes = new Map();

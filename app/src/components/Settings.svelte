@@ -4,6 +4,7 @@
   import NetworkBadge from "./NetworkBadge.svelte";
   import ToolHeader from "./ToolHeader.svelte";
   import SettingsAi from "./SettingsAi.svelte";
+  import { LICENSES } from "../lib/aimodels";
   import { getVersion } from "@tauri-apps/api/app";
   import { engines, runCapture, defaultOutputRoot, reveal } from "../lib/backend";
   import { ACCENTS, applyAppearance, saveSettings, settings, toast } from "../lib/state.svelte";
@@ -233,6 +234,14 @@
       <div class="line" data-license="bpm-key"><span class="grow">BPM &amp; Key Finder <small>Kit's own tempo and key detection, written for Kit, with no third-party audio-analysis library (onset envelope + autocorrelation for tempo; pitch-class profile matched against the published Krumhansl–Kessler (1982) key profiles). aubio (GPL-3.0) and Essentia (AGPL-3.0) were checked and not used: their copyleft licences don't fit Kit's closed, free distribution.</small></span></div>
       <div class="line" data-license="currency"><span class="grow">Currency rates <small>Euro foreign exchange reference rates of the European Central Bank (free to reuse with the source named). Reference rates, not bank rates.</small></span></div>
       <div class="line" data-license="tzdata"><span class="grow">Time zones <small>IANA time zone database (public domain) as built into Microsoft Edge WebView2's ICU data; holidays are computed from built-in rules.</small></span></div>
+    </section>
+
+    <section class="panel stack" id="ai-licenses">
+      <h2>AI models and libraries</h2>
+      <small>Models and engines the AI tools download on first use. No model with a non-commercial licence is a default.</small>
+      {#each LICENSES as l (l.id)}
+        <div class="line" data-license={l.id}><span class="grow">{l.title} <small>{l.text}</small></span></div>
+      {/each}
     </section>
 
     <section class="panel stack">
