@@ -9,17 +9,17 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-fn kit_data() -> PathBuf {
+pub(crate) fn kit_data() -> PathBuf {
     let d = dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("Kit");
     let _ = std::fs::create_dir_all(&d);
     d
 }
 
-fn read_json(name: &str) -> Option<serde_json::Value> {
+pub(crate) fn read_json(name: &str) -> Option<serde_json::Value> {
     std::fs::read_to_string(kit_data().join(name)).ok().and_then(|s| serde_json::from_str(&s).ok())
 }
 
-fn write_json(name: &str, v: &serde_json::Value) {
+pub(crate) fn write_json(name: &str, v: &serde_json::Value) {
     // Write a temp file and swap it in, so a crash can't leave a half-written state file behind.
     let dir = kit_data();
     let tmp = dir.join(format!("{name}.tmp"));
@@ -40,18 +40,128 @@ fn write_json(name: &str, v: &serde_json::Value) {
     }
 }
 
-fn wide(s: &str) -> Vec<u16> {
+pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+}
+
+// ------------------------------------------------------------------ elevation (shared by Phase 4C tools)
+
+/// True when Kit itself runs elevated (as administrator).
+#[cfg(windows)]
+pub(crate) fn is_elevated_sync() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+    use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+    unsafe {
+        let mut tok = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok).is_err() {
+            return false;
+        }
+        let mut e = TOKEN_ELEVATION::default();
+        let mut len = 0u32;
+        let ok = GetTokenInformation(tok, TokenElevation, Some(&mut e as *mut _ as *mut _), std::mem::size_of::<TOKEN_ELEVATION>() as u32, &mut len).is_ok();
+        let _ = CloseHandle(tok);
+        ok && e.TokenIsElevated != 0
+    }
+}
+#[cfg(not(windows))]
+pub(crate) fn is_elevated_sync() -> bool {
+    false
+}
+
+#[tauri::command]
+pub fn is_elevated() -> bool {
+    is_elevated_sync()
+}
+
+/// Run one program elevated (UAC prompt, "runas"), hidden, and wait for it. Returns its exit code.
+/// Only for single, specific actions (save hosts, write a system variable, end an elevated process);
+/// Kit itself never asks for administrator rights at launch. Blocking: call from a worker thread.
+/// `Err("cancelled")` when the user declines the UAC prompt.
+#[cfg(windows)]
+pub(crate) fn run_elevated(program: &str, params: &str) -> Result<u32, String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    let verb = wide("runas");
+    let file = wide(program);
+    let args = wide(params);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: PCWSTR(args.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    unsafe {
+        if let Err(e) = ShellExecuteExW(&mut info) {
+            if e.code() == ERROR_CANCELLED.to_hresult() {
+                return Err("cancelled".into());
+            }
+            return Err(format!("Could not start the administrator helper: {}", e.message()));
+        }
+        if info.hProcess.is_invalid() {
+            return Err("The administrator helper did not start".into());
+        }
+        let w = WaitForSingleObject(info.hProcess, INFINITE);
+        let mut code = 1u32;
+        let got = GetExitCodeProcess(info.hProcess, &mut code).is_ok();
+        let _ = CloseHandle(info.hProcess);
+        if w != WAIT_OBJECT_0 || !got {
+            return Err("The administrator helper did not finish".into());
+        }
+        Ok(code)
+    }
+}
+#[cfg(not(windows))]
+pub(crate) fn run_elevated(_: &str, _: &str) -> Result<u32, String> {
+    Err("only on Windows".into())
+}
+
+/// Start a second, elevated Kit window and close this one (the "Restart as administrator" button).
+#[tauri::command]
+pub fn restart_as_admin(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let verb = wide("runas");
+        let file = wide(&exe.to_string_lossy());
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOASYNC,
+            lpVerb: PCWSTR(verb.as_ptr()),
+            lpFile: PCWSTR(file.as_ptr()),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        unsafe { ShellExecuteExW(&mut info) }.map_err(|e| {
+            if e.code() == windows::Win32::Foundation::ERROR_CANCELLED.to_hresult() { "cancelled".to_string() } else { e.message() }
+        })?;
+        app.exit(0);
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Err("only on Windows".into())
+    }
 }
 
 // ------------------------------------------------------------------ registry helpers
 
 #[cfg(windows)]
-mod reg {
+pub(crate) mod reg {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{ERROR_SUCCESS, WIN32_ERROR};
     use windows::Win32::System::Registry::*;
@@ -219,6 +329,52 @@ mod reg {
         out
     }
 
+    /// All REG_SZ / REG_EXPAND_SZ values of a key with their type, any length (buffers sized
+    /// from RegQueryInfoKeyW). `None` when the key does not exist.
+    pub fn enum_values_typed(root: HKEY, path: &str) -> Option<Vec<(String, String, u32)>> {
+        let pw = w(path);
+        let mut h = HKEY::default();
+        if unsafe { RegOpenKeyExW(root, PCWSTR(pw.as_ptr()), Some(0), KEY_READ, &mut h) } != ERROR_SUCCESS {
+            return None;
+        }
+        let mut out = Vec::new();
+        let (mut maxname, mut maxdata) = (0u32, 0u32);
+        unsafe {
+            let _ = RegQueryInfoKeyW(h, None, None, None, None, None, None, None, Some(&mut maxname), Some(&mut maxdata), None, None);
+        }
+        let mut name = vec![0u16; maxname as usize + 2];
+        let mut data = vec![0u8; maxdata as usize + 4];
+        let mut idx = 0u32;
+        loop {
+            let mut namelen = name.len() as u32;
+            let mut tyv = 0u32;
+            let mut datalen = data.len() as u32;
+            let r = unsafe {
+                RegEnumValueW(h, idx, Some(windows::core::PWSTR(name.as_mut_ptr())), &mut namelen, None, Some(&mut tyv), Some(data.as_mut_ptr()), Some(&mut datalen))
+            };
+            if r == windows::Win32::Foundation::ERROR_MORE_DATA {
+                // a value grew while enumerating; enlarge and retry the same index
+                name.resize(name.len() * 2, 0);
+                data.resize(data.len() * 2 + 1024, 0);
+                continue;
+            }
+            if r != ERROR_SUCCESS {
+                break;
+            }
+            idx += 1;
+            if tyv == REG_SZ.0 || tyv == REG_EXPAND_SZ.0 {
+                let units: Vec<u16> = data[..datalen as usize].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+                let len = units.iter().position(|&c| c == 0).unwrap_or(units.len());
+                let nm = String::from_utf16_lossy(&name[..namelen as usize]);
+                out.push((nm, String::from_utf16_lossy(&units[..len]), tyv));
+            }
+        }
+        unsafe {
+            let _ = RegCloseKey(h);
+        }
+        Some(out)
+    }
+
     pub fn enum_subkeys(root: HKEY, path: &str) -> Vec<String> {
         let mut out = Vec::new();
         let pw = w(path);
@@ -248,7 +404,7 @@ mod reg {
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
 
 #[cfg(not(windows))]
-mod reg {
+pub(crate) mod reg {
     use super::*;
     pub const HKEY_CURRENT_USER: usize = 0;
     pub const HKEY_LOCAL_MACHINE: usize = 0;
@@ -263,6 +419,7 @@ mod reg {
     pub fn delete_value(_: usize, _: &str, _: &str) -> Result<(), String> { Err("only on Windows".into()) }
     pub fn delete_tree(_: usize, _: &str) -> Result<(), String> { Err("only on Windows".into()) }
     pub fn enum_values(_: usize, _: &str) -> Vec<(String, String)> { vec![] }
+    pub fn enum_values_typed(_: usize, _: &str) -> Option<Vec<(String, String, u32)>> { None }
     pub fn enum_subkeys(_: usize, _: &str) -> Vec<String> { vec![] }
 }
 

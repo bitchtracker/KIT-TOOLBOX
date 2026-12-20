@@ -37,6 +37,47 @@ pub fn move_path(from: String, to: String) -> Result<(), String> {
     }
 }
 
+/// Streaming writes (Mock Data Generator): raw body = bytes, `path` header = URI-encoded target,
+/// `mode` header = "new" (create the file; fails if it already exists, so nothing is overwritten)
+/// or "append" (add to a file this session created; fails if it's missing).
+#[tauri::command]
+pub async fn append_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let path = request
+        .headers()
+        .get("path")
+        .and_then(|v| v.to_str().ok())
+        .ok_or("missing path header")?;
+    let path = crate::percent_decode(path);
+    let create = request.headers().get("mode").and_then(|v| v.to_str().ok()) == Some("new");
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected raw body".into());
+    };
+    let bytes = bytes.clone();
+    tokio::task::spawn_blocking(move || append_bytes(Path::new(&path), &bytes, create))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn append_bytes(path: &Path, bytes: &[u8], create: bool) -> Result<(), String> {
+    use std::io::Write;
+    let shown = path.display();
+    if create {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .create_new(create)
+        .open(path)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => format!("{shown} already exists"),
+            std::io::ErrorKind::NotFound => format!("{shown} no longer exists"),
+            _ => format!("{shown}: {e}"),
+        })?;
+    f.write_all(bytes).map_err(|e| format!("{shown}: {e}"))
+}
+
 #[tauri::command]
 pub fn path_exists(path: String) -> bool {
     Path::new(&path).exists()
@@ -167,4 +208,27 @@ pub fn recycle_bin_enabled(path: String) -> bool {
 #[tauri::command]
 pub fn recycle_bin_enabled(_path: String) -> bool {
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::append_bytes;
+
+    #[test]
+    fn append_creates_then_appends_and_never_overwrites() {
+        let dir = std::env::temp_dir().join(format!("kit-append-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = dir.join("sub").join("out.csv");
+        // appending to a missing file fails (the first chunk must create it)
+        assert!(append_bytes(&p, b"x", false).is_err());
+        append_bytes(&p, b"a,b\r\n", true).unwrap();
+        append_bytes(&p, b"1,2\r\n", false).unwrap();
+        append_bytes(&p, b"", false).unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), b"a,b\r\n1,2\r\n");
+        // "new" never overwrites an existing file
+        let err = append_bytes(&p, b"zzz", true).unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        assert_eq!(std::fs::read(&p).unwrap(), b"a,b\r\n1,2\r\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

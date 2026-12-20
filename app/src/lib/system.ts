@@ -104,6 +104,61 @@ export const clipboardPin = (id: string, pinned: boolean) => invoke<void>("clipb
 export const clipboardDelete = (id: string) => invoke<void>("clipboard_delete", { id });
 export const clipboardClear = () => invoke<void>("clipboard_clear");
 
+// ---- Phase 4C: shared elevation ----
+export const isElevated = () => invoke<boolean>("is_elevated");
+export const restartAsAdmin = () => invoke<void>("restart_as_admin");
+
+// ---- Phase 4C: Ports & Processes ----
+export interface PortRow {
+  proto: string; local_addr: string; local_port: number; remote_addr: string; remote_port: number;
+  state: string; pid: number; name: string; path: string; user: string; services: string[];
+}
+export const portsList = () => invoke<PortRow[]>("ports_list");
+export const portsAlive = (pid: number) => invoke<boolean>("ports_alive", { pid });
+/** Posts WM_CLOSE to the process's top-level windows; resolves to how many windows were asked. */
+export const portsClose = (pid: number) => invoke<number>("ports_close", { pid });
+/** Rejects with exactly "access denied" when only an elevated retry can help. */
+export const portsTerminate = (pid: number) => invoke<void>("ports_terminate", { pid });
+/** taskkill /PID n /F via one UAC prompt; rejects with "cancelled" if declined. */
+export const portsTerminateElevated = (pid: number) => invoke<void>("ports_terminate_elevated", { pid });
+
+// ---- Phase 4C: Hosts File Editor ----
+export type HostsEncoding = "utf8" | "utf8bom" | "utf16le" | "ansi";
+export interface HostsFile { path: string; text: string; encoding: HostsEncoding; eol: string; elevated: boolean; test: boolean }
+export interface HostsBackup { name: string; ts_ms: number; size: number }
+export interface HostsSaveResult { backup: string; elevated_helper: boolean }
+/** Debug builds only: run against a temp file/backup folder instead of the real hosts file. */
+export interface HostsTest { path?: string; backup_dir?: string }
+export const hostsRead = (test?: HostsTest) => invoke<HostsFile>("hosts_read", { test });
+export const hostsSave = (text: string, encoding: HostsEncoding, eol: string, test?: HostsTest) =>
+  invoke<HostsSaveResult>("hosts_save", { text, encoding, eol, test });
+export const hostsBackups = (test?: HostsTest) => invoke<HostsBackup[]>("hosts_backups", { test });
+export const hostsRestore = (name: string, test?: HostsTest) => invoke<HostsSaveResult>("hosts_restore", { name, test });
+export const hostsBackupText = (name: string, test?: HostsTest) => invoke<string>("hosts_backup_text", { name, test });
+export const hostsFlushDns = () => invoke<string>("hosts_flush_dns");
+
+// ---- Phase 4C: Environment Variables ----
+import type { EnvChange as EnvChangeT, EnvSnapshot as EnvSnapshotT, EnvVar as EnvVarT, Scope as EnvScopeT } from "./envvars.ts";
+export interface EnvState { user: EnvVarT[]; system: EnvVarT[]; elevated: boolean; test: boolean; process: Record<string, string> }
+export interface EnvSaveResult { backup_id: string; vars: EnvVarT[]; mismatched: string[]; broadcast: boolean }
+export interface EnvBackupInfo { id: string; created_ms: number; reason: string; user_count: number; system_count: number }
+export interface EnvPathCheck { expanded: string; exists: boolean; is_dir: boolean }
+/** `testRoot` (debug builds only): an HKCU path below Software\Kit\SelfTest used instead of the real keys. */
+export const envRead = (testRoot?: string) => invoke<EnvState>("env_read", { testRoot });
+export const envSave = (scope: EnvScopeT, changes: EnvChangeT[], reason?: string, testRoot?: string) => invoke<EnvSaveResult>("env_save", { scope, changes, reason, testRoot });
+export const envBackups = (testRoot?: string) => invoke<EnvBackupInfo[]>("env_backups", { testRoot });
+export const envBackupRead = (id: string, testRoot?: string) => invoke<EnvSnapshotT>("env_backup_read", { id, testRoot });
+export const envRestore = (id: string, scope: EnvScopeT, testRoot?: string) => invoke<EnvSaveResult>("env_restore", { id, scope, testRoot });
+export const envSnapshot = (testRoot?: string) => invoke<EnvSnapshotT>("env_snapshot", { testRoot });
+export const envCheckPaths = (entries: string[]) => invoke<EnvPathCheck[]>("env_check_paths", { entries });
+
+// ---- Phase 4C: System Info Report ----
+/** Debug builds only: `hang_ms` delays a probe, `timeout_ms` shortens its timeout (UI tests for spinners/timeouts). */
+export interface SysInfoTestHook { hang_ms?: number; timeout_ms?: number }
+/** Raw JSON of one System Info section (shapes: Raw* in src/lib/sysinfo.ts). IPs are only read when asked for. */
+export const sysinfoSection = (section: string, includeIps = false, test?: SysInfoTestHook) =>
+  invoke<unknown>("sysinfo_section", { section, includeIps, test: test ?? null });
+
 // ====================================================================== pure helpers
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };

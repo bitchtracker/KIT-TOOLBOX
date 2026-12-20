@@ -15,6 +15,13 @@ mod clipboard;
 mod system;
 mod hotkey;
 mod encoders;
+// Phase 4C
+mod currency;
+mod audioviz;
+mod ports;
+mod hostsfile;
+mod envvars;
+mod sysinfo;
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -702,6 +709,46 @@ pub fn run() {
             system::startup_set,
             hotkey::hotkey_set,
             encoders::video_encoders,
+            // Phase 4C: shared elevation helpers
+            system::is_elevated,
+            system::restart_as_admin,
+            // 4C-misc (fsops etc.)
+            fsops::append_file,
+            // 4C-currency
+            currency::currency_cached,
+            currency::currency_refresh,
+            currency::currency_cancel,
+            currency::currency_test_hook,
+            // 4C-audioviz
+            audioviz::audioviz_open,
+            audioviz::audioviz_close,
+            audioviz::audioviz_peaks,
+            audioviz::audioviz_raw,
+            audioviz::audioviz_frames,
+            audioviz::audioviz_stats,
+            // 4C-ports
+            ports::ports_list,
+            ports::ports_alive,
+            ports::ports_close,
+            ports::ports_terminate,
+            ports::ports_terminate_elevated,
+            // 4C-hosts
+            hostsfile::hosts_read,
+            hostsfile::hosts_save,
+            hostsfile::hosts_backups,
+            hostsfile::hosts_restore,
+            hostsfile::hosts_backup_text,
+            hostsfile::hosts_flush_dns,
+            // 4C-envvars
+            envvars::env_read,
+            envvars::env_save,
+            envvars::env_backups,
+            envvars::env_backup_read,
+            envvars::env_restore,
+            envvars::env_snapshot,
+            envvars::env_check_paths,
+            // 4C-sysinfo
+            sysinfo::sysinfo_section,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Kit")

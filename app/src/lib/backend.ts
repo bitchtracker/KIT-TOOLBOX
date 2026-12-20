@@ -144,3 +144,8 @@ export const stemOf = (p: string) => {
   return i > 0 ? b.slice(0, i) : b;
 };
 export const joinPath = (...parts: string[]) => parts.join("\\").replace(/\\{2,}/g, "\\");
+
+/** Streamed file output: `create` starts a new file (fails if it exists), later chunks append. */
+export async function appendFile(path: string, data: Uint8Array, create: boolean): Promise<void> {
+  await invoke("append_file", data, { headers: { path: encodeURIComponent(path), mode: create ? "new" : "append" } });
+}

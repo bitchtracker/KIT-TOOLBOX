@@ -65,6 +65,17 @@ import UnblockTool from "../../components/tools/system/UnblockTool.svelte";
 import TweaksTool from "../../components/tools/system/TweaksTool.svelte";
 import DisplayTool from "../../components/tools/system/DisplayTool.svelte";
 import MouseTool from "../../components/tools/system/MouseTool.svelte";
+// Phase 4C
+import TimeDateTool from "../../components/tools/converters/TimeDateTool.svelte";
+import CurrencyTool from "../../components/tools/converters/CurrencyTool.svelte";
+import UnitTool from "../../components/tools/converters/UnitTool.svelte";
+import SpectrogramTool from "../../components/tools/SpectrogramTool.svelte";
+import BpmKeyTool from "../../components/tools/BpmKeyTool.svelte";
+import PortsTool from "../../components/tools/system/PortsTool.svelte";
+import HostsTool from "../../components/tools/system/HostsTool.svelte";
+import EnvVarsTool from "../../components/tools/system/EnvVarsTool.svelte";
+import SysInfoTool from "../../components/tools/system/SysInfoTool.svelte";
+import MockDataTool from "../../components/tools/MockDataTool.svelte";
 import { CATEGORIES, type ToolDef } from "../types";
 import { fuzzy } from "../search";
 export { fuzzy };
@@ -137,6 +148,20 @@ const customTools: ToolDef[] = [
   { id: "windows-tweaks", name: "Windows Tweaks", desc: "Reversible toggles for file extensions, hidden files, classic menu and more", cat: "System", icon: "Settings", kind: "custom", component: TweaksTool, keywords: "tweaks settings file extensions hidden files classic context menu clock seconds widgets explorer registry", network: "none", aliases: [] },
   { id: "display-control", name: "Display Control (DDC/CI)", desc: "Set the brightness and contrast of external monitors", cat: "System", icon: "monitor", kind: "custom", component: DisplayTool, keywords: "monitor brightness contrast ddc ddc/ci display external screen backlight", network: "none", aliases: [] },
   { id: "mouse-settings", name: "Mouse Settings", desc: "Pointer speed, acceleration, scroll lines and button swap", cat: "System", icon: "Settings", kind: "custom", component: MouseTool, keywords: "mouse pointer speed acceleration enhance precision scroll lines wheel swap buttons left handed", network: "none", aliases: [] },
+  // Phase 4C: Converters
+  { id: "time-date", name: "Time & Date", desc: "Convert time zones, plan meetings, count days and business days between dates", cat: "Converters", icon: "clock", kind: "custom", component: TimeDateTool, keywords: "time zone timezone convert world clock meeting planner date difference duration add subtract business days working days holidays week number day of year leap year countdown dst", network: "none", aliases: ["timezone converter", "time zone converter", "world clock", "meeting planner", "date calculator", "days between dates", "business days"] },
+  { id: "currency-converter", name: "Currency Converter", desc: "Convert currencies with ECB reference rates, calculate with prices and see rate history", cat: "Converters", icon: "currency", kind: "custom", component: CurrencyTool, keywords: "currency exchange rate money convert euro dollar pound yen franc ecb forex fx vat history chart", network: "optional", networkNote: "Downloads daily reference rates from the European Central Bank; works offline with the last saved rates", aliases: ["exchange rates", "forex", "money converter", "fx"] },
+  { id: "unit-converter", name: "Unit Converter", desc: "Length, weight, temperature, data size, speed, cooking and many more units", cat: "Converters", icon: "ruler", kind: "custom", component: UnitTool, keywords: "unit convert length distance area volume mass weight temperature speed time data size kb kib bytes bits rate energy power pressure fuel economy mpg angle frequency cooking cups tablespoons typography px pt em rem metric imperial", network: "none", aliases: ["units", "measurement converter", "metric converter", "kb to mb"] },
+  // Phase 4C: Audio
+  { id: "spectrogram", name: "Spectrogram & Waveform", desc: "See an audio file's waveform and spectrogram, measure peak, RMS and loudness, export PNG", cat: "Audio", icon: "spectrum", kind: "custom", component: SpectrogramTool, acceptsDrop: true, keywords: "spectrogram waveform spectrum frequency fft analyzer audio visualize peak rms lufs loudness clipping stereo mid side png export", network: "none", aliases: ["waveform", "spectrum analyzer", "audio analyzer", "frequency analyzer"] },
+  { id: "bpm-key", name: "BPM & Key Finder", desc: "Detect the tempo and musical key of tracks (with Camelot codes), in batches, and tag them", cat: "Audio", icon: "metronome", kind: "custom", component: BpmKeyTool, acceptsDrop: true, keywords: "bpm tempo key musical key camelot dj detect beats per minute tap tempo harmonic mixing tbpm tkey tag batch csv", network: "none", aliases: ["bpm detector", "key finder", "tempo finder", "tap tempo", "camelot"] },
+  // Phase 4C: System
+  { id: "ports-processes", name: "Ports & Processes", desc: "See which program uses a port, with addresses, PIDs and paths, and close it", cat: "System", icon: "plug", kind: "custom", component: PortsTool, keywords: "port process pid netstat listening tcp udp what is using port 3000 8080 kill end task connection socket localhost", network: "none", aliases: ["netstat", "what is using port", "port finder", "kill process"] },
+  { id: "hosts-editor", name: "Hosts File Editor", desc: "Edit the Windows hosts file safely, with validation, backups and DNS flush", cat: "System", icon: "globe", kind: "custom", component: HostsTool, keywords: "hosts file etc hosts block site redirect domain localhost dns flush 127.0.0.1 0.0.0.0", network: "none", aliases: ["hosts file", "etc hosts", "block website"] },
+  { id: "env-vars", name: "Environment Variables", desc: "Edit user and system environment variables and PATH, with backups and undo", cat: "System", icon: "list", kind: "custom", component: EnvVarsTool, keywords: "environment variables env path setx user system edit path editor java_home variable", network: "none", aliases: ["path editor", "env editor", "environment", "path variable"] },
+  { id: "system-info", name: "System Info Report", desc: "Windows, CPU, GPU, RAM, drives and displays in one report, ready for a support ticket", cat: "System", icon: "cpu", kind: "custom", component: SysInfoTool, keywords: "system information specs hardware cpu gpu ram memory motherboard bios uefi tpm secure boot drives smart display windows version build report support", network: "none", aliases: ["system information", "specs", "pc info", "hardware info", "msinfo"] },
+  // Phase 4C: Developer
+  { id: "mock-data", name: "Mock Data Generator", desc: "Generate realistic fake data (names, addresses, IBANs, dates…) as CSV, JSON, SQL or Excel", cat: "Developer", icon: "dice", kind: "custom", component: MockDataTool, keywords: "mock fake data generator test data faker names emails addresses iban uuid csv json jsonl sql insert excel seed rows schema", network: "none", aliases: ["fake data", "faker", "test data", "dummy data"] },
 ];
 
 const ALL: ToolDef[] = [...videoTools, ...mediaTools2.filter((t) => t.cat === "Video"), ...audioTools, ...imageTools, ...mediaTools2.filter((t) => t.cat !== "Video"), ...pdfTools, ...docTools, ...fileTools, ...p2bTools, ...customTools];

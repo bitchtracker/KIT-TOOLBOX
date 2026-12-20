@@ -12,6 +12,7 @@ export const paths: Record<string, string> = {
   Files: "M2 6q0-2 2-2h5l2 3h9q2 0 2 2v9q0 2-2 2H4q-2 0-2-2z M2 10h20",
   Developer: "M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16",
   System: "M2 4h20v13H2zM12 17v4m-5 0h10",
+  Converters: "M4 8h15l-4-4M20 16H5l4 4",
   Download: "M12 3v13l6-6m-6 6-6-6M3 16v5h18v-5",
   Settings: "M3 7h3m4 0h11M3 17h11m4 0h3M6 5h4v4H6zM14 15h4v4h-4z",
   search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6",
@@ -77,4 +78,12 @@ export const paths: Record<string, string> = {
   songid: "M9 17V6l9-2v11M9 17a2.5 2.5 0 1 1-2.5-2.5H9m9 .5a2.5 2.5 0 1 1-2.5-2.5H18M2 9q1.5 3 0 6M22 9q-1.5 3 0 6",
   reset: "M4 12a8 8 0 1 0 2.3-5.7M4 4v5h5",
   aa: "M3 18 8 6l5 12M5 14h6M15 14a3 3 0 1 0 6 0v4m0-4a3 3 0 1 0-6 0",
+  // Phase 4C
+  currency: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M15 9q-1-2-3-2-3 0-3 2.5t3 2.5 3 2.5-3 2.5q-2 0-3-2M12 5v2m0 10v2",
+  ruler: "M3 17 17 3l4 4L7 21zM7 13l2 2m1-5 2 2m1-5 2 2",
+  plug: "M9 2v5m6-5v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5",
+  cpu: "M6 6h12v12H6zM9 9h6v6H9zM9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4",
+  spectrum: "M3 21V3m0 18h18M7 17v-4m4 4V7m4 10v-7m4 7v-3",
+  metronome: "M8 3h8l4 18H4zM12 17l5-11M7 14h10",
+  dice: "M4 4h16v16H4zM8.5 8.5h.1m6.9 0h.1M12 12h.1m-3.6 3.5h.1m6.9 0h.1",
 };

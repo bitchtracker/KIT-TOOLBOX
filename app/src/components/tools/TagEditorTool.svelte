@@ -8,6 +8,7 @@
   import { AUDIO_EXT, fmtBytes, lastLines } from "../../lib/media";
   import { loadImagePath } from "../../lib/imaging";
   import { toast, toolState } from "../../lib/state.svelte";
+  import { tagWriteArgs } from "../../lib/tagwrite";
   import { onDrop } from "../../lib/toolkit";
   import type { InFile, ToolDef } from "../../lib/types";
 
@@ -21,7 +22,6 @@
     { key: "album_artist", label: "Album artist" }, { key: "date", label: "Year" }, { key: "track", label: "Track" },
     { key: "disc", label: "Disc" }, { key: "genre", label: "Genre" }, { key: "composer", label: "Composer" }, { key: "comment", label: "Comment" },
   ];
-  const COVER_OK = ["mp3", "m4a", "m4b", "flac", "mp4", "aac"];
   const EXTS = AUDIO_EXT.filter((e) => !["amr", "ac3", "alac"].includes(e));
 
   interface Item { file: FileEntry; tags: Record<string, string>; cover: string; hasCover: boolean }
@@ -115,24 +115,13 @@
       kind: "file",
       batch: "each",
       async runEach(f: InFile, ctx) {
-        const ext = extOf(f.name);
-        const canCover = COVER_OK.includes(ext);
         const out = await ctx.out(f.name);
-        const meta: string[] = [];
-        for (const [k, v] of Object.entries(snapshot.edits)) meta.push("-metadata", `${k}=${v.trim()}`);
         const it = items.find((i) => i.file.path === f.path);
-        let args: string[];
-        if (snapshot.coverAction === "replace" && canCover) {
-          // keep audio + tags, swap the picture
-          args = ["-i", f.path, "-i", snapshot.newCover, "-map", "0:a", "-map", "1:v", "-c", "copy", "-disposition:v:0", "attached_pic",
-            "-metadata:s:v", "title=Album cover", "-metadata:s:v", "comment=Cover (front)", ...(ext === "mp3" ? ["-id3v2_version", "3"] : [])];
-        } else if (snapshot.coverAction === "remove" || (snapshot.coverAction === "replace" && !canCover)) {
-          args = ["-i", f.path, "-map", "0:a", "-c", "copy"];
-          if (snapshot.coverAction === "replace") ctx.note(`${f.name}: ${ext.toUpperCase()} files can't hold a cover picture here; tags were still saved.`);
-        } else {
-          args = ["-i", f.path, "-map", "0", "-c", "copy", ...(it?.hasCover ? ["-disposition:v:0", "attached_pic"] : []), ...(ext === "mp3" ? ["-id3v2_version", "3"] : [])];
-        }
-        await ctx.ffmpeg([...args, "-map_metadata", "0", ...meta, out]);
+        const { args, note } = tagWriteArgs({
+          input: f.path, output: out, name: f.name, meta: snapshot.edits, hasCover: !!it?.hasCover, cover: snapshot.coverAction, newCover: snapshot.newCover,
+        });
+        if (note) ctx.note(note);
+        await ctx.ffmpeg(args);
         ctx.addOutput(out);
       },
     };

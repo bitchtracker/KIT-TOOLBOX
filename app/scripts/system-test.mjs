@@ -72,14 +72,14 @@ const regHasValue = (key, value) => regQuery(key, value) !== null;
 const prev = await useTestSettings(k, OUT);
 
 // ---------- 1. registry + tool count ----------
-await check("141 tools, System has 16 in registry", async () => {
+await check("151 tools, System has 20 in registry", async () => {
   const r = await ev(`(() => { const T = window.__kit.TOOLS; const c = {}; for (const t of T) c[t.cat] = (c[t.cat] || 0) + 1; return { total: T.length, sys: c.System, all: c }; })()`);
-  return r.total === 141 && r.sys === 16;
+  return r.total === 151 && r.sys === 20;
 });
 
-await check("all 16 System tools open in the UI without console errors", async () => {
+await check("all 20 System tools open in the UI without console errors", async () => {
   const ids = await ev(`window.__kit.TOOLS.filter((t) => t.cat === "System").map((t) => t.id)`);
-  if (ids.length !== 16) throw new Error("expected 16 System tools, got " + ids.length);
+  if (ids.length !== 20) throw new Error("expected 20 System tools, got " + ids.length);
   const bad = [];
   await ev(`(() => { window.__sysErrs = []; window.addEventListener("error", (e) => window.__sysErrs.push(String(e.message || e.error))); window.addEventListener("unhandledrejection", (e) => window.__sysErrs.push("rejection: " + String(e.reason?.message ?? e.reason))); const ce = console.error.bind(console); window.__sysOri = ce; console.error = (...a) => { window.__sysErrs.push(a.map(String).join(" ")); ce(...a); }; return true; })()`);
   for (const id of ids) {

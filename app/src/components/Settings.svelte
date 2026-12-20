@@ -226,6 +226,14 @@
       <div class="line"><span class="grow">Kit <small>version</small></span><small data-kit-version>{appVersion || "…"}</small></div>
     </section>
 
+    <section class="panel stack" id="about-licenses">
+      <h2>Licenses and data sources</h2>
+      <small>Third-party code and data that some tools rely on, and the licence checks made before choosing them.</small>
+      <div class="line" data-license="bpm-key"><span class="grow">BPM &amp; Key Finder <small>Kit's own tempo and key detection, written for Kit, with no third-party audio-analysis library (onset envelope + autocorrelation for tempo; pitch-class profile matched against the published Krumhansl–Kessler (1982) key profiles). aubio (GPL-3.0) and Essentia (AGPL-3.0) were checked and not used: their copyleft licences don't fit Kit's closed, free distribution.</small></span></div>
+      <div class="line" data-license="currency"><span class="grow">Currency rates <small>Euro foreign exchange reference rates of the European Central Bank (free to reuse with the source named). Reference rates, not bank rates.</small></span></div>
+      <div class="line" data-license="tzdata"><span class="grow">Time zones <small>IANA time zone database (public domain) as built into Microsoft Edge WebView2's ICU data; holidays are computed from built-in rules.</small></span></div>
+    </section>
+
     <section class="panel stack">
       <h2>Engines</h2>
       <small>Free, open-source programs that do the actual work. They're bundled with the app.</small>

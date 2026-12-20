@@ -1,6 +1,6 @@
 import type { Component } from "svelte";
 
-export const CATEGORIES = ["Video", "Audio", "Images", "PDF", "Documents", "Files", "Developer", "System"] as const;
+export const CATEGORIES = ["Video", "Audio", "Images", "PDF", "Documents", "Files", "Converters", "Developer", "System"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
 export interface InFile {
