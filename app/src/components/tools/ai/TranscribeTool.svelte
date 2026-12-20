@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "../../Icon.svelte";
   import ToolHeader from "../../ToolHeader.svelte";
@@ -57,8 +57,11 @@
   const queued = $derived(tr.items.filter((i) => i.status === "queued" || i.status === "failed" || i.status === "cancelled").length);
 
   $effect(() => {
-    settings.toolOptions.transcribe = { model, language, translate, gpuPack, formats: [...formats] };
-    saveSettings();
+    const o = { model, language, translate, gpuPack, formats: [...formats] };
+    untrack(() => {
+      settings.toolOptions.transcribe = o;
+      saveSettings();
+    });
   });
   onMount(() => {
     void refreshModels();

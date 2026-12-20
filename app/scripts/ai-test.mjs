@@ -111,7 +111,8 @@ try {
   check("The key is in neither settings nor the page", keyRes.leak === false);
   check("Removed key: request fails with 'nokey'", keyRes.gone && keyRes.after === "nokey", JSON.stringify(keyRes));
 
-  // first-use model download dialog (Whisper tiny, 74.1 MB)
+  // first-use model download dialog (Whisper tiny, 74.1 MB); other tests may have installed it already
+  await ev(`(async () => { await ${A}.models.deleteModel("whisper-tiny"); })()`);
   await ev(`(() => { window.__dl = ${A}.models.ensureModel("whisper-tiny"); return 1; })()`);
   check("First-use dialog shows name, size and licence", await waitFor(`(() => { const d = document.querySelector("#model-dialog"); return d?.open && /Whisper tiny/.test(d.innerText) && /74.1 MB/.test(d.innerText) && /MIT/.test(d.innerText); })()`));
   await click("#model-download");

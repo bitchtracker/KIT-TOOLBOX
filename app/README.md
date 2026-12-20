@@ -3,20 +3,21 @@
 Free, offline file tools for Windows. It's a clean-room rebuild of the *functionality* of
 "Toolbox for Windows": none of its code, assets or branding are used. See `../PLAN.md` for the roadmap.
 
-## Status: Phase 1, 2, 2b, the Changes round, the improvements round, Phase 3, Phase 4A, Phase 4B and Phase 4C done (151 tools) — version 0.11.0
+## Status: Phase 1, 2, 2b, the Changes round, the improvements round, Phase 3 and Phase 4 (4A, 4B, 4C, 4D) done (159 tools) — version 0.12.0
 
-Version 0.11.0 = round 11 (Phase 4C: 10 new tools — Converters, audio analysis, System, Mock Data). Phase 4 has four parts (4A–4D); the app's version counts finished rounds: one minor version per round (see `../PLAN.md`).
+Version 0.12.0 = round 12 (Phase 4D: shared AI infrastructure + 8 AI tools). Phase 4 has four parts (4A–4D); the app's version counts finished rounds: one minor version per round (see `../PLAN.md`).
 
-Counts as shown in the app's sidebar (151 in total). Phase 2 tools are **bold**, Phase 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Phase 3 tools are marked ◆, 4A merges are noted in place, and Phase 4C tools are marked ◇.
+Counts as shown in the app's sidebar (159 in total). Phase 2 tools are **bold**, Phase 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Phase 3 tools are marked ◆, 4A merges are noted in place, Phase 4C tools are marked ◇, and Phase 4D tools are marked ✦ (all carry the **AI** pill).
 
 | Category | Tools |
 |---|---|
 | Video (28) | Compress (Quality / Target size), Convert, Trim, Resize, Crop, Rotate, Merge, Mute, Reverse, Change Speed, Video→GIF, Extract Audio, Extract Frames, Download Video, **Media Info, Replace Audio, Burn In Subtitles, Watermark Video, Record Screen**, *Split, Stabilize, Loop, GIF→MP4, Add Text to Video, Photos to Slideshow, Subtitle Tools, YouTube Subtitles, YouTube Thumbnail* |
 | Audio (16) | Convert, Trim, Merge, Clean Up (incl. *Smart RNNoise mode*), Normalize, Change Volume, Change Speed, **Record Audio**, *Change Pitch, Reverse, Fade In/Out, Make Ringtone, Tag Editor*, ★ Song Identifier (online), ◇ Spectrogram & Waveform, ◇ BPM & Key Finder |
-| Images (20) | Compress, Convert, Resize, Crop, Rotate, ★ Bulk Remove Metadata (formerly Remove Metadata), Images→GIF, Text from Images, **Watermark Images, Redact Image, Beautify Screenshot, Screenshot (capture, open image, annotate)**, *GIF Tools, Collage / Join, Split into Grid, Image Adjust, Icon & Favicon Maker, SVG→PNG, Image→SVG, Metadata Viewer & Editor* |
-| PDF (21) | Merge, Split, Compress, Rotate, Remove Pages, Add Password, Remove Password, Watermark, Page Numbers, Images→PDF, PDF→Images, Extract Text, **Organize, Crop, Sign, Fill Form, Redact**, *Repair, Optimize for Web, Remove PDF Metadata, Extract Images* |
+| Images (22) | Compress, Convert, Resize, Crop, Rotate, ★ Bulk Remove Metadata (formerly Remove Metadata), Images→GIF, Text from Images, **Watermark Images, Redact Image, Beautify Screenshot, Screenshot (capture, open image, annotate)**, *GIF Tools, Collage / Join, Split into Grid, Image Adjust, Icon & Favicon Maker, SVG→PNG, Image→SVG, Metadata Viewer & Editor*, ✦ Remove Background, ✦ Blur Faces |
+| PDF (22) | Merge, Split, Compress, Rotate, Remove Pages, Add Password, Remove Password, Watermark, Page Numbers, Images→PDF, PDF→Images, Extract Text, **Organize, Crop, Sign, Fill Form, Redact**, *Repair, Optimize for Web, Remove PDF Metadata, Extract Images*, ✦ Make PDF Searchable |
 | Documents (7) | **Office→PDF, Convert Documents, Markdown→PDF, Web Page→PDF, Word Counter, Case Converter**, *Excel ⇄ CSV/JSON* |
 | Files (12) | Hash Files, QR Code, **Zip Files, Unzip Files, Batch Rename, Find Duplicates, Organize Folder**, *File Type Detector, Split File, Join Files, Archive Converter, Encrypt Files* |
+| AI Tools (5) | ✦ Transcribe, ✦ Summarize, ✦ Ask a Document, ✦ Translator (DeepL, Uses Internet), ✦ Text to Speech |
 | Converters (3) | ◇ Time & Date, ◇ Currency Converter (Internet optional), ◇ Unit Converter |
 | Developer (24) | JSON Formatter, Base64, UUID Generator, URL Encode/Decode, **JWT Decoder, Timestamp, Compare Text, Regex Tester, Clean Links, Unicode Inspector, Lorem Ipsum, Password Generator, CSV⇄JSON, Coordinate Picker**, *Text Lines, Extractor, Number Base, Cron Explainer, Subnet Calculator, Data Converter (JSON/YAML/XML/TOML), Code Formatter/Minifier, Color Tools (with screen eyedropper), SQLite Viewer*, ◇ Mock Data Generator |
 | System (20) | ◆ Keep Awake, ◆ Presentation Mode, ◆ Clean Keyboard, ◆ Dead Pixel Test, ◆ Wi-Fi Passwords + QR, ◆ Storage Explorer, ◆ Disk Speed Test, ◆ Network Speed Test (online), ◆ Clipboard History, ◆ Startup Items, ◆ Eject All Drives, ◆ Uninstall App, ◆ Unblock Downloaded File, ◆ Windows Tweaks, ◆ Display Control (DDC/CI), ◆ Mouse Settings, ◇ Ports & Processes, ◇ Hosts File Editor, ◇ Environment Variables, ◇ System Info Report |
@@ -43,6 +44,27 @@ Rules every tool follows:
   - **Compress to Size → Compress Video** (`compress-to-size` removed; alias `compress to size`). New **Mode** switch: **Quality** (the previous behavior) and **Target size** (10/25/50/100 MB presets, custom MB, two-pass bitrate, automatic resolution cap and audio choice from Compress to Size).
   - `src/lib/migrate.ts` remaps favorites, recents and saved `toolOptions` from the old tool IDs on load (`kit.settings.v1`), including Compress to Size options → Compress Video `mode: "size"`.
 - **Tests:** `scripts/unit/search.test.ts` covers aliases, typos, ranking and migration; `scripts/unit/system.test.ts` unchanged; Rust tests now 11 (hotkey accelerator parsing). CDP checks run against `tauri dev` (see below); release smoke checks 141 tools, counts (Video 28, Images 20), Screenshot and the merged tools.
+
+## Phase 4D: AI tools (round 12, version 0.12.0)
+**Count note:** the brief said 152 → 160 tools; the code had 151 after 4C (see 4C's count note), so 4D goes 151 → **159**.
+
+### 4.0 Shared AI infrastructure
+- **Settings → AI** (`SettingsAi.svelte`): local LLM server (**Find local servers** probes 127.0.0.1 ports 5001/11434/1234/8080/1337 only when the button is pressed, custom base URL, model picker from `/v1/models`, **Test connection** with reply + tokens/s, optional API key, context length read from KoboldCpp/llama.cpp/LM Studio/Ollama or a setting, default 4096), cloud provider (OpenAI, Anthropic native Messages API, Google Gemini, Mistral, Groq, OpenRouter) with Test key, DeepL plan + key + usage, an **engine per tool** (Blur Faces/Remove Background/Make PDF Searchable have no cloud option), GPU Auto/CPU, and the **model manager** (installed models, disk use, Delete, Download). Kit bundles **no LLM runtime and downloads no LLM models**.
+- **One HTTP path:** Rust `ai.rs` → `ai_http` (Windows.Web.Http, SSE streaming events, cancel). A request may only go to loopback, the configured server (`ai_set_servers`) or fixed https cloud hosts; everything else answers `blocked`. Also `ai_form` (multipart), `ai_fetch_file`, `ai_exec` (run an exe from an installed engine folder), `ai_open` (allow-listed help links).
+- **API keys** live in **Windows Credential Manager** (`Kit/ai/<name>`): the UI can save, test for presence and delete but never read a key back; the Rust side adds it to the request header, so a key never reaches the webview, settings, logs or test output.
+- **Model downloads** go to `%APPDATA%\Kit\models\<id>\` with a first-use dialog (name, size, licence, location; Download/Cancel), progress, SHA-256 verification, atomic rename, `.complete` marker, zip unpacking via `tar`. Each tool lists its models in `src/lib/aimodels/<tool>.models.ts` (+ licence notes shown in Settings → AI models and libraries).
+- **Network badge follows the engine:** `ToolDef.ai`/`aiTask`; `toolNet()` returns "none" for a local model or a server on this PC, "Uses Internet" (naming the host/provider) for another machine or a cloud engine. All 8 tools show an **AI** pill and have the alias "ai". New sidebar category **AI Tools**.
+- `src/lib/ai.ts` is pure and unit-tested against a mock OpenAI-compatible server (`scripts/mock-llm.mjs`): chat, SSE with split multi-byte chunks, Stop, embeddings on/off, no server, 401/404, Anthropic Messages, discovery, context detection, chunking.
+
+### The tools
+- **Transcribe** (AI Tools): whisper.cpp CPU engine (MIT, 9 MB zip) + Whisper ggml models (tiny 74 MB … large-v3 2.9 GB), optional NVIDIA CUDA pack (701 MB; listed, not tested). TXT/SRT/VTT/JSON (word times), editor with click-to-play, microphone input, hand-offs to Burn In Subtitles / Translator / Summarize. Cloud engine for OpenAI and Groq only (segment times). **No speaker labels** (only whisper.cpp's tinydiarize, which needs special models).
+- **Summarize / Ask a Document** (AI Tools): your own OpenAI-compatible server or a cloud key; map-reduce summaries sized to the context; Ask a Document retrieves with the server's embeddings when it has them, else built-in BM25, cites pages/sections with clickable `[n]`, says so when the answer isn't in the documents. PDF/DOCX/TXT/MD/SRT/VTT input.
+- **Translator** (AI Tools, Uses Internet, needs your DeepL key): text mode with glossaries, formality, live translate; SRT/VTT/ASS keep every timing and tag (round-trip tested byte for byte), TXT/MD keep structure, DOCX/PPTX/PDF/HTML/XLSX via DeepL's document API. Shows characters before big jobs. DeepL bills at least 50,000 characters per document. **Never run against the real DeepL API in tests** (mock server only).
+- **Text to Speech** (AI Tools): Piper (MIT; voices checked one by one: only public-domain/CC0/CC BY voices offered) and Windows built-in voices (WinRT `SpeechSynthesizer`); speed, pitch (ffmpeg), preview, long text by sentences, TXT/MD/DOCX/SRT (timed output), MP3/WAV/M4A, hand-off to Replace Audio.
+- **Remove Background** / **Blur Faces** (Images): onnxruntime-web (MIT) in a worker, WebGPU with a WASM CPU fallback. Models: IS-Net general use and U²-Netp (Apache-2.0), YuNet (MIT); RMBG (non-commercial) is not offered, BiRefNet-lite failed in this runtime. Blur Faces on video tracks faces and renders with the GPU encoder. **Licence plates were skipped:** the only permissive model found won't load in onnxruntime-web. The ONNX runtime adds ≈29 MB to the installer.
+- **Make PDF Searchable** (PDF): Windows OCR + invisible text layer (render mode 3 with a generated glyphless font, any script), orientation + deskew, skip pages that have text, verified with pdf.js (done summary shows pages and words).
+- **Tests:** unit `ai` + `transcribe`, `summarize`, `askdoc`, `deepl`, `tts`, `ocrpdf`, `removebg`, `faces`; CDP `ai-test` (real Rust HTTP/Credential Manager/download path against mock servers), `ai-text-test`, `ai-translator-test` (mock DeepL), `ai-transcribe-test`, `ai-tts-test`, `ai-ocrpdf-test`, `ai-vision-test`. Real end-to-end runs: whisper-tiny on a speech clip, Piper voice, Windows voices, Windows OCR on skewed/rotated scans, IS-Net/U²-Netp/YuNet on photos and a 60 s clip.
+- **Not done / open:** the manual run of Summarize/Ask a Document against a **real KoboldCpp or Ollama** (none installed on this PC; the tools were tested against the mock server only), the real DeepL and cloud-provider calls (need your keys), and a CUDA Whisper test.
 
 ## Phase 4C: New tools (round 11, version 0.11.0)
 - **Converters (new category):** Time & Date (convert, world clock, meeting planner, calculate incl. business days and bundled holidays, info), Currency Converter (ECB daily + history rates, disk cache with date, works offline, "Internet optional"), Unit Converter (17 categories, natural input, KB vs KiB).
@@ -156,6 +178,10 @@ After round 8 the whole program was reviewed read-only — the Rust core (`lib.r
 
 **Checks after the fixes:** svelte-check 0 errors; unit tests batch-a 59, batch-b 127, batch-c 138, changes 151, metastrip 165, p2b-media 17, songid 122, system 83; `cargo test --lib` 8; open-all-tools 144/144; system-test 22; changes-test 12; bulk-metadata-test 8; song-id-test 25 (10 real Shazam recognitions); ui-test 21; p2-tools-test 14; p2b-test 7; p2b-ui-test 13; reveal-test 6; e2e 137. Installer rebuilt (`Kit_0.8.0_x64-setup.exe`) and `release-smoke.mjs` passed.
 
+## Release notes (Kit 0.12.0)
+- **AI tools (8 new):** Transcribe, Summarize, Ask a Document, Translator (DeepL), Text to Speech, Remove Background, Blur Faces, Make PDF Searchable. A new **AI Tools** category and an **AI** pill; tools that can send data away say so (**Uses Internet**) as soon as you pick a cloud engine or a server on another machine.
+- **Settings → AI:** connect a local LLM server (KoboldCpp, Ollama, LM Studio, llama.cpp, Jan) or your own cloud account; API keys are stored in Windows Credential Manager; models for speech, voices and images download on first use (with licence and size shown) and can be deleted again.
+
 ## Release notes (Kit 0.11.0)
 - **10 new tools:** Time & Date, Currency Converter, Unit Converter (new Converters category); Spectrogram & Waveform, BPM & Key Finder; Ports & Processes, Hosts File Editor, Environment Variables, System Info Report; Mock Data Generator. Hosts and Environment Variables back up on every save and can restore; nothing asks for administrator rights at launch.
 
@@ -230,11 +256,11 @@ Test output goes to `test/out` (git-ignored); your real output-folder setting is
 
 ## Build the installer
 ```bash
-npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.11.0_x64-setup.exe (≈93 MiB)
+npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.12.0_x64-setup.exe
 # smoke-test the release exe (no dev hooks): start it with CDP, then
 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 src-tauri/target/release/kit.exe &
 node scripts/release-smoke.mjs       # engines, a real conversion, print-to-PDF, ExifTool 13.69 read/write + Metadata Viewer UI,
-                                     #   151 tools + sidebar counts (Video 28, Images 20, Converters 3, System 20), version 0.11.0 (settings + installer + app getVersion),
+                                     #   159 tools + sidebar counts (Video 28, Images 22, PDF 22, AI Tools 5, Converters 3, System 20), version 0.12.0 (settings + installer + app getVersion),
                                      #   Song Identifier / Bulk Remove Metadata / Screenshot / Color Tools / Compress Video / system tools open
                                      #   without console errors, bin/exiftool.exe + exiftool_files/exiftool.pl bundled; restores settings
 ```

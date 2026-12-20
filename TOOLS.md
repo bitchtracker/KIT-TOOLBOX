@@ -12,6 +12,7 @@ Every tool in Kit, grouped by the sidebar categories. Generated from the tool re
 | [PDF](#pdf) | 21 |
 | [Documents](#documents) | 7 |
 | [Files](#files) | 12 |
+| [AI Tools](#ai tools) | 0 |
 | [Converters](#converters) | 3 |
 | [Developer](#developer) | 24 |
 | [System](#system) | 20 |
