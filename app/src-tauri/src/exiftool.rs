@@ -60,7 +60,7 @@ const AI_CONFIG: &str = r#"%Image::ExifTool::UserDefined = (
 "#;
 
 fn exiftool_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = crate::bin_dir(app);
+    let dir = crate::engines::engine_dir(app, "exiftool");
     let exe = dir.join("exiftool.exe");
     if !exe.exists() || !dir.join("exiftool_files").join("exiftool.pl").exists() {
         return Err(format!(

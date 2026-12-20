@@ -1,19 +1,17 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "./Icon.svelte";
-  import NetworkBadge from "./NetworkBadge.svelte";
   import ToolHeader from "./ToolHeader.svelte";
   import SettingsAi from "./SettingsAi.svelte";
+  import SettingsEngines from "./SettingsEngines.svelte";
   import { LICENSES } from "../lib/aimodels";
   import { getVersion } from "@tauri-apps/api/app";
-  import { engines, runCapture, defaultOutputRoot, reveal } from "../lib/backend";
+  import { engines, defaultOutputRoot, reveal } from "../lib/backend";
   import { ACCENTS, applyAppearance, nav, saveSettings, settings, toast } from "../lib/state.svelte";
   import { syncKeepAwake } from "../lib/jobs.svelte";
   import { encoderState, loadEncoders } from "../lib/encoder.svelte";
 
-  let versions = $state<Record<string, string>>({});
   let soffice = $state<string | null>(null);
-  let updating = $state(false);
   let appVersion = $state("");
 
   function clearRecents() {
@@ -23,17 +21,6 @@
   }
 
   async function loadVersions() {
-    const first = (s: string) => s.split(/\r?\n/)[0]?.trim() ?? "";
-    const [ff, q, y] = await Promise.all([
-      runCapture("ffmpeg", ["-hide_banner", "-version"]).catch(() => null),
-      runCapture("qpdf", ["--version"]).catch(() => null),
-      runCapture("yt-dlp", ["--version"]).catch(() => null),
-    ]);
-    versions = {
-      ffmpeg: ff ? (/ffmpeg version (\S+)/.exec(ff.stdout)?.[1] ?? first(ff.stdout)) : "missing",
-      qpdf: q ? (/version (\S+)/.exec(q.stdout)?.[1] ?? first(q.stdout)) : "missing",
-      "yt-dlp": y ? first(y.stdout) : "missing",
-    };
     try {
       soffice = (await engines()).soffice;
     } catch {
@@ -45,18 +32,6 @@
     loadVersions();
     if (!encoderState.info && !encoderState.loading) void loadEncoders(false);
   });
-
-  async function updateYtdlp() {
-    updating = true;
-    try {
-      const r = await runCapture("yt-dlp", ["-U"]);
-      const msg = (r.stdout + r.stderr).split(/\r?\n/).filter(Boolean).pop() ?? "";
-      toast(msg || (r.code === 0 ? "yt-dlp is up to date" : "Update failed"));
-      await loadVersions();
-    } finally {
-      updating = false;
-    }
-  }
 
   async function changeFolder() {
     const dir = await open({ directory: true, defaultPath: settings.outputRoot });
@@ -184,16 +159,10 @@
       {/each}
     </section>
 
+    <SettingsEngines />
+
     <section class="panel stack">
-      <h2>Engines</h2>
-      <small>Free, open-source programs that do the actual work. They're bundled with the app.</small>
-      <div class="line"><span class="grow">FFmpeg <small>video, audio and images</small></span><small>{versions.ffmpeg ?? "…"}</small></div>
-      <div class="line"><span class="grow">qpdf <small>PDF structure and encryption</small></span><small>{versions.qpdf ?? "…"}</small></div>
-      <div class="line">
-        <span class="grow">yt-dlp <small>video downloads, needs regular updates</small></span><small>{versions["yt-dlp"] ?? "…"}</small>
-        <button class="outline" disabled={updating} onclick={updateYtdlp}>{updating ? "Updating…" : "Update"}</button>
-        <NetworkBadge network="required" note="Downloads the latest yt-dlp from GitHub" />
-      </div>
+      <h2>Office conversions</h2>
       <div class="line"><span class="grow">LibreOffice <small>Office → PDF conversions</small></span><small class="cut">{soffice ?? "not found"}</small></div>
     </section>
 

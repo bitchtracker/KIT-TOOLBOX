@@ -100,7 +100,7 @@
   }
   async function beginDownload() {
     rememberOptions(def, st.opts);
-    const bin = (await engines()).bin_dir;
+    const bin = (await engines()).ffmpeg_dir; // the FFmpeg that runs now (updated or bundled)
     const opts = $state.snapshot(st.opts);
     const runner: ToolDef = {
       ...def,

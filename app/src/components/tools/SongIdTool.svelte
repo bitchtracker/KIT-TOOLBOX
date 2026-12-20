@@ -569,7 +569,7 @@
   async function downloadLinkClip(my: number, url: string, sample: LinkSample, dir: string, label: string): Promise<string> {
     const sub = await uniquePath(dir, "clip");
     await makeDir(sub);
-    const bin = (await engines()).bin_dir;
+    const bin = (await engines()).ffmpeg_dir; // the FFmpeg that runs now (updated or bundled)
     const id = newProcId("songid-dl");
     linkDlId = id;
     const args = ["--no-warnings", "--no-playlist", "--ignore-config", "--no-mtime", "--no-colors", "--newline", "--ffmpeg-location", bin, "-P", sub, "-o", "audio.%(ext)s", "-f", "ba/b"];

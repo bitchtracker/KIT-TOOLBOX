@@ -225,7 +225,7 @@ struct DlEvent {
 }
 
 #[cfg(windows)]
-fn map_err(e: &windows::core::Error, who: &str) -> String {
+pub(crate) fn map_err(e: &windows::core::Error, who: &str) -> String {
     use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation};
     let hr = e.code().0 as u32;
     match hr {
@@ -249,20 +249,20 @@ fn map_err(e: &windows::core::Error, who: &str) -> String {
 }
 
 #[cfg(windows)]
-struct Request<'a> {
-    method: &'a str,
-    url: &'a str,
-    headers: Vec<(String, String)>,
-    body: Option<String>,
+pub(crate) struct Request<'a> {
+    pub(crate) method: &'a str,
+    pub(crate) url: &'a str,
+    pub(crate) headers: Vec<(String, String)>,
+    pub(crate) body: Option<String>,
     /// multipart/form-data body and its full `Content-Type`
-    form: Option<(Vec<u8>, String)>,
+    pub(crate) form: Option<(Vec<u8>, String)>,
     /// `ResponseHeadersRead` (body is read incrementally)
-    streaming: bool,
+    pub(crate) streaming: bool,
 }
 
 /// Send a request; returns the response (headers read).
 #[cfg(windows)]
-async fn send(cancel: &Arc<Notify>, rq: Request<'_>, timeout: Duration, who: &str) -> Result<windows::Web::Http::HttpResponseMessage, String> {
+pub(crate) async fn send(cancel: &Arc<Notify>, rq: Request<'_>, timeout: Duration, who: &str) -> Result<windows::Web::Http::HttpResponseMessage, String> {
     use windows::core::HSTRING;
     use windows::Foundation::Uri;
     use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream, UnicodeEncoding};
@@ -314,7 +314,7 @@ unsafe impl<T> Send for AgileBox<T> {}
 
 /// Read a response body piece by piece; `idle` is the longest pause between pieces.
 #[cfg(windows)]
-async fn read_body(cancel: &Arc<Notify>, resp: &windows::Web::Http::HttpResponseMessage, idle: Duration, who: &str, mut on: impl FnMut(&[u8]) -> Result<(), String>) -> Result<(), String> {
+pub(crate) async fn read_body(cancel: &Arc<Notify>, resp: &windows::Web::Http::HttpResponseMessage, idle: Duration, who: &str, mut on: impl FnMut(&[u8]) -> Result<(), String>) -> Result<(), String> {
     use windows::Storage::Streams::{Buffer, DataReader, InputStreamOptions};
     let stream = resp.Content().and_then(|c| c.ReadAsInputStreamAsync()).and_then(|o| o.get()).map_err(|e| map_err(&e, who))?;
     let stream = AgileBox(stream);
@@ -736,7 +736,7 @@ pub async fn ai_exec(app: AppHandle, state: State<'_, Arc<Ai>>, id: String, mode
 }
 
 /// Help links the AI settings may open in the browser.
-const LINK_HOSTS: &[&str] = &["github.com", "ollama.com", "lmstudio.ai", "jan.ai", "huggingface.co", "www.deepl.com"];
+const LINK_HOSTS: &[&str] = &["github.com", "exiftool.org", "ffmpeg.org", "ollama.com", "lmstudio.ai", "jan.ai", "huggingface.co", "www.deepl.com"];
 
 #[tauri::command]
 pub fn ai_open(url: String) -> Result<(), String> {

@@ -1,0 +1,312 @@
+// Engine updates (Phase 5C): the reactive side. Keeps the engine table (installed / latest / status), runs the
+// scheduled checks, installs updates (download → verify → extract → test → switch) and shows everything through the
+// notification box. The rules (what is newer, when a check is due, where releases are published) are in engineupdate.ts;
+// everything that touches files or the network is the Rust module engines.rs.
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "./backend";
+import { loadEncoders } from "./encoder.svelte";
+import {
+  ENGINE_IDS, REAL_ENDPOINTS, checkDue, fetchLatest, isNewer, shortVersion,
+  type EngineId, type Endpoints, type HttpReply, type Latest,
+} from "./engineupdate";
+import { runningCount } from "./jobs.svelte";
+import { dismissNote, patchNote, postNote } from "./notify.svelte";
+import { settings, toast } from "./state.svelte";
+
+export interface EngineRow {
+  id: EngineId;
+  name: string;
+  installed: string | null;
+  bundled: string | null;
+  source: "bundled" | "updated";
+  active: string | null;
+  previous: string | null;
+  pending: string | null;
+  latest: Latest | null;
+  checkedAt: number | null;
+  error: string;
+}
+
+export const eng = $state<{ rows: EngineRow[]; checking: boolean; installing: Record<string, boolean>; loaded: boolean }>({ rows: [], checking: false, installing: {}, loaded: false });
+
+// ---------------------------------------------------------------- cache of the last checks (kit.engines.v1)
+const CACHE_KEY = "kit.engines.v1";
+interface Cached {
+  at: number;
+  etag: string | null;
+  latest: Latest | null;
+  error: string;
+}
+interface Cache {
+  checks: Record<string, Cached>;
+  /** "Later": do not show this version's notification again until then */
+  later: Record<string, { version: string; until: number }>;
+}
+function loadCache(): Cache {
+  try {
+    const c = JSON.parse(localStorage.getItem(CACHE_KEY) ?? "{}");
+    return { checks: c.checks ?? {}, later: c.later ?? {} };
+  } catch {
+    return { checks: {}, later: {} };
+  }
+}
+let cache = loadCache();
+/** Development/test hook: forget every stored check result. */
+export function resetEngineCache() {
+  cache = { checks: {}, later: {} };
+  saveCache();
+  for (const r of eng.rows) { r.latest = null; r.checkedAt = null; r.error = ""; }
+}
+const saveCache = () => localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+
+/** Development builds can point the update checks at a local test server (scripts/engine-update-test.mjs). */
+function endpoints(): Endpoints {
+  const base = import.meta.env.DEV ? localStorage.getItem("kit.engines.testBase") : null;
+  return base ? { gh: base, exiftool: `${base}/exiftool` } : REAL_ENDPOINTS;
+}
+const testing = () => endpoints() !== REAL_ENDPOINTS;
+
+const http = (url: string, etag?: string | null) => invoke<HttpReply>("engine_http", { url, etag: etag ?? null });
+
+const rowOf = (id: string) => eng.rows.find((r) => r.id === id);
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+export const updatesOff = () => settings.engineUpdates.mode === "off";
+
+// ---------------------------------------------------------------- the table
+
+interface RustInfo {
+  id: EngineId;
+  name: string;
+  installed: string | null;
+  bundled: string | null;
+  source: "bundled" | "updated";
+  active: string | null;
+  previous: string | null;
+  pending: string | null;
+}
+
+export async function refreshList() {
+  const list = await invoke<RustInfo[]>("engine_list");
+  eng.rows = list.map((r) => {
+    const c = cache.checks[r.id];
+    return { ...r, latest: c?.latest ?? null, checkedAt: c?.at ?? null, error: c?.error ?? "" };
+  });
+  eng.loaded = true;
+}
+
+export type Status = "off" | "checking" | "installing" | "available" | "uptodate" | "error" | "unchecked";
+export function statusOf(r: EngineRow): Status {
+  if (eng.installing[r.id]) return "installing";
+  if (updatesOff() && !r.latest) return "off";
+  if (eng.checking && !r.checkedAt) return "checking";
+  if (r.error && !r.latest) return "error";
+  if (!r.latest) return "unchecked";
+  return isNewer(r.id, r.installed, r.latest) ? "available" : "uptodate";
+}
+
+// ---------------------------------------------------------------- checking
+
+/** Check one engine. Returns false when nothing was asked (updates off, or not due). */
+export async function checkEngine(id: EngineId, force = false): Promise<boolean> {
+  if (updatesOff()) return false; // Off = no update requests at all
+  const now = Date.now();
+  const c = cache.checks[id];
+  if (!force && !checkDue(settings.engineUpdates.interval, c?.at, now)) return false;
+  if (typeof navigator !== "undefined" && !navigator.onLine) return false; // offline: keep the last result, stay quiet
+  try {
+    const f = await fetchLatest(id, http, endpoints(), c?.etag ?? null);
+    cache.checks[id] = f.notModified
+      ? { at: now, etag: c?.etag ?? null, latest: c?.latest ?? null, error: "" }
+      : { at: now, etag: f.etag, latest: f.latest, error: "" };
+  } catch (e) {
+    const msg = String((e as Error)?.message ?? e).replace(/^(network|timeout|offline|unreachable|tls|blocked): /, "");
+    cache.checks[id] = { at: c?.at ?? 0, etag: c?.etag ?? null, latest: c?.latest ?? null, error: msg };
+    if (/offline|unreachable|timeout/i.test(String(e))) cache.checks[id].error = "";
+  }
+  saveCache();
+  const r = rowOf(id);
+  if (r) {
+    r.latest = cache.checks[id].latest;
+    r.checkedAt = cache.checks[id].at || null;
+    r.error = cache.checks[id].error;
+  }
+  return true;
+}
+
+/** Check every engine, one after the other; then notify or install, depending on the mode. */
+export async function checkAll(force = false) {
+  if (updatesOff() || eng.checking) return;
+  eng.checking = true;
+  try {
+    if (!eng.loaded) await refreshList();
+    for (const id of ENGINE_IDS) await checkEngine(id, force);
+  } finally {
+    eng.checking = false;
+  }
+  for (const r of eng.rows) await react(r, force);
+}
+
+/** What a found update leads to: a notification (Notify me) or an installation (Install automatically). */
+async function react(r: EngineRow, manual: boolean) {
+  if (!r.latest || !isNewer(r.id, r.installed, r.latest) || eng.installing[r.id] || updatesOff()) return;
+  if (r.pending && r.pending === r.latest.version) {
+    // downloaded and tested earlier, waiting for a quiet moment: finish it in auto mode
+    if (settings.engineUpdates.mode === "auto") void installEngine(r.id, true);
+    return;
+  }
+  if (settings.engineUpdates.mode === "auto") {
+    void installEngine(r.id, true);
+    return;
+  }
+  const later = cache.later[r.id];
+  if (!manual && later && later.version === r.latest.version && later.until > Date.now()) return;
+  await announce(r);
+}
+
+async function announce(r: EngineRow) {
+  const l = r.latest!;
+  await postNote(
+    {
+      id: `engine-update:${r.id}`,
+      kind: "update",
+      title: `Update available: ${r.name} ${shortVersion(r.id, r.installed)} → ${shortVersion(r.id, l.version)}`,
+      text: l.sha256 ? undefined : "The publisher lists no checksum for this download (not checksum-verified).",
+      actions: [
+        { label: "Update", primary: true, run: () => { dismissNote(`engine-update:${r.id}`); void installEngine(r.id); } },
+        { label: "Later", run: () => { cache.later[r.id] = { version: l.version, until: Date.now() + 86400000 }; saveCache(); dismissNote(`engine-update:${r.id}`); } },
+        { label: "Release notes", run: () => void openUrl(l.notesUrl).catch(() => toast("Could not open the release notes")) },
+      ],
+    },
+    { hold: true },
+  );
+}
+
+// ---------------------------------------------------------------- installing
+
+const STEP_INDEX: Record<string, number> = { downloading: 1, verifying: 2, extracting: 3, testing: 4, switching: 5, waiting: 5 };
+
+function cancelAction(id: string) {
+  return { label: "Cancel", run: () => void invoke("engine_cancel", { id }) };
+}
+
+function failure(id: EngineId, name: string, e: unknown, retry: () => void) {
+  const full = String(e instanceof Error ? e.message : e);
+  const head = full.replace(/^(network|timeout|offline|unreachable|tls|blocked|verify|extract|test|disk|busy): /, "");
+  void postNote({
+    id: `engine:${id}`,
+    kind: "failed",
+    title: `${name} could not be updated`,
+    text: head.split("\n")[0].slice(0, 220),
+    details: full,
+    actions: [{ label: "Retry", primary: true, run: retry }],
+  });
+}
+
+/** Download, verify, test and switch to the latest version of an engine (see engines.rs for the safety steps). */
+export async function installEngine(id: EngineId, auto = false) {
+  const r = rowOf(id);
+  const l = r?.latest;
+  if (!r || !l || eng.installing[id]) return;
+  if (updatesOff()) return;
+  eng.installing[id] = true;
+  const noteId = `engine:${id}`;
+  const from = shortVersion(id, r.installed);
+  const to = shortVersion(id, l.version);
+  let cancelled = false;
+  const un = await listen<{ id: string; step: string; done: number; total: number; speed: number }>("engine-progress", (e) => {
+    if (e.payload.id !== id) return;
+    const step = e.payload.step;
+    patchNote(noteId, {
+      step,
+      stepIndex: STEP_INDEX[step] ?? 4,
+      done: e.payload.done,
+      total: e.payload.total,
+      speed: e.payload.speed,
+      actions: step === "downloading" || step === "extracting" ? [cancelAction(id)] : [],
+    });
+  });
+  try {
+    await postNote({ id: noteId, kind: "progress", title: `Updating ${r.name} ${from} → ${to}`, step: "downloading", stepIndex: 1, stepCount: 5, actions: [cancelAction(id)] }, { hold: true });
+    dismissNote(`engine-update:${id}`);
+    const version = r.pending && r.pending === l.version ? r.pending : null;
+    if (!version) {
+      await invoke("engine_install", {
+        args: { id, version: l.version, url: l.url, sha256: l.sha256, archive: l.archive, expect: testing() ? null : l.expect },
+      });
+    }
+    // Never switch while a job runs: wait for a quiet moment (the new copy is already tested and kept)
+    patchNote(noteId, { step: "switching", stepIndex: 5, actions: [] });
+    for (;;) {
+      if (runningCount() > 0) {
+        patchNote(noteId, { step: "waiting", stepIndex: 5, actions: [{ label: "Switch later", run: () => { cancelled = true; } }] });
+        await sleep(2500);
+        if (cancelled) break;
+        continue;
+      }
+      try {
+        await invoke("engine_activate", { id, version: l.version });
+        break;
+      } catch (e) {
+        if (String(e).startsWith("busy")) {
+          patchNote(noteId, { step: "waiting", stepIndex: 5, actions: [{ label: "Switch later", run: () => { cancelled = true; } }] });
+          await sleep(2500);
+          if (cancelled) break;
+          continue;
+        }
+        throw e;
+      }
+    }
+    if (cancelled) {
+      dismissNote(noteId);
+      toast(`${r.name} ${to} is downloaded and tested; it will be switched on after the next update check`);
+      await refreshList();
+      return;
+    }
+    await refreshList();
+    if (id === "ffmpeg") void loadEncoders(true); // new build: GPU encoders may differ
+    await postNote({ id: noteId, kind: "done", title: `${r.name} updated to ${to}`, actions: [{ label: "Roll back", run: () => void rollbackEngine(id) }], autoDismissMs: 8000 }, { hold: true });
+  } catch (e) {
+    if (String(e).startsWith("cancelled")) {
+      dismissNote(noteId);
+      toast(`${r.name} update cancelled`);
+    } else {
+      failure(id, r.name, e, () => void installEngine(id, auto));
+    }
+    await refreshList().catch(() => {});
+  } finally {
+    un();
+    eng.installing[id] = false;
+  }
+}
+
+export async function rollbackEngine(id: EngineId) {
+  const r = rowOf(id);
+  try {
+    const to = await invoke<string>("engine_rollback", { id });
+    dismissNote(`engine:${id}`);
+    await refreshList();
+    if (id === "ffmpeg") void loadEncoders(true);
+    toast(`${r?.name ?? id} is back on ${to === "bundled" ? "the bundled version" : shortVersion(id, to)}`);
+  } catch (e) {
+    const m = String(e);
+    toast(m.startsWith("busy") ? `${r?.name ?? id} is in use. Roll back when the running jobs are finished.` : m);
+  }
+}
+
+// ---------------------------------------------------------------- startup
+
+let started = false;
+/** Called once after startup: reads the engine table and, depending on the mode, checks (never blocks anything). */
+export function initEngineUpdates() {
+  if (started) return;
+  started = true;
+  void invoke("engine_cleanup").catch(() => {});
+  void refreshList().catch(() => {});
+  setTimeout(() => void checkAll(false), 8000);
+  // "daily": keep checking while Kit stays open (still at most one request per engine per day)
+  setInterval(() => {
+    if (settings.engineUpdates.interval !== "startup") void checkAll(false);
+  }, 6 * 3600 * 1000);
+}

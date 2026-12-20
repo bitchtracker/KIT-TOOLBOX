@@ -2,6 +2,7 @@
 import { defaultOutputRoot } from "./backend";
 import { migrateSettings } from "./migrate";
 import { migrateHotkey, type Overrides } from "./keybinds";
+import { cleanPrefs, type Prefs } from "./engineupdate";
 import { aiNetState, normalizeAi, type AiSettings, type NetState } from "./ai";
 
 const KEY = "kit.settings.v1";
@@ -28,6 +29,8 @@ interface Settings {
   keybinds: Overrides;
   /** The global shortcut (keybind "hotkey.palette") is registered with Windows only while this is on. */
   hotkeyEnabled: boolean;
+  /** Settings → Engine updates: Off / Notify me / Install automatically, and how often to check. */
+  engineUpdates: Prefs;
   /** Video encoder: "auto", "cpu", or a detected encoder id (e.g. "h264_nvenc"). */
   videoEncoder: string;
   /** Settings → AI (engines, server address, model names; never an API key: those live in Credential Manager) */
@@ -46,6 +49,7 @@ const defaults: Settings = {
   toolOptions: {},
   keybinds: {},
   hotkeyEnabled: true,
+  engineUpdates: cleanPrefs(undefined),
   videoEncoder: "auto",
   ai: normalizeAi(undefined),
 };
@@ -55,7 +59,7 @@ function load(): Settings {
     const saved = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
     const keybinds = migrateHotkey(saved); // before 5B the global hotkey had its own `hotkey` setting
     delete (saved as { hotkey?: string }).hotkey;
-    return migrateSettings({ ...saved, keybinds, ai: normalizeAi(saved.ai) });
+    return migrateSettings({ ...saved, keybinds, engineUpdates: cleanPrefs(saved.engineUpdates), ai: normalizeAi(saved.ai) });
   } catch {
     return { ...defaults };
   }

@@ -26,6 +26,8 @@ mod sysinfo;
 mod ai;
 mod tts;
 mod ocrwords;
+// Phase 5C
+mod engines;
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -47,6 +49,8 @@ const ALLOWED: &[&str] = &["ffmpeg", "ffprobe", "yt-dlp", "qpdf", "soffice", "7z
 struct Procs {
     pids: Mutex<HashMap<String, u32>>,
     cancelled: Mutex<HashMap<String, bool>>,
+    /// process id → program name, so an engine is never switched while one of its programs runs
+    programs: Mutex<HashMap<String, String>>,
     /// stdin of processes started with `stdin: true` (recordings stop gracefully by writing "q")
     stdins: tokio::sync::Mutex<HashMap<String, tokio::process::ChildStdin>>,
 }
@@ -107,7 +111,7 @@ fn resolve_program(app: &AppHandle, program: &str) -> Result<PathBuf, String> {
     if program == "soffice" {
         return soffice_path().ok_or_else(|| "LibreOffice was not found".into());
     }
-    let p = bin_dir(app).join(format!("{program}.exe"));
+    let p = engines::program_dir(app, program).join(format!("{program}.exe"));
     if p.exists() {
         Ok(p)
     } else {
@@ -196,6 +200,7 @@ async fn run_process(
     }
     let pid = child.id().unwrap_or(0);
     procs.pids.lock().unwrap().insert(id.clone(), pid);
+    procs.programs.lock().unwrap().insert(id.clone(), program.clone());
     let keep = keep_lines.unwrap_or(60);
     let out = tokio::spawn(pump(child.stdout.take().unwrap(), app.clone(), id.clone(), "out", keep));
     let err = tokio::spawn(pump(child.stderr.take().unwrap(), app.clone(), id.clone(), "err", keep));
@@ -206,6 +211,7 @@ async fn run_process(
     let cancelled = {
         let mut pids = procs.pids.lock().unwrap();
         pids.remove(&id);
+        procs.programs.lock().unwrap().remove(&id);
         procs.cancelled.lock().unwrap().remove(&id).unwrap_or(false)
     };
     procs.stdins.lock().await.remove(&id);
@@ -528,6 +534,8 @@ fn keep_awake(state: State<'_, Awake>, on: bool) {
 #[derive(Serialize)]
 struct Engines {
     bin_dir: String,
+    /// folder of the FFmpeg that runs now (the updated copy, else the bundled one): yt-dlp needs it for --ffmpeg-location
+    ffmpeg_dir: String,
     soffice: Option<String>,
 }
 
@@ -535,6 +543,7 @@ struct Engines {
 fn engines(app: AppHandle) -> Engines {
     Engines {
         bin_dir: bin_dir(&app).to_string_lossy().to_string(),
+        ffmpeg_dir: engines::engine_dir(&app, "ffmpeg").to_string_lossy().to_string(),
         soffice: soffice_path().map(|p| p.to_string_lossy().to_string()),
     }
 }
@@ -619,6 +628,7 @@ pub fn run() {
         .manage(Arc::new(songid::SongId::default()))
         .manage(Arc::new(netspeed::NetSpeed::default()))
         .manage(Arc::new(ai::Ai::default()))
+        .manage(Arc::new(engines::Engines::default()))
         .invoke_handler(tauri::generate_handler![
             run_process,
             run_capture,
@@ -666,6 +676,14 @@ pub fn run() {
             songid::songid_lookup,
             songid::songid_open,
             songid::songid_cancel,
+            engines::engine_list,
+            engines::engine_http,
+            engines::engine_install,
+            engines::engine_activate,
+            engines::engine_rollback,
+            engines::engine_cancel,
+            engines::engine_cleanup,
+            engines::engines_root_path,
             ai::ai_cancel,
             ai::ai_open,
             ai::ai_form,

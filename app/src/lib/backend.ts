@@ -67,7 +67,7 @@ export const uniquePath = (dir: string, name: string) => invoke<string>("unique_
 export const reveal = (path: string) => invoke<void>("reveal", { path });
 export const openPath = (path: string) => invoke<void>("open_path", { path });
 export const keepAwake = (on: boolean) => invoke<void>("keep_awake", { on });
-export const engines = () => invoke<{ bin_dir: string; soffice: string | null }>("engines");
+export const engines = () => invoke<{ bin_dir: string; ffmpeg_dir: string; soffice: string | null }>("engines");
 export const ocrImage = (path: string, lang?: string) =>
   invoke<{ text: string; language: string; lines: number }>("ocr_image", { path, lang: lang ?? null });
 export const ocrLanguages = () => invoke<{ tag: string; name: string }[]>("ocr_languages");

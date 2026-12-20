@@ -9,6 +9,7 @@
   import Palette from "./components/Palette.svelte";
   import JobsDrawer from "./components/JobsDrawer.svelte";
   import ModelDialog from "./components/ModelDialog.svelte";
+  import Notifications from "./components/Notifications.svelte";
   import { expandPaths } from "./lib/backend";
   import { applyServers } from "./lib/aiclient.svelte";
   import { addFiles, nav, ui } from "./lib/state.svelte";
@@ -94,7 +95,7 @@
 {#if ui.palette}<Palette />{/if}
 {#if ui.jobs}<JobsDrawer />{/if}
 <ModelDialog />
-{#if ui.toast}<div id="toast" role="status">{ui.toast}</div>{/if}
+<Notifications />
 {#if ui.dragging}
   <div id="drag">{tool?.kind === "file" || tool?.acceptsDrop ? `Drop to add to ${tool.name}` : "Drop files to find matching tools"}</div>
 {/if}
