@@ -16,6 +16,26 @@ export const models: ModelDef[] = [
 ];
 
 
+const WCPP = "https://github.com/ggml-org/whisper.cpp/releases/download/b5907/";
+/** whisper.cpp Windows engine packs (release b5907). `Release\\whisper-cli.exe` inside the pack is what Transcribe runs. */
+export const ENGINE_CPU = "whisper-cpp-cpu";
+export const ENGINE_CUDA = "whisper-cpp-cuda";
+export const ENGINE_EXE = "Release/whisper-cli.exe";
+
+models.push(
+  {
+    id: ENGINE_CPU, name: "whisper.cpp engine (CPU)", task: "transcribe", bytes: 9_168_428, license: "MIT (whisper.cpp, ggml-org)", licenseUrl: "https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE",
+    commercialOk: true, files: [{ name: "whisper-bin-x64.zip", url: WCPP + "whisper-bin-x64.zip", sha256: "ecca07b277d943e9b9f4712856a144b857271a6b333104e511e1988e80db582b", unzip: true }],
+    note: "The program that runs the Whisper models on your CPU (release b5907, 64-bit Windows).",
+  },
+  {
+    id: ENGINE_CUDA, name: "whisper.cpp engine (NVIDIA GPU, CUDA 12.4)", task: "transcribe", bytes: 735_571_214, license: "MIT (whisper.cpp); bundled NVIDIA CUDA runtime libraries under the NVIDIA CUDA Toolkit EULA", licenseUrl: "https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE",
+    commercialOk: true, files: [{ name: "whisper-bin-win-cuda-12.4.0-x64.zip", url: WCPP + "whisper-bin-win-cuda-12.4.0-x64.zip", sha256: "34f872ce724ca1ff0a4afca481853e5ee74250f8cb22153e499f953562846039", unzip: true }],
+    note: "Optional and large (over 700 MB). Needs an NVIDIA graphics card with a current driver. Not tested by Kit's own test suite.",
+  },
+);
+
 export const licenses = [
   { id: "whisper", title: "Whisper models", text: "OpenAI Whisper weights (MIT), converted to ggml by whisper.cpp (MIT). Downloaded on first use from huggingface.co/ggerganov/whisper.cpp." },
+  { id: "whispercpp", title: "whisper.cpp engine", text: "whisper.cpp by Georgi Gerganov and contributors, MIT licence (github.com/ggml-org/whisper.cpp). The optional NVIDIA GPU pack also contains NVIDIA CUDA runtime libraries (cudart, cuBLAS), redistributed under the NVIDIA CUDA Toolkit licence agreement. Downloaded on first use from github.com." },
 ];
