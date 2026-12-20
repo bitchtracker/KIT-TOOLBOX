@@ -1,0 +1,62 @@
+<script lang="ts">
+  import { keys, refreshKey, removeKey, saveKey } from "../lib/aiclient.svelte";
+  import { toast } from "../lib/state.svelte";
+
+  let { name, label, onTest, testLabel = "Test key" }: { name: string; label: string; onTest?: () => Promise<string>; testLabel?: string } = $props();
+  let draft = $state("");
+  let busy = $state(false);
+  let result = $state<{ ok: boolean; text: string } | null>(null);
+
+  $effect(() => {
+    void refreshKey(name);
+  });
+
+  async function save() {
+    try {
+      await saveKey(name, draft);
+      draft = "";
+      result = null;
+      toast(`${label} saved to Windows Credential Manager`);
+    } catch (e) {
+      result = { ok: false, text: e instanceof Error ? e.message : String(e) };
+    }
+  }
+  async function remove() {
+    await removeKey(name);
+    result = null;
+  }
+  async function test() {
+    busy = true;
+    result = null;
+    try {
+      result = { ok: true, text: await onTest!() };
+    } catch (e) {
+      result = { ok: false, text: e instanceof Error ? e.message : String(e) };
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<div class="stack keyfield" data-key={name}>
+  <div class="between">
+    <label for="key-{name}" class="grow">{label}</label>
+    <small data-key-state>{keys[name] ? "Stored in Windows Credential Manager" : "No key stored"}</small>
+  </div>
+  <div class="flex">
+    <div class="field grow"><input id="key-{name}" type="password" autocomplete="off" spellcheck="false" placeholder={keys[name] ? "•••••••• (enter a new key to replace it)" : "Paste the API key"} bind:value={draft} /></div>
+    <button class="outline" id="save-{name}" disabled={!draft.trim()} onclick={save}>Save</button>
+    {#if onTest}<button class="outline" id="test-{name}" disabled={!keys[name] || busy} onclick={test}>{busy ? "Testing…" : testLabel}</button>{/if}
+    <button class="outline" id="remove-{name}" disabled={!keys[name]} onclick={remove}>Remove</button>
+  </div>
+  {#if result}<small class:ok={result.ok} class:err={!result.ok} data-key-result>{result.text}</small>{/if}
+</div>
+
+<style>
+  .ok {
+    color: var(--mint);
+  }
+  .err {
+    color: var(--rose);
+  }
+</style>

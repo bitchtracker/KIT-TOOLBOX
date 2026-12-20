@@ -22,6 +22,8 @@ mod ports;
 mod hostsfile;
 mod envvars;
 mod sysinfo;
+// Phase 4D
+mod ai;
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -614,6 +616,7 @@ pub fn run() {
         .manage(Awake(awake))
         .manage(Arc::new(songid::SongId::default()))
         .manage(Arc::new(netspeed::NetSpeed::default()))
+        .manage(Arc::new(ai::Ai::default()))
         .invoke_handler(tauri::generate_handler![
             run_process,
             run_capture,
@@ -660,6 +663,18 @@ pub fn run() {
             songid::songid_lookup,
             songid::songid_open,
             songid::songid_cancel,
+            ai::ai_cancel,
+            ai::ai_open,
+            ai::ai_set_servers,
+            ai::ai_http,
+            ai::ai_key_set,
+            ai::ai_key_has,
+            ai::ai_key_delete,
+            ai::ai_models_list,
+            ai::ai_models_root,
+            ai::ai_model_download,
+            ai::ai_model_cancel,
+            ai::ai_model_delete,
             storage::storage_scan,
             storage::storage_cancel,
             storage::dir_size,

@@ -7,11 +7,17 @@
   import Settings from "./components/Settings.svelte";
   import Palette from "./components/Palette.svelte";
   import JobsDrawer from "./components/JobsDrawer.svelte";
+  import ModelDialog from "./components/ModelDialog.svelte";
   import { expandPaths } from "./lib/backend";
+  import { applyServers } from "./lib/aiclient.svelte";
   import { addFiles, nav, ui } from "./lib/state.svelte";
   import { toolById } from "./lib/tools";
 
   const tool = $derived(nav.view === "tool" ? toolById(nav.toolId) : undefined);
+
+  $effect(() => {
+    void applyServers();
+  });
 
   $effect(() => {
     const un = getCurrentWebview().onDragDropEvent(async (e) => {
@@ -80,6 +86,7 @@
 </div>
 {#if ui.palette}<Palette />{/if}
 {#if ui.jobs}<JobsDrawer />{/if}
+<ModelDialog />
 {#if ui.toast}<div id="toast" role="status">{ui.toast}</div>{/if}
 {#if ui.dragging}
   <div id="drag">{tool?.kind === "file" || tool?.acceptsDrop ? `Drop to add to ${tool.name}` : "Drop files to find matching tools"}</div>

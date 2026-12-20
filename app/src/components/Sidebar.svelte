@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
-  import NetworkBadge from "./NetworkBadge.svelte";
+  import ToolBadges from "./ToolBadges.svelte";
   import { nav, openTool, settings } from "../lib/state.svelte";
   import { TOOLS, toolById } from "../lib/tools";
   import { CATEGORIES, type ToolDef } from "../lib/types";
@@ -26,7 +26,7 @@
   {#each favTools as t (t.id)}
     <button class="side-tool" title={t.name} onclick={() => openTool(t.id)}>
       <Icon name={t.icon ?? t.cat} /><span class="grow cut">{t.name}</span>
-      {#if t.network !== "none"}<NetworkBadge network={t.network} note={t.networkNote} iconOnly />{/if}
+      <ToolBadges tool={t} iconOnly />
     </button>
   {:else}
     <small class="side-empty">Star a tool to keep it here.</small>

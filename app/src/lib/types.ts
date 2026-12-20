@@ -1,4 +1,5 @@
 import type { Component } from "svelte";
+import type { AiTask } from "./ai";
 
 export const CATEGORIES = ["Video", "Audio", "Images", "PDF", "Documents", "Files", "Converters", "Developer", "System"] as const;
 export type Category = (typeof CATEGORIES)[number];
@@ -73,6 +74,10 @@ export interface ToolDef {
   /** none: never touches the network. optional: online features, works offline. required: needs the internet. */
   network: NetworkMode;
   networkNote?: string;
+  /** AI tool: shows the "AI" pill and is found by the alias "ai" */
+  ai?: boolean;
+  /** AI tool whose engine choice in Settings → AI decides the network badge */
+  aiTask?: AiTask;
   /** file: drop files → options → Start. custom: own component (text tools, downloader). */
   kind: "file" | "custom";
   accept?: string[];

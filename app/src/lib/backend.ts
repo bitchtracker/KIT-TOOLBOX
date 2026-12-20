@@ -149,3 +149,6 @@ export const joinPath = (...parts: string[]) => parts.join("\\").replace(/\\{2,}
 export async function appendFile(path: string, data: Uint8Array, create: boolean): Promise<void> {
   await invoke("append_file", data, { headers: { path: encodeURIComponent(path), mode: create ? "new" : "append" } });
 }
+
+/** Open a help link (allow-listed hosts only) in the default browser. */
+export const openUrl = (url: string) => invoke<void>("ai_open", { url });

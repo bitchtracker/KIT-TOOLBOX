@@ -1,6 +1,7 @@
 // Persistent user settings + UI state shared across components.
 import { defaultOutputRoot } from "./backend";
 import { migrateSettings } from "./migrate";
+import { aiNetState, normalizeAi, type AiSettings, type NetState } from "./ai";
 
 const KEY = "kit.settings.v1";
 
@@ -27,6 +28,8 @@ interface Settings {
   hotkeyEnabled: boolean;
   /** Video encoder: "auto", "cpu", or a detected encoder id (e.g. "h264_nvenc"). */
   videoEncoder: string;
+  /** Settings → AI (engines, server address, model names; never an API key: those live in Credential Manager) */
+  ai: AiSettings;
 }
 
 const defaults: Settings = {
@@ -42,17 +45,24 @@ const defaults: Settings = {
   hotkey: "Ctrl+Shift+Space",
   hotkeyEnabled: true,
   videoEncoder: "auto",
+  ai: normalizeAi(undefined),
 };
 
 function load(): Settings {
   try {
-    return migrateSettings({ ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") });
+    const saved = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
+    return migrateSettings({ ...saved, ai: normalizeAi(saved.ai) });
   } catch {
     return { ...defaults };
   }
 }
 
 export const settings = $state<Settings>(load());
+
+/** The network badge a tool shows right now (AI tools follow their engine choice in Settings → AI). */
+export function toolNet(t: { network: NetState["network"]; networkNote?: string; aiTask?: import("./ai").AiTask }): NetState {
+  return aiNetState(t.aiTask, settings.ai, { network: t.network, note: t.networkNote ?? "" });
+}
 
 export function saveSettings() {
   localStorage.setItem(KEY, JSON.stringify(settings));

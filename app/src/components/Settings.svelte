@@ -3,6 +3,7 @@
   import Icon from "./Icon.svelte";
   import NetworkBadge from "./NetworkBadge.svelte";
   import ToolHeader from "./ToolHeader.svelte";
+  import SettingsAi from "./SettingsAi.svelte";
   import { getVersion } from "@tauri-apps/api/app";
   import { engines, runCapture, defaultOutputRoot, reveal } from "../lib/backend";
   import { ACCENTS, applyAppearance, saveSettings, settings, toast } from "../lib/state.svelte";
@@ -247,20 +248,13 @@
       <div class="line"><span class="grow">LibreOffice <small>Office → PDF conversions</small></span><small class="cut">{soffice ?? "not found"}</small></div>
     </section>
 
-    <fieldset class="panel stack" disabled>
-      <h2>AI tools <small>&ensp;coming later</small></h2>
-      <small>Transcription, background removal, face blur and searchable PDFs will be optional add-ons that run on your PC. Nothing is downloaded until you turn one on.</small>
-    </fieldset>
+    <SettingsAi />
   </div>
 </div>
 
 <style>
   .block {
     display: block;
-  }
-  fieldset {
-    border: 1px solid var(--line);
-    margin: 0;
   }
   select {
     height: 32px;

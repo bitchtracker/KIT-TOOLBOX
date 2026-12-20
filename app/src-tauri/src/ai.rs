@@ -1,0 +1,594 @@
+//! Shared AI infrastructure (Phase 4D, section 4.0).
+//!
+//! * `ai_http`: one HTTP path for every AI feature (OpenAI-compatible servers, cloud providers, DeepL), through
+//!   Windows' own `Windows.Web.Http` client. A request may only go to a loopback address, to a server the user
+//!   configured (`ai_set_servers`), or to a fixed list of cloud hosts over https. API keys are read from
+//!   Windows Credential Manager here and put into the request header; they never travel through the webview.
+//! * Credential Manager commands (`ai_key_*`): the secret can be written, tested for presence and deleted, never read back.
+//! * Model manager: downloads of built-in model files into `%APPDATA%\Kit\models\<id>\`, list, delete, cancel.
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, State};
+use tokio::sync::Notify;
+
+const USER_AGENT: &str = "Kit/0.12 (Windows; AI)";
+/// Cloud hosts that need no configuration (https only).
+const CLOUD_HOSTS: &[&str] = &[
+    "api.openai.com", "api.anthropic.com", "generativelanguage.googleapis.com", "api.deepl.com", "api-free.deepl.com",
+    "api.mistral.ai", "api.groq.com", "openrouter.ai", "api.together.xyz",
+];
+/// Hosts model files may be downloaded from (https only; redirects to their CDNs are followed).
+const MODEL_HOSTS: &[&str] = &["huggingface.co", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"];
+
+#[derive(Default)]
+pub struct Ai {
+    cancels: Mutex<HashMap<String, Arc<Notify>>>,
+    /// user-configured `host[:port]` entries (lowercase) besides loopback
+    servers: Mutex<Vec<String>>,
+}
+
+impl Ai {
+    fn token(&self, id: &str) -> Arc<Notify> {
+        let n = Arc::new(Notify::new());
+        self.cancels.lock().unwrap().insert(id.to_string(), n.clone());
+        n
+    }
+    fn done(&self, id: &str) {
+        self.cancels.lock().unwrap().remove(id);
+    }
+}
+
+#[tauri::command]
+pub fn ai_cancel(state: State<'_, Arc<Ai>>, id: String) {
+    if let Some(n) = state.cancels.lock().unwrap().get(id.as_str()) {
+        n.notify_one();
+    }
+}
+
+/// Replace the list of extra servers (`host` or `host:port`) requests may go to.
+#[tauri::command]
+pub fn ai_set_servers(state: State<'_, Arc<Ai>>, hosts: Vec<String>) {
+    *state.servers.lock().unwrap() = hosts.into_iter().map(|h| h.trim().to_ascii_lowercase()).filter(|h| !h.is_empty()).collect();
+}
+
+// ---------------------------------------------------------------- URL policy
+
+/// (scheme, host, port, authority) of a plain `http(s)://host[:port]/…` URL; no userinfo.
+fn split_url(url: &str) -> Option<(&str, String, Option<u16>)> {
+    let (scheme, rest) = if let Some(r) = url.strip_prefix("https://") { ("https", r) } else if let Some(r) = url.strip_prefix("http://") { ("http", r) } else { return None };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let auth = &rest[..end];
+    if auth.is_empty() || auth.contains('@') || auth.contains(' ') {
+        return None;
+    }
+    let (host, port) = if let Some(r) = auth.strip_prefix('[') {
+        let close = r.find(']')?;
+        let after = &r[close + 1..];
+        (format!("[{}]", &r[..close]), if after.is_empty() { None } else { Some(after.strip_prefix(':')?.parse().ok()?) })
+    } else if let Some((h, p)) = auth.rsplit_once(':') {
+        (h.to_string(), Some(p.parse().ok()?))
+    } else {
+        (auth.to_string(), None)
+    };
+    Some((scheme, host.to_ascii_lowercase(), port))
+}
+
+fn is_loopback(host: &str) -> bool {
+    matches!(host, "localhost" | "[::1]") || host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// May an AI request go to this URL?
+fn allowed(url: &str, extra: &[String]) -> bool {
+    let Some((scheme, host, port)) = split_url(url) else { return false };
+    if is_loopback(&host) {
+        return true;
+    }
+    let auth = match port { Some(p) => format!("{host}:{p}"), None => host.clone() };
+    if extra.iter().any(|e| *e == auth || (port.is_none() && *e == host)) {
+        return true;
+    }
+    scheme == "https" && port.is_none_or(|p| p == 443) && CLOUD_HOSTS.contains(&host.as_str())
+}
+
+fn model_host_ok(url: &str) -> bool {
+    split_url(url).is_some_and(|(s, h, p)| s == "https" && p.is_none() && MODEL_HOSTS.iter().any(|m| h == *m || h.ends_with(&format!(".{m}"))))
+}
+
+// ---------------------------------------------------------------- Credential Manager
+
+fn cred_target(name: &str) -> Result<String, String> {
+    if name.is_empty() || name.len() > 64 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.') {
+        return Err("Invalid key name.".into());
+    }
+    Ok(format!("Kit/ai/{name}"))
+}
+
+#[cfg(windows)]
+fn cred_read(name: &str) -> Result<Option<String>, String> {
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::ERROR_NOT_FOUND;
+    use windows::Win32::Security::Credentials::{CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC};
+    let target = HSTRING::from(cred_target(name)?);
+    let mut p: *mut CREDENTIALW = std::ptr::null_mut();
+    unsafe {
+        match CredReadW(&target, CRED_TYPE_GENERIC, None, &mut p) {
+            Ok(()) => {
+                let c = &*p;
+                let bytes = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec();
+                CredFree(p as *const _);
+                Ok(Some(String::from_utf8_lossy(&bytes).to_string()))
+            }
+            Err(e) if e.code() == ERROR_NOT_FOUND.to_hresult() => Ok(None),
+            Err(e) => Err(format!("Credential Manager: {}", e.message().trim())),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn cred_read(_: &str) -> Result<Option<String>, String> {
+    Err("Credential Manager is only available on Windows.".into())
+}
+
+/// Store a secret in Windows Credential Manager (generic credential `Kit/ai/<name>`, this PC and user only).
+#[tauri::command]
+pub fn ai_key_set(name: String, secret: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::core::PWSTR;
+        use windows::Win32::Security::Credentials::{CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC};
+        let secret = secret.trim().to_string();
+        if secret.is_empty() {
+            return Err("The key is empty.".into());
+        }
+        let mut target: Vec<u16> = cred_target(&name)?.encode_utf16().chain(Some(0)).collect();
+        let mut user: Vec<u16> = "Kit".encode_utf16().chain(Some(0)).collect();
+        let mut blob = secret.into_bytes();
+        let cred = CREDENTIALW {
+            Type: CRED_TYPE_GENERIC,
+            TargetName: PWSTR(target.as_mut_ptr()),
+            UserName: PWSTR(user.as_mut_ptr()),
+            CredentialBlobSize: blob.len() as u32,
+            CredentialBlob: blob.as_mut_ptr(),
+            Persist: CRED_PERSIST_LOCAL_MACHINE,
+            ..Default::default()
+        };
+        let r = unsafe { CredWriteW(&cred, 0) }.map_err(|e| format!("Credential Manager: {}", e.message().trim()));
+        blob.iter_mut().for_each(|b| *b = 0);
+        r
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (name, secret);
+        Err("Credential Manager is only available on Windows.".into())
+    }
+}
+
+#[tauri::command]
+pub fn ai_key_has(name: String) -> Result<bool, String> {
+    Ok(cred_read(&name)?.is_some())
+}
+
+#[tauri::command]
+pub fn ai_key_delete(name: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::core::HSTRING;
+        use windows::Win32::Foundation::ERROR_NOT_FOUND;
+        use windows::Win32::Security::Credentials::{CredDeleteW, CRED_TYPE_GENERIC};
+        match unsafe { CredDeleteW(&HSTRING::from(cred_target(&name)?), CRED_TYPE_GENERIC, None) } {
+            Err(e) if e.code() != ERROR_NOT_FOUND.to_hresult() => Err(format!("Credential Manager: {}", e.message().trim())),
+            _ => Ok(()),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = name;
+        Err("Credential Manager is only available on Windows.".into())
+    }
+}
+
+// ---------------------------------------------------------------- HTTP
+
+#[derive(Serialize)]
+pub struct AiReply {
+    status: u16,
+    body: String,
+    ms: u64,
+}
+
+#[derive(Deserialize)]
+pub struct KeyHeader {
+    /// credential name (`ai_key_set`)
+    key: String,
+    /// header to put it in, e.g. `Authorization`
+    header: String,
+    /// text before the secret, e.g. `Bearer `
+    prefix: String,
+}
+
+#[derive(Serialize, Clone)]
+struct ChunkEvent {
+    id: String,
+    data: String,
+}
+
+#[derive(Serialize, Clone)]
+struct DlEvent {
+    id: String,
+    file: String,
+    done: u64,
+    total: u64,
+}
+
+#[cfg(windows)]
+fn map_err(e: &windows::core::Error, who: &str) -> String {
+    use windows::Networking::Connectivity::{NetworkConnectivityLevel, NetworkInformation};
+    let hr = e.code().0 as u32;
+    match hr {
+        0x800704C7 | 0x80004004 => "cancelled: Cancelled.".into(),
+        0x80072EE2 => format!("timeout: {who} did not answer in time."),
+        0x80072EE7 => format!("unreachable: The address of {who} could not be found."),
+        0x80072EFD | 0x80072EFE | 0x80072EFF => format!("unreachable: Could not connect to {who}."),
+        0x80072F8F | 0x80072F7D | 0x80072F06 | 0x80072F0D | 0x80072F05 | 0x80072F17 => format!("tls: A secure connection to {who} could not be established (0x{hr:08X})."),
+        _ => {
+            let offline = NetworkInformation::GetInternetConnectionProfile()
+                .and_then(|p| p.GetNetworkConnectivityLevel())
+                .map(|l| l != NetworkConnectivityLevel::InternetAccess)
+                .unwrap_or(true);
+            if offline && !who.starts_with("127.") && !who.starts_with("localhost") {
+                "offline: No internet connection.".into()
+            } else {
+                format!("network: Network error (0x{hr:08X}: {}).", e.message().trim())
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+struct Request<'a> {
+    method: &'a str,
+    url: &'a str,
+    headers: Vec<(String, String)>,
+    body: Option<String>,
+    /// `ResponseHeadersRead` (body is read incrementally)
+    streaming: bool,
+}
+
+/// Send a request; returns the response (headers read).
+#[cfg(windows)]
+async fn send(cancel: &Arc<Notify>, rq: Request<'_>, timeout: Duration, who: &str) -> Result<windows::Web::Http::HttpResponseMessage, String> {
+    use windows::core::HSTRING;
+    use windows::Foundation::Uri;
+    use windows::Storage::Streams::UnicodeEncoding;
+    use windows::Web::Http::Filters::{HttpBaseProtocolFilter, HttpCacheReadBehavior, HttpCacheWriteBehavior, HttpCookieUsageBehavior};
+    use windows::Web::Http::{HttpClient, HttpCompletionOption, HttpMethod, HttpRequestMessage, HttpStringContent};
+    let op = (|| -> windows::core::Result<_> {
+        let filter = HttpBaseProtocolFilter::new()?;
+        filter.SetAllowUI(false)?;
+        let cache = filter.CacheControl()?;
+        cache.SetReadBehavior(HttpCacheReadBehavior::NoCache)?;
+        cache.SetWriteBehavior(HttpCacheWriteBehavior::NoCache)?;
+        filter.SetCookieUsageBehavior(HttpCookieUsageBehavior::NoCookies)?;
+        let client = HttpClient::Create(&filter)?;
+        client.DefaultRequestHeaders()?.UserAgent()?.TryParseAdd(&HSTRING::from(USER_AGENT))?;
+        let msg = HttpRequestMessage::Create(&HttpMethod::Create(&HSTRING::from(rq.method))?, &Uri::CreateUri(&HSTRING::from(rq.url))?)?;
+        let hdrs = msg.Headers()?;
+        for (k, v) in &rq.headers {
+            hdrs.TryAppendWithoutValidation(&HSTRING::from(k.as_str()), &HSTRING::from(v.as_str()))?;
+        }
+        if let Some(b) = &rq.body {
+            let c = HttpStringContent::CreateFromStringWithEncodingAndMediaType(&HSTRING::from(b.as_str()), UnicodeEncoding::Utf8, &HSTRING::from("application/json"))?;
+            msg.SetContent(&c)?;
+        }
+        let opt = if rq.streaming { HttpCompletionOption::ResponseHeadersRead } else { HttpCompletionOption::ResponseContentRead };
+        client.SendRequestWithOptionAsync(&msg, opt)
+    })()
+    .map_err(|e| map_err(&e, who))?;
+    let handle = op.clone();
+    let mut task = tokio::task::spawn_blocking(move || op.get());
+    tokio::select! {
+        r = &mut task => r.map_err(|e| format!("network: {e}"))?.map_err(|e| map_err(&e, who)),
+        _ = cancel.notified() => { let _ = handle.Cancel(); Err("cancelled: Cancelled.".into()) }
+        _ = tokio::time::sleep(timeout) => { let _ = handle.Cancel(); Err(format!("timeout: {who} did not answer in time.")) }
+    }
+}
+
+/// WinRT HTTP streams are free-threaded (agile), so holding one across an `await` is sound.
+#[cfg(windows)]
+struct AgileBox<T>(T);
+#[cfg(windows)]
+unsafe impl<T> Send for AgileBox<T> {}
+
+/// Read a response body piece by piece; `idle` is the longest pause between pieces.
+#[cfg(windows)]
+async fn read_body(cancel: &Arc<Notify>, resp: &windows::Web::Http::HttpResponseMessage, idle: Duration, who: &str, mut on: impl FnMut(&[u8]) -> Result<(), String>) -> Result<(), String> {
+    use windows::Storage::Streams::{Buffer, DataReader, InputStreamOptions};
+    let stream = resp.Content().and_then(|c| c.ReadAsInputStreamAsync()).and_then(|o| o.get()).map_err(|e| map_err(&e, who))?;
+    let stream = AgileBox(stream);
+    let buf = Buffer::Create(64 * 1024).map_err(|e| map_err(&e, who))?;
+    loop {
+        let op = stream.0.ReadAsync(&buf, 64 * 1024, InputStreamOptions::Partial).map_err(|e| map_err(&e, who))?;
+        let handle = op.clone();
+        let mut task = tokio::task::spawn_blocking(move || -> windows::core::Result<Vec<u8>> {
+            let got = op.get()?;
+            let mut bytes = vec![0u8; got.Length()? as usize];
+            if !bytes.is_empty() {
+                DataReader::FromBuffer(&got)?.ReadBytes(&mut bytes)?;
+            }
+            Ok(bytes)
+        });
+        let bytes = tokio::select! {
+            r = &mut task => r.map_err(|e| format!("network: {e}"))?.map_err(|e| map_err(&e, who))?,
+            _ = cancel.notified() => { let _ = handle.Cancel(); return Err("cancelled: Cancelled.".into()); }
+            _ = tokio::time::sleep(idle) => { let _ = handle.Cancel(); return Err(format!("timeout: {who} stopped sending data.")); }
+        };
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        on(&bytes)?;
+    }
+}
+
+/// Request to an AI endpoint. With `stream`, response text is emitted as `ai-chunk` events and the reply body is empty
+/// (error responses, status >= 400, are always returned whole in `body`).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn ai_http(app: AppHandle, state: State<'_, Arc<Ai>>, id: String, method: String, url: String, headers: Vec<(String, String)>, body: Option<String>, key: Option<KeyHeader>, stream: bool, timeout_ms: u64) -> Result<AiReply, String> {
+    let extra = state.servers.lock().unwrap().clone();
+    if !allowed(&url, &extra) {
+        return Err("blocked: This address is not on Kit's list of AI servers. Add it in Settings → AI first.".into());
+    }
+    if !matches!(method.as_str(), "GET" | "POST" | "DELETE") {
+        return Err("blocked: method not allowed".into());
+    }
+    #[cfg(windows)]
+    {
+        let who = split_url(&url).map(|(_, h, _)| h).unwrap_or_default();
+        let mut headers = headers;
+        if let Some(k) = key {
+            let secret = cred_read(&k.key)?.ok_or_else(|| "nokey: No API key is stored for this service. Enter it in Settings → AI.".to_string())?;
+            headers.push((k.header, format!("{}{}", k.prefix, secret)));
+        }
+        let cancel = state.token(&id);
+        let started = std::time::Instant::now();
+        let timeout = Duration::from_millis(timeout_ms.clamp(500, 3_600_000));
+        let res = async {
+            let resp = send(&cancel, Request { method: &method, url: &url, headers, body, streaming: stream }, timeout, &who).await?;
+            let status = resp.StatusCode().map_err(|e| map_err(&e, &who))?.0 as u16;
+            let mut text = String::new();
+            let mut carry: Vec<u8> = Vec::new();
+            let idle = if stream { timeout } else { Duration::from_secs(60).max(timeout) };
+            let emit = stream && status < 400;
+            read_body(&cancel, &resp, idle, &who, |b| {
+                carry.extend_from_slice(b);
+                // only forward complete UTF-8 sequences
+                let valid = match std::str::from_utf8(&carry) { Ok(_) => carry.len(), Err(e) => e.valid_up_to() };
+                let piece = String::from_utf8_lossy(&carry[..valid]).to_string();
+                carry.drain(..valid);
+                if emit {
+                    let _ = app.emit("ai-chunk", ChunkEvent { id: id.clone(), data: piece });
+                } else {
+                    text.push_str(&piece);
+                }
+                Ok(())
+            })
+            .await?;
+            Ok::<_, String>(AiReply { status, body: text, ms: started.elapsed().as_millis() as u64 })
+        }
+        .await;
+        state.done(&id);
+        res
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, id, headers, body, key, stream, timeout_ms);
+        Err("network: AI features need Windows.".into())
+    }
+}
+
+// ---------------------------------------------------------------- Model manager
+
+fn models_dir() -> PathBuf {
+    let d = dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("Kit").join("models");
+    let _ = std::fs::create_dir_all(&d);
+    d
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.') && !id.starts_with('.')
+}
+
+#[derive(Serialize)]
+pub struct InstalledModel {
+    id: String,
+    bytes: u64,
+    path: String,
+}
+
+fn dir_size(p: &std::path::Path) -> u64 {
+    std::fs::read_dir(p).map(|rd| rd.flatten().map(|e| match e.metadata() { Ok(m) if m.is_dir() => dir_size(&e.path()), Ok(m) => m.len(), _ => 0 }).sum()).unwrap_or(0)
+}
+
+/// Installed models: folders that have a `.complete` marker (written after every file was downloaded and verified).
+#[tauri::command]
+pub fn ai_models_list() -> Vec<InstalledModel> {
+    let root = models_dir();
+    let mut v: Vec<InstalledModel> = std::fs::read_dir(&root)
+        .map(|rd| rd.flatten().filter(|e| e.path().join(".complete").is_file()).map(|e| InstalledModel { id: e.file_name().to_string_lossy().to_string(), bytes: dir_size(&e.path()), path: e.path().to_string_lossy().to_string() }).collect())
+        .unwrap_or_default();
+    v.sort_by(|a, b| a.id.cmp(&b.id));
+    v
+}
+
+#[tauri::command]
+pub fn ai_models_root() -> String {
+    models_dir().to_string_lossy().to_string()
+}
+
+#[tauri::command]
+pub fn ai_model_delete(id: String) -> Result<(), String> {
+    if !valid_id(&id) {
+        return Err("Invalid model id.".into());
+    }
+    let p = models_dir().join(&id);
+    if p.exists() {
+        std::fs::remove_dir_all(&p).map_err(|e| format!("Could not delete {id}: {e}"))?;
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct ModelFile {
+    /// file name inside the model folder (no path separators)
+    name: String,
+    url: String,
+    /// lowercase hex SHA-256; when given the download is verified
+    sha256: Option<String>,
+    /// extract this .zip into the model folder after download (the archive is removed)
+    unzip: Option<bool>,
+}
+
+/// Download every file of a model into `models\<id>\`, verified and atomically renamed. Progress is emitted as
+/// `ai-dl` events (`done`/`total` bytes of the current file; `total` is 0 when the server does not say).
+#[tauri::command]
+pub async fn ai_model_download(app: AppHandle, state: State<'_, Arc<Ai>>, id: String, files: Vec<ModelFile>) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        use sha2::{Digest, Sha256};
+        use std::io::Write;
+        if !valid_id(&id) || files.is_empty() {
+            return Err("Invalid model.".into());
+        }
+        for f in &files {
+            if f.name.is_empty() || f.name.contains(['/', '\\', ':']) || f.name.starts_with('.') || !model_host_ok(&f.url) {
+                return Err(format!("Download not allowed: {}", f.url));
+            }
+        }
+        let dir = models_dir().join(&id);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let cancel = state.token(&format!("dl:{id}"));
+        let res: Result<(), String> = async {
+            for f in &files {
+                let part = dir.join(format!("{}.part", f.name));
+                let resp = send(&cancel, Request { method: "GET", url: &f.url, headers: vec![], body: None, streaming: true }, Duration::from_secs(60), "the download server").await?;
+                let status = resp.StatusCode().map_err(|e| map_err(&e, "the download server"))?.0;
+                if status != 200 {
+                    return Err(format!("network: The download server answered HTTP {status} for {}.", f.name));
+                }
+                let total = resp.Content().and_then(|c| c.Headers()).and_then(|h| h.ContentLength()).and_then(|r| r.Value()).unwrap_or(0);
+                let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+                let mut hasher = Sha256::new();
+                let mut done = 0u64;
+                let mut last = std::time::Instant::now();
+                read_body(&cancel, &resp, Duration::from_secs(60), "the download server", |b| {
+                    out.write_all(b).map_err(|e| format!("disk: {e}"))?;
+                    hasher.update(b);
+                    done += b.len() as u64;
+                    if last.elapsed() > Duration::from_millis(150) {
+                        last = std::time::Instant::now();
+                        let _ = app.emit("ai-dl", DlEvent { id: id.clone(), file: f.name.clone(), done, total });
+                    }
+                    Ok(())
+                })
+                .await?;
+                drop(out);
+                let _ = app.emit("ai-dl", DlEvent { id: id.clone(), file: f.name.clone(), done, total: total.max(done) });
+                if total > 0 && done != total {
+                    return Err(format!("network: {} is incomplete ({done} of {total} bytes).", f.name));
+                }
+                if let Some(want) = &f.sha256 {
+                    let got = hex::encode(hasher.finalize());
+                    if !got.eq_ignore_ascii_case(want) {
+                        return Err(format!("verify: {} does not match its checksum; it was discarded.", f.name));
+                    }
+                }
+                let dest = dir.join(&f.name);
+                std::fs::rename(&part, &dest).map_err(|e| e.to_string())?;
+                if f.unzip == Some(true) {
+                    let st = crate::base_command(std::path::Path::new("tar.exe")).arg("-xf").arg(&dest).arg("-C").arg(&dir).output().await.map_err(|e| format!("extract: {e}"))?;
+                    if !st.status.success() {
+                        return Err(format!("extract: {} could not be unpacked.", f.name));
+                    }
+                    let _ = std::fs::remove_file(&dest);
+                }
+            }
+            std::fs::write(dir.join(".complete"), b"ok").map_err(|e| e.to_string())
+        }
+        .await;
+        state.done(&format!("dl:{id}"));
+        if let Err(e) = res {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+        Ok(dir.to_string_lossy().to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, state, id, files);
+        Err("network: model downloads need Windows.".into())
+    }
+}
+
+#[tauri::command]
+pub fn ai_model_cancel(state: State<'_, Arc<Ai>>, id: String) {
+    ai_cancel(state, format!("dl:{id}"));
+}
+
+/// Help links the AI settings may open in the browser.
+const LINK_HOSTS: &[&str] = &["github.com", "ollama.com", "lmstudio.ai", "jan.ai", "huggingface.co", "www.deepl.com"];
+
+#[tauri::command]
+pub fn ai_open(url: String) -> Result<(), String> {
+    match split_url(&url) {
+        Some(("https", h, None)) if LINK_HOSTS.contains(&h.as_str()) => crate::native::shell_open(&url),
+        _ => Err(format!("Not an allowed link: {url}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn policy() {
+        let extra = vec!["192.168.1.5:5001".to_string(), "llm.example.com".to_string()];
+        assert!(allowed("http://127.0.0.1:5001/v1/models", &extra));
+        assert!(allowed("http://localhost:11434/v1/models", &extra));
+        assert!(allowed("http://[::1]:1234/v1/models", &extra));
+        assert!(allowed("http://192.168.1.5:5001/v1/models", &extra));
+        assert!(!allowed("http://192.168.1.5:5002/v1/models", &extra), "other port of a configured host");
+        assert!(!allowed("http://192.168.1.6:5001/v1/models", &extra));
+        assert!(allowed("https://llm.example.com/v1/chat/completions", &extra));
+        assert!(allowed("https://api.openai.com/v1/models", &extra));
+        assert!(!allowed("http://api.openai.com/v1/models", &extra), "cloud needs https");
+        assert!(!allowed("https://api.openai.com.evil.com/v1", &extra));
+        assert!(!allowed("https://evil.com@api.openai.com/v1", &extra), "userinfo");
+        assert!(!allowed("https://api.openai.com:8443/v1", &extra));
+        assert!(!allowed("file:///C:/x", &extra));
+        assert!(!allowed("https://example.org/", &extra));
+        assert!(!allowed("http://127.0.0.1.evil.com/", &extra));
+    }
+
+    #[test]
+    fn model_hosts() {
+        assert!(model_host_ok("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"));
+        assert!(model_host_ok("https://github.com/x/y/releases/download/v1/a.zip"));
+        assert!(!model_host_ok("http://huggingface.co/x"));
+        assert!(!model_host_ok("https://nothuggingface.co/x"));
+        assert!(!model_host_ok("https://evil.com/huggingface.co"));
+    }
+
+    #[test]
+    fn names() {
+        assert!(cred_target("openai").is_ok());
+        assert!(cred_target("../x").is_err());
+        assert!(valid_id("whisper-tiny"));
+        assert!(!valid_id("..\\x"));
+        assert!(!valid_id(".hidden"));
+    }
+}

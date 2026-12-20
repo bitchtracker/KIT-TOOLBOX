@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
-  import NetworkBadge from "./NetworkBadge.svelte";
+  import ToolBadges from "./ToolBadges.svelte";
   import { openTool, settings, toggleFavorite, ui } from "../lib/state.svelte";
   import { TOOLS, fuzzy, toolById } from "../lib/tools";
   import type { ToolDef } from "../lib/types";
@@ -99,7 +99,7 @@
         <div class="pal-row" class:selected={k === idx} onmousemove={() => (idx = k)}>
           <button class="pal-open" onclick={() => go(t)}>
             <Icon name={t.icon ?? t.cat} /><span class="grow cut">{t.name}</span>
-            {#if t.network !== "none"}<NetworkBadge network={t.network} note={t.networkNote} iconOnly />{/if}
+            <ToolBadges tool={t} iconOnly />
             <small>{t.cat}</small>
           </button>
           <button class="icon star" class:mark={settings.favorites.includes(t.id)}

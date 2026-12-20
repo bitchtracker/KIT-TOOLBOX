@@ -30,10 +30,11 @@ void loadEncoders(false);
 
   // Dev-only hook used by scripts/e2e.mjs to drive tools through the real backend.
   if (import.meta.env.DEV) {
-    const [{ TOOLS, toolById }, jobsMod, state, backend, pdfedit, pdf, imaging, system] = await Promise.all([
+    const [{ TOOLS, toolById }, jobsMod, state, backend, pdfedit, pdf, imaging, system, aiLib, aiTransport, aiClient, aiModels] = await Promise.all([
       import("./lib/tools"), import("./lib/jobs.svelte"), import("./lib/state.svelte"), import("./lib/backend"),
       import("./lib/tools/pdfedit"), import("./lib/tools/pdf"), import("./lib/imaging"), import("./lib/system"),
+      import("./lib/ai"), import("./lib/aitransport"), import("./lib/aiclient.svelte"), import("./lib/aimodels.svelte"),
     ]);
-    (window as any).__kit = { TOOLS, toolById, jobs: jobsMod.jobs, startJob: jobsMod.startJob, state, backend, editors: { ...pdfedit, loadPdfJs: pdf.loadPdfJs }, imaging, system };
+    (window as any).__kit = { TOOLS, toolById, jobs: jobsMod.jobs, startJob: jobsMod.startJob, state, backend, editors: { ...pdfedit, loadPdfJs: pdf.loadPdfJs }, imaging, system, ai: { lib: aiLib, transport: aiTransport, client: aiClient, models: aiModels } };
   }
 }

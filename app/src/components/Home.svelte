@@ -1,7 +1,7 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "./Icon.svelte";
-  import NetworkBadge from "./NetworkBadge.svelte";
+  import ToolBadges from "./ToolBadges.svelte";
   import { expandPaths, extOf } from "../lib/backend";
   import { nav, openTool, settings, saveSettings, toggleFavorite, ui, addFiles } from "../lib/state.svelte";
   import { TOOLS, fuzzy, toolById, toolsForExtensions } from "../lib/tools";
@@ -106,7 +106,7 @@
         <div class="tool">
           <button class="grow" onclick={() => launch(t)}>
             <Icon name={t.icon ?? t.cat} />
-            <span class="grow detail"><span class="nameline"><b>{t.name}</b><NetworkBadge network={t.network} note={t.networkNote} /></span><span class="sub" title={t.desc}>{t.desc}</span></span>
+            <span class="grow detail"><span class="nameline"><b>{t.name}</b><ToolBadges tool={t} /></span><span class="sub" title={t.desc}>{t.desc}</span></span>
           </button>
           <button class="icon star" class:mark={settings.favorites.includes(t.id)}
             aria-label={settings.favorites.includes(t.id) ? "Remove from Favorites" : "Add to Favorites"}
