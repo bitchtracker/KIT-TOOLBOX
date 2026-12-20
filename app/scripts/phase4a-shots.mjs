@@ -48,10 +48,10 @@ try {
   await sleep(400);
   await shot("06-compress-video-target-size.png");
 
-  // 7. Settings: Global hotkey recorder
-  await ev(`(() => { window.__kit.state.nav.view = "settings"; return true; })()`);
+  // 7. Keybinds page (the global hotkey recorder moved here in Phase 5B)
+  await ev(`(() => { window.__kit.state.nav.view = "keybinds"; return true; })()`);
   await sleep(500);
-  await ev(`document.querySelector("#hotkey-input")?.scrollIntoView({ block: "center" })`);
+  await ev(`document.querySelector('[data-kb="hotkey.palette"]')?.scrollIntoView({ block: "center" })`);
   await sleep(200);
   await shot("07-settings-global-hotkey.png");
 

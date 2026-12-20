@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hit, kbText } from "../lib/keys.svelte";
   import Icon from "./Icon.svelte";
   import ToolBadges from "./ToolBadges.svelte";
   import { openTool, settings, toggleFavorite, ui } from "../lib/state.svelte";
@@ -57,17 +58,18 @@
     toggleFavorite(t.id);
   }
   function key(e: KeyboardEvent) {
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); return; }
-    if (e.ctrlKey && e.key.toLowerCase() === "d") {
+    if (hit(e, "palette.close")) { e.preventDefault(); e.stopPropagation(); close(); return; }
+    if (hit(e, "palette.favorite")) {
       e.preventDefault();
       if (list[idx]) toggle(list[idx]);
       return;
     }
     if (!list.length) return;
-    if (e.key === "Enter") go(list[Math.min(idx, list.length - 1)]);
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (hit(e, "palette.open")) go(list[Math.min(idx, list.length - 1)]);
+    const down = hit(e, "palette.next");
+    if (down || hit(e, "palette.prev")) {
       e.preventDefault();
-      idx = (idx + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length;
+      idx = (idx + (down ? 1 : -1) + list.length) % list.length;
       const el = results.querySelectorAll(".pal-row")[idx] as HTMLElement | undefined;
       el?.scrollIntoView({ block: "nearest" });
     }
@@ -78,7 +80,7 @@
   bind:this={dlg}
   onclose={close}
   oncancel={(e) => { e.preventDefault(); close(); }}
-  onkeydown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } }}
+  onkeydown={(e) => { if (hit(e, "palette.close")) { e.preventDefault(); e.stopPropagation(); close(); } }}
   onpointerdown={(e) => {
     if (e.target !== dlg) return;
     // only clicks outside the dialog box close it; its own padding is not the backdrop
@@ -113,5 +115,5 @@
     {/each}
     {#if !list.length}<p class="pad">No matches</p>{/if}
   </div>
-  <div class="hint flex">↑ ↓&ensp;Navigate&emsp;&emsp;Enter&ensp;Open&emsp;&emsp;Ctrl+D&ensp;Favorite</div>
+  <div class="hint flex">{kbText("palette.prev")} {kbText("palette.next")}&ensp;Navigate&emsp;&emsp;{kbText("palette.open")}&ensp;Open&emsp;&emsp;{kbText("palette.favorite")}&ensp;Favorite</div>
 </dialog>

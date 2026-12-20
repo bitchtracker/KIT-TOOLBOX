@@ -5,6 +5,7 @@
   import Home from "./components/Home.svelte";
   import FileTool from "./components/FileTool.svelte";
   import Settings from "./components/Settings.svelte";
+  import Keybinds from "./components/Keybinds.svelte";
   import Palette from "./components/Palette.svelte";
   import JobsDrawer from "./components/JobsDrawer.svelte";
   import ModelDialog from "./components/ModelDialog.svelte";
@@ -13,6 +14,7 @@
   import { addFiles, nav, ui } from "./lib/state.svelte";
   import { toolById } from "./lib/tools";
   import { installAutoTitles } from "./lib/tooltips";
+  import { hit } from "./lib/keys.svelte";
 
   const tool = $derived(nav.view === "tool" ? toolById(nav.toolId) : undefined);
 
@@ -54,10 +56,10 @@
   });
 
   function onKey(e: KeyboardEvent) {
-    if (e.ctrlKey && e.key.toLowerCase() === "k") {
+    if (hit(e, "app.palette")) {
       e.preventDefault();
       ui.palette = true;
-    } else if (e.key === "Escape" && !ui.palette && !ui.jobs) {
+    } else if (hit(e, "app.back") && !ui.palette && !ui.jobs) {
       const el = document.activeElement as HTMLElement | null;
       if (el?.tagName === "TEXTAREA") return;
       if (nav.view !== "home") nav.view = "home";
@@ -74,6 +76,8 @@
   <main>
     {#if nav.view === "settings"}
       <Settings />
+    {:else if nav.view === "keybinds"}
+      <Keybinds />
     {:else if tool}
       {#key tool.id}
         {#if tool.kind === "file"}

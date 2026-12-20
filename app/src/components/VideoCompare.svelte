@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hitStep } from "../lib/keys.svelte";
   // Synced before/after video comparison with a split divider, playback and frame stepping.
   let {
     before, after, fps = 30, duration = 0, stats = "", note = "", loading = false, error = "",
@@ -77,8 +78,9 @@
     if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) updateSplit(e);
   }
   function key(e: KeyboardEvent) {
-    if (e.key === "ArrowLeft") split = Math.max(0, split - (e.shiftKey ? 5 : 1));
-    else if (e.key === "ArrowRight") split = Math.min(100, split + (e.shiftKey ? 5 : 1));
+    const l = hitStep(e, "compare.left"), r = hitStep(e, "compare.right");
+    if (l) split = Math.max(0, split - (l === "big" ? 5 : 1));
+    else if (r) split = Math.min(100, split + (r === "big" ? 5 : 1));
     else return;
     e.preventDefault();
   }

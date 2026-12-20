@@ -7,66 +7,15 @@
   import { LICENSES } from "../lib/aimodels";
   import { getVersion } from "@tauri-apps/api/app";
   import { engines, runCapture, defaultOutputRoot, reveal } from "../lib/backend";
-  import { ACCENTS, applyAppearance, saveSettings, settings, toast } from "../lib/state.svelte";
+  import { ACCENTS, applyAppearance, nav, saveSettings, settings, toast } from "../lib/state.svelte";
   import { syncKeepAwake } from "../lib/jobs.svelte";
-  import { applyHotkey } from "../lib/hotkey";
   import { encoderState, loadEncoders } from "../lib/encoder.svelte";
 
   let versions = $state<Record<string, string>>({});
   let soffice = $state<string | null>(null);
   let updating = $state(false);
   let appVersion = $state("");
-  let hotkeyDraft = $state(settings.hotkey);
-  let hotkeyError = $state("");
-  let hotkeyBusy = $state(false);
 
-  const MOD_KEYS = ["Control", "Shift", "Alt", "Meta", "Super", "Win"];
-  const KEY_NAMES: Record<string, string> = {
-    " ": "Space", ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right", Escape: "Esc",
-    Backspace: "Backspace", Delete: "Delete", Insert: "Insert", Home: "Home", End: "End", PageUp: "PageUp",
-    PageDown: "PageDown", Tab: "Tab", Enter: "Enter",
-  };
-  function captureHotkey(e: KeyboardEvent) {
-    e.preventDefault();
-    if (MOD_KEYS.includes(e.key)) return;
-    const mods: string[] = [];
-    if (e.ctrlKey) mods.push("Ctrl");
-    if (e.shiftKey) mods.push("Shift");
-    if (e.altKey) mods.push("Alt");
-    if (e.metaKey) mods.push("Win");
-    if (!mods.length) return;
-    const key = KEY_NAMES[e.key] ?? (e.key.length === 1 ? e.key.toUpperCase() : e.key);
-    hotkeyDraft = [...mods, key].join("+");
-    hotkeyError = "";
-  }
-  async function saveHotkey() {
-    hotkeyBusy = true;
-    const err = await applyHotkey(settings.hotkeyEnabled, hotkeyDraft);
-    hotkeyBusy = false;
-    hotkeyError = err;
-    if (!err) {
-      settings.hotkey = hotkeyDraft;
-      saveSettings();
-      toast("Global hotkey saved");
-    }
-  }
-  async function toggleHotkey() {
-    const next = !settings.hotkeyEnabled;
-    const err = await applyHotkey(next, next ? settings.hotkey : hotkeyDraft);
-    if (err) {
-      hotkeyError = err;
-      toast(err);
-      return;
-    }
-    settings.hotkeyEnabled = next;
-    saveSettings();
-    hotkeyError = "";
-  }
-  async function resetHotkey() {
-    hotkeyDraft = "Ctrl+Shift+Space";
-    hotkeyError = "";
-    if (settings.hotkeyEnabled) await saveHotkey();
-  }
   function clearRecents() {
     settings.recent = [];
     saveSettings();
@@ -152,20 +101,11 @@
     </section>
 
     <section class="panel stack">
-      <h2>Global hotkey</h2>
+      <h2>Keyboard shortcuts</h2>
       <div class="between">
-        Open Kit and the command palette from any program
-        <button role="switch" aria-label="Global hotkey" aria-checked={settings.hotkeyEnabled} class="switch" onclick={toggleHotkey}></button>
+        <div class="grow">Every shortcut in Kit, including the global hotkey that opens the command palette from any program, can be changed on the Keybinds page.</div>
+        <button class="outline" id="settings-keybinds-link" onclick={() => (nav.view = "keybinds")}>Keyboard shortcuts → Keybinds</button>
       </div>
-      <div class="between">
-        <div class="field grow"><input id="hotkey-input" readonly value={hotkeyDraft} aria-label="Global hotkey" placeholder="Click and press a shortcut" onkeydown={captureHotkey} /></div>
-        <div class="flex">
-          <button class="outline" onclick={resetHotkey}>Default</button>
-          <button id="hotkey-apply" disabled={!settings.hotkeyEnabled || hotkeyBusy} onclick={saveHotkey}>Apply</button>
-        </div>
-      </div>
-      {#if hotkeyError}<p class="err" id="hotkey-error">{hotkeyError}</p>{/if}
-      <small>Click the box and press the shortcut to record it (default Ctrl+Shift+Space). Windows reports when another program already uses it.</small>
     </section>
 
     <section class="panel stack">

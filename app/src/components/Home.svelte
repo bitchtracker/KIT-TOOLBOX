@@ -6,6 +6,7 @@
   import { nav, openTool, settings, saveSettings, toggleFavorite, ui, addFiles } from "../lib/state.svelte";
   import { TOOLS, fuzzy, toolById, toolsForExtensions } from "../lib/tools";
   import { CATEGORIES } from "../lib/types";
+  import { kbText } from "../lib/keys.svelte";
   import type { ToolDef } from "../lib/types";
 
   let search: HTMLInputElement;
@@ -81,7 +82,7 @@
     <Icon name="search" />
     <input bind:this={search} aria-label="Search tools" placeholder="Search tools…" bind:value={nav.query}
       onkeydown={(e) => { if (e.key === "Enter" && matches.length) launch(matches[0]); }} />
-    <button onclick={() => (ui.palette = true)} title="Command palette"><kbd>Ctrl K</kbd></button>
+    <button onclick={() => (ui.palette = true)} title="Command palette"><kbd>{kbText("app.palette").replace("+", " ")}</kbd></button>
   </div>
   <div class="between heading">
     <div class="flex"><h1>{caption}</h1><small>{matches.length}</small></div>

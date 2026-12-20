@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hitStep } from "../lib/keys.svelte";
   // Live preview for Watermark Images: shows the chosen image with the watermark exactly as it will be saved
   // (same renderer as the export, see lib/watermark.ts). Drag the watermark anywhere; the position is kept as
   // resolution-independent fractions (opts.fx / opts.fy), so every image in the batch gets the same relative spot.
@@ -129,8 +130,12 @@
   }
   function nudge(e: KeyboardEvent) {
     if (!img || !box.w) return;
-    const d = (e.shiftKey ? 10 : 1) * Math.max(1, Math.round(img.naturalWidth / 400));
-    const k = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] }[e.key];
+    const dirs: [string, number, number][] = [["watermark.left", -1, 0], ["watermark.right", 1, 0], ["watermark.up", 0, -1], ["watermark.down", 0, 1]];
+    let k: number[] | undefined;
+    for (const [id, dx, dy] of dirs) {
+      const m = hitStep(e, id);
+      if (m) { const d = (m === "big" ? 10 : 1) * Math.max(1, Math.round(img.naturalWidth / 400)); k = [dx * d, dy * d]; break; }
+    }
     if (!k) return;
     e.preventDefault();
     setPos(box.x + k[0], box.y + k[1]);

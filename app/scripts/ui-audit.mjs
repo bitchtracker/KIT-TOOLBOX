@@ -167,7 +167,7 @@ const MEASURE = String.raw`((rootSel) => {
   const parents = new Set();
   for (const el of ROOT.querySelectorAll(ctl)) if (el.parentElement) parents.add(el.parentElement);
   for (const p of parents) {
-    const kids = [...p.children].filter((c) => c.matches(ctl) && vis(c) && getComputedStyle(c).position !== "absolute" && c.getBoundingClientRect().height <= 48 && !c.classList.contains("win") && !c.parentElement.classList.contains("field"));
+    const kids = [...p.children].filter((c) => c.matches(ctl) && vis(c) && getComputedStyle(c).position !== "absolute" && c.getBoundingClientRect().height <= 48 && !c.classList.contains("win") && c.getAttribute("role") !== "switch" && !c.parentElement.classList.contains("field"));
     if (kids.length < 2) continue;
     const rects = kids.map((c) => [c, c.getBoundingClientRect()]).sort((a, b) => a[1].top - b[1].top);
     const rows = [];
@@ -264,6 +264,7 @@ const pages = [];
 pages.push({ id: "home-all", group: "Pages", label: "Home (All tools)", open: `(() => { const s = window.__kit.state; s.ui.palette = false; s.ui.jobs = false; s.nav.query = ""; s.nav.cat = "All"; s.nav.view = "home"; return true; })()` });
 for (const c of cats) pages.push({ id: "home-" + c.toLowerCase().replace(/\s+/g, "-"), group: "Pages", label: "Category: " + c, open: `(() => { const s = window.__kit.state; s.ui.palette = false; s.ui.jobs = false; s.nav.query = ""; s.nav.cat = ${J(c)}; s.nav.view = "home"; return true; })()` });
 pages.push({ id: "settings", group: "Pages", label: "Settings", open: `(() => { const s = window.__kit.state; s.ui.palette = false; s.ui.jobs = false; s.nav.view = "settings"; return true; })()` });
+pages.push({ id: "keybinds", group: "Pages", label: "Keybinds", open: `(() => { const s = window.__kit.state; s.ui.palette = false; s.ui.jobs = false; s.nav.view = "keybinds"; return true; })()` });
 pages.push({ id: "jobs-panel", group: "Pages", label: "Jobs panel", root: "dialog.drawer", open: `(() => { const s = window.__kit.state; s.ui.palette = false; s.nav.cat = "All"; s.nav.view = "home"; s.ui.jobs = true; return true; })()` });
 pages.push({ id: "palette", group: "Pages", label: "Command palette", root: "dialog", open: `(() => { const s = window.__kit.state; s.ui.jobs = false; s.nav.cat = "All"; s.nav.view = "home"; s.ui.palette = true; return true; })()` });
 for (const t of tools) {

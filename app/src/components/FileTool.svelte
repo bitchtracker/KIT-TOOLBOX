@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hit, kbTip } from "../lib/keys.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "./Icon.svelte";
   import ToolHeader from "./ToolHeader.svelte";
@@ -85,7 +86,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (e.ctrlKey && e.key === "Enter" && !job) start();
+    if (hit(e, "tool.start") && !job) start();
   }
 </script>
 
@@ -151,7 +152,7 @@
         <button class="outline" onclick={changeFolder}>Change</button>
       {/if}
     </div>
-    <button id="start" class="primary" title="Ctrl + Enter" disabled={!st.files.length || !!problem} onclick={start}>Start <Icon name="play" size={13} /></button>
+    <button id="start" class="primary" title={kbTip("Start", "tool.start")} disabled={!st.files.length || !!problem} onclick={start}>Start <Icon name="play" size={13} /></button>
   </footer>
 {/if}
 

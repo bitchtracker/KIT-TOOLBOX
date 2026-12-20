@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hitStep } from "../../lib/keys.svelte";
   import { onDestroy, tick } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "../Icon.svelte";
@@ -286,9 +287,9 @@
     drag = null;
   }
   function onSelKey(e: KeyboardEvent) {
-    const step = e.shiftKey ? 5 : 0.5;
-    if (e.key === "ArrowLeft") setSection(selStart - step, selLen);
-    else if (e.key === "ArrowRight") setSection(selStart + step, selLen);
+    const l = hitStep(e, "song.left"), r = hitStep(e, "song.right");
+    if (l) setSection(selStart - (l === "big" ? 5 : 0.5), selLen);
+    else if (r) setSection(selStart + (r === "big" ? 5 : 0.5), selLen);
     else return;
     e.preventDefault();
   }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hitStep } from "../lib/keys.svelte";
   // Before/after image comparison: split slider (drag the divider) or side-by-side, plus a 100% toggle.
   let {
     before, after, beforeW = 0, afterW = 0, stats = "", note = "", loading = false, error = "", transparent = false,
@@ -27,8 +28,9 @@
     if ((e.currentTarget as HTMLElement).hasPointerCapture(e.pointerId)) updateSplit(e);
   }
   function key(e: KeyboardEvent) {
-    if (e.key === "ArrowLeft") split = Math.max(0, split - (e.shiftKey ? 5 : 1));
-    else if (e.key === "ArrowRight") split = Math.min(100, split + (e.shiftKey ? 5 : 1));
+    const l = hitStep(e, "compare.left"), r = hitStep(e, "compare.right");
+    if (l) split = Math.max(0, split - (l === "big" ? 5 : 1));
+    else if (r) split = Math.min(100, split + (r === "big" ? 5 : 1));
     else return;
     e.preventDefault();
   }

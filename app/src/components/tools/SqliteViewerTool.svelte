@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hit, kbText } from "../../lib/keys.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import type { Database, SqlJsStatic, SqlValue } from "sql.js";
   import Icon from "../Icon.svelte";
@@ -169,7 +170,7 @@
     sqlMs = Math.round(performance.now() - t);
   }
   function sqlKey(e: KeyboardEvent) {
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+    if (hit(e, "sqlite.run")) {
       e.preventDefault();
       runSql();
     }
@@ -319,7 +320,7 @@
         {:else}
           <textarea id="sq-sql" class="short" bind:value={sqlText} onkeydown={sqlKey} spellcheck="false" placeholder="SELECT * FROM table WHERE …"></textarea>
           <div class="between">
-            <small>Read-only: SELECT, PRAGMA, EXPLAIN and WITH queries. Ctrl+Enter runs. Shows at most {Q.QUERY_LIMIT} rows.</small>
+            <small>Read-only: SELECT, PRAGMA, EXPLAIN and WITH queries. {kbText("sqlite.run")} runs. Shows at most {Q.QUERY_LIMIT} rows.</small>
             <button class="primary" id="sq-run" onclick={runSql}><Icon name="play" />Run</button>
           </div>
           {#if sqlError}<p class="err" id="sq-error">✗ {sqlError}</p>{/if}

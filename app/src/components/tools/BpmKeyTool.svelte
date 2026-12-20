@@ -158,6 +158,7 @@
 </script>
 
 <script lang="ts">
+  import { hit } from "../../lib/keys.svelte";
   import { ask, open } from "@tauri-apps/plugin-dialog";
   import Icon from "../Icon.svelte";
   import ToolHeader from "../ToolHeader.svelte";
@@ -279,7 +280,7 @@
     tapTimer = setTimeout(() => (tapIdle = true), TAP_RESET_MS);
   }
   function tapKey(e: KeyboardEvent) {
-    if (e.key !== " " && e.key !== "Enter" && e.key.toLowerCase() !== "t") return;
+    if (!hit(e, "bpm.tap") && !hit(e, "bpm.tapEnter") && !hit(e, "bpm.tapT")) return;
     e.preventDefault();
     if (!e.repeat) tap();
   }

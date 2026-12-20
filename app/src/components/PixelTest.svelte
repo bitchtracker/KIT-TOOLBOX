@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hit } from "../lib/keys.svelte";
   import { invoke } from "@tauri-apps/api/core";
 
   const COLORS = [
@@ -30,10 +31,10 @@
     i = (i - 1 + COLORS.length) % COLORS.length;
   }
   function onKey(e: KeyboardEvent) {
-    if (e.key === "Escape") close();
-    else if (e.key === "ArrowRight" || e.key === " " || e.key === "Enter") next();
-    else if (e.key === "ArrowLeft" || e.key === "Backspace") prev();
-    else if (e.key.toLowerCase() === "f") flash = !flash;
+    if (hit(e, "pixel.close")) close();
+    else if (hit(e, "pixel.next") || hit(e, "pixel.nextSpace") || hit(e, "pixel.nextEnter")) next();
+    else if (hit(e, "pixel.prev") || hit(e, "pixel.prevBack")) prev();
+    else if (hit(e, "pixel.flash")) flash = !flash;
   }
   $effect(() => {
     const t = setInterval(() => (flash = !flash), 700);

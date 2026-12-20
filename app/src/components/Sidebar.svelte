@@ -43,6 +43,7 @@
     </button>
   {/each}
   <div class="bottom">
+    <button id="nav-keybinds" class:on={nav.view === "keybinds"} onclick={() => (nav.view = "keybinds")}><Icon name="keyboard" />Keybinds</button>
     <button class:on={nav.view === "settings"} onclick={() => (nav.view = "settings")}><Icon name="Settings" />Settings</button>
   </div>
 </aside>

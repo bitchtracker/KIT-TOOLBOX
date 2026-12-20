@@ -3,6 +3,7 @@
   import ToolBadges from "./ToolBadges.svelte";
   import { nav, settings, toggleFavorite, toolNet } from "../lib/state.svelte";
   import { toolById } from "../lib/tools";
+  import { kbTip } from "../lib/keys.svelte";
 
   let { title }: { title?: string } = $props();
   const tool = $derived(toolById(nav.toolId));
@@ -14,7 +15,7 @@
 <svelte:window ononline={() => (online = true)} onoffline={() => (online = false)} />
 
 <div class="top flex">
-  <button class="icon" aria-label="Back" title="Back (Esc)" onclick={() => (nav.view = "home")}><Icon name="back" /></button>
+  <button class="icon" aria-label="Back" title={kbTip("Back", "app.back")} onclick={() => (nav.view = "home")}><Icon name="back" /></button>
   <h1>{title ?? tool?.name}</h1>
   {#if tool && !title}
     <ToolBadges {tool} />

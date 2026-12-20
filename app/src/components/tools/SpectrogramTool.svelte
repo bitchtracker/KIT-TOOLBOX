@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hit } from "../../lib/keys.svelte";
   import { untrack } from "svelte";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import Icon from "../Icon.svelte";
@@ -507,13 +508,12 @@
     if (phase !== "ready" || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target as HTMLElement;
     if (["INPUT", "SELECT", "TEXTAREA", "BUTTON"].includes(t.tagName)) return;
-    const k = e.key;
-    if (k === " ") togglePlay();
-    else if (k === "Escape") clearSel();
-    else if (k.toLowerCase() === "l") { o.loop = !o.loop; if (playing) void restartPlay(); }
-    else if (k === "+" || k === "=") zoomBy(0.5);
-    else if (k === "-") zoomBy(2);
-    else if (k === "Home") rewind();
+    if (hit(e, "spectro.play")) togglePlay();
+    else if (hit(e, "spectro.clear")) { if (!sel) return; clearSel(); e.stopPropagation(); } // no selection: Esc goes back to Home as usual
+    else if (hit(e, "spectro.loop")) { o.loop = !o.loop; if (playing) void restartPlay(); }
+    else if (hit(e, "spectro.zoomIn") || hit(e, "spectro.zoomInAlt")) zoomBy(0.5);
+    else if (hit(e, "spectro.zoomOut")) zoomBy(2);
+    else if (hit(e, "spectro.rewind")) rewind();
     else return;
     e.preventDefault();
   }
@@ -805,7 +805,7 @@
   const zoomText = $derived(`${view.spp >= 10 ? Math.round(view.spp) : +view.spp.toFixed(2)} samples/px`);
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window onkeydowncapture={onKey} />
 
 <ToolHeader />
 <div class="pad ttool" id="spectro-root" data-phase={phase}>

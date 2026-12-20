@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { hit, kbText } from "../lib/keys.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "./Icon.svelte";
   import { baseName, reveal, stemOf } from "../lib/backend";
@@ -351,9 +352,9 @@
     if (textAt) return;
     const el = document.activeElement as HTMLElement | null;
     if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT")) return;
-    if (e.ctrlKey && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); }
-    else if (e.ctrlKey && e.key.toLowerCase() === "y") { e.preventDefault(); doRedo(); }
-    else if ((e.key === "Delete" || e.key === "Backspace") && sel != null) { e.preventDefault(); commit(shapes.filter((_, i) => i !== sel)); sel = null; }
+    if (hit(e, "markup.undo")) { e.preventDefault(); undo(); }
+    else if (hit(e, "markup.redo")) { e.preventDefault(); doRedo(); }
+    else if ((hit(e, "markup.delete") || hit(e, "markup.deleteAlt")) && sel != null) { e.preventDefault(); commit(shapes.filter((_, i) => i !== sel)); sel = null; }
   }
 
   // Censor: colour of the selected area, or of the newest one
@@ -446,8 +447,8 @@
             <button id="mk-match-auto" disabled={shapes[matchIdx].color === shapes[matchIdx].auto} onclick={() => setMatchColor(shapes[matchIdx].auto ?? shapes[matchIdx].color, true)}>Auto</button>
           </label>
         {/if}
-        <button disabled={!past.length} onclick={undo} title="Ctrl+Z">Undo</button>
-        <button disabled={!future.length} onclick={doRedo} title="Ctrl+Y">Redo</button>
+        <button disabled={!past.length} onclick={undo} title={kbText("markup.undo")}>Undo</button>
+        <button disabled={!future.length} onclick={doRedo} title={kbText("markup.redo")}>Redo</button>
       </div>
       <div class="flex">
         {#if onback}<button onclick={onback}><Icon name="back" />Screenshot</button>{/if}

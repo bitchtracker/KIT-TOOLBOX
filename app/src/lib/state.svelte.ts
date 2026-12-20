@@ -1,6 +1,7 @@
 // Persistent user settings + UI state shared across components.
 import { defaultOutputRoot } from "./backend";
 import { migrateSettings } from "./migrate";
+import { migrateHotkey, type Overrides } from "./keybinds";
 import { aiNetState, normalizeAi, type AiSettings, type NetState } from "./ai";
 
 const KEY = "kit.settings.v1";
@@ -23,8 +24,9 @@ interface Settings {
   favorites: string[];
   recent: string[];
   toolOptions: Record<string, Record<string, any>>;
-  /** Global hotkey that opens the command palette ("Ctrl+Shift+Space"). */
-  hotkey: string;
+  /** Keyboard shortcuts the user changed (id → combo; "" = unbound). Only changes are stored: see keybinds.ts. */
+  keybinds: Overrides;
+  /** The global shortcut (keybind "hotkey.palette") is registered with Windows only while this is on. */
   hotkeyEnabled: boolean;
   /** Video encoder: "auto", "cpu", or a detected encoder id (e.g. "h264_nvenc"). */
   videoEncoder: string;
@@ -42,7 +44,7 @@ const defaults: Settings = {
   favorites: [],
   recent: [],
   toolOptions: {},
-  hotkey: "Ctrl+Shift+Space",
+  keybinds: {},
   hotkeyEnabled: true,
   videoEncoder: "auto",
   ai: normalizeAi(undefined),
@@ -51,7 +53,9 @@ const defaults: Settings = {
 function load(): Settings {
   try {
     const saved = { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? "{}") };
-    return migrateSettings({ ...saved, ai: normalizeAi(saved.ai) });
+    const keybinds = migrateHotkey(saved); // before 5B the global hotkey had its own `hotkey` setting
+    delete (saved as { hotkey?: string }).hotkey;
+    return migrateSettings({ ...saved, keybinds, ai: normalizeAi(saved.ai) });
   } catch {
     return { ...defaults };
   }
@@ -96,7 +100,7 @@ export function touchRecent(id: string) {
 }
 
 // ---- navigation ----
-export const nav = $state<{ view: "home" | "tool" | "settings"; toolId: string; cat: string; query: string }>({
+export const nav = $state<{ view: "home" | "tool" | "settings" | "keybinds"; toolId: string; cat: string; query: string }>({
   view: "home",
   toolId: "",
   cat: "All",

@@ -3,9 +3,9 @@
 Free, offline file tools for Windows. It's a clean-room rebuild of the *functionality* of
 "Toolbox for Windows": none of its code, assets or branding are used. See `../PLAN.md` for the roadmap.
 
-## Status: Phase 1, 2, 2b, the Changes round, the improvements round, Phase 3, Phase 4 (4A–4D) and Phase 5A done (159 tools) — version 0.13.0
+## Status: Phase 1, 2, 2b, the Changes round, the improvements round, Phase 3, Phase 4 (4A–4D), Phase 5A and 5B done (159 tools) — version 0.14.0
 
-Version 0.13.0 = round 13 (Phase 5A: UI audit + polish, all AI tools in the AI Tools category). Phase 5 has four parts (5A–5D, see `../PHASE5.md`); the app's version counts finished rounds: one minor version per round (see `../PLAN.md`). **Count note:** the 5A brief expected 160 tools after Phase 4; the real state after 4D is 159 (see the 4C/4D count notes), and 5A adds or removes no tool.
+Version 0.14.0 = round 14 (Phase 5B: Keybinds page and one keybinding registry); 0.13.0 = round 13 (Phase 5A: UI audit + polish, all AI tools in the AI Tools category). Phase 5 has four parts (5A–5D, see `../PHASE5.md`); the app's version counts finished rounds: one minor version per round (see `../PLAN.md`). **Count note:** the 5A brief expected 160 tools after Phase 4; the real state after 4D is 159 (see the 4C/4D count notes), and 5A adds or removes no tool.
 
 Counts as shown in the app's sidebar (159 in total). Phase 2 tools are **bold**, Phase 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Phase 3 tools are marked ◆, 4A merges are noted in place, Phase 4C tools are marked ◇, and Phase 4D tools are marked ✦ (all carry the **AI** pill).
 
@@ -44,6 +44,47 @@ Rules every tool follows:
   - **Compress to Size → Compress Video** (`compress-to-size` removed; alias `compress to size`). New **Mode** switch: **Quality** (the previous behavior) and **Target size** (10/25/50/100 MB presets, custom MB, two-pass bitrate, automatic resolution cap and audio choice from Compress to Size).
   - `src/lib/migrate.ts` remaps favorites, recents and saved `toolOptions` from the old tool IDs on load (`kit.settings.v1`), including Compress to Size options → Compress Video `mode: "size"`.
 - **Tests:** `scripts/unit/search.test.ts` covers aliases, typos, ranking and migration; `scripts/unit/system.test.ts` unchanged; Rust tests now 11 (hotkey accelerator parsing). CDP checks run against `tauri dev` (see below); release smoke checks 141 tools, counts (Video 28, Images 20), Screenshot and the merged tools.
+
+## Phase 5B: Keybinds page (round 14, version 0.14.0)
+**Tools:** no count change (159); Keybinds is an app page (sidebar button directly above Settings), not a tool.
+
+### 2.2 The registry (`src/lib/keybinds.ts`)
+Every shortcut is declared once: id, scope (Global / App / Tools & editors), group, default combo, description, `editable`, optional `lockedReason`, `shiftBig` (Shift = bigger step). Handlers call `hit(e, id)` / `hitStep(e, id)` (reactive wrappers in `keys.svelte.ts`, reading `settings.keybinds`), tooltips and hints call `kbTip(label, id)` / `kbText(id)`, so an edit applies at once, everywhere. Pure logic (combo parsing/normalising, display, matching, conflicts, blocked/warned combos, overrides, search) is unit-tested in `scripts/unit/keybinds.test.ts` (63 checks).
+- **Combos** are `Ctrl+Alt+Shift+Win+Key` strings (the same strings the Rust side registers for the global hotkey). Letters are the *labelled* key (`KeyboardEvent.key`): Ctrl+Z is the key with Z printed on it, so on a German QWERTZ keyboard (physical Y position) it just works; AltGr (reported as Ctrl+Alt on German layouts) counts as no modifier. `+ - =` are named Plus / Minus / Equal so they can't clash with the separator. Display follows the user's language (`navigator.language`): "Strg+Entf", "Umschalt", "Leertaste" on German systems.
+- **Storage:** `settings.keybinds` holds only the *changes* (id → combo; `""` = deliberately unbound after a Replace). A value equal to the default is removed; unknown ids and locked rows are dropped on load. The old `settings.hotkey` migrates into `keybinds["hotkey.palette"]` when it differs from the default (`migrateHotkey`); `hotkeyEnabled` stays a setting.
+
+**Inventory of the shortcuts that existed** (found by searching every `keydown`/`keyup` handler and the Rust `RegisterHotKey` code) and where they live now (all in the registry unless noted):
+
+| Scope | Action (default) | Was in |
+|---|---|---|
+| Global | Open Kit + palette (Ctrl+Shift+Space) | `hotkey.rs` + Settings |
+| App | Command palette (Ctrl+K), back to Home (Esc) | `App.svelte` |
+| Command palette | close (Esc), open (Enter), next/previous (Down/Up), star (Ctrl+D) | `Palette.svelte` |
+| File tools | Start (Ctrl+Enter) | `FileTool.svelte` |
+| Annotate / Screenshot / Redact Image | Undo (Ctrl+Z), Redo (Ctrl+Y), Delete + Backspace | `MarkupEditor.svelte` |
+| Watermark Images preview | nudge with the arrow keys, Shift = 10× | `WatermarkPreview.svelte` |
+| Before/after slider (images, video) | ← / → (Shift = 5 %) | `CompareImages`, `VideoCompare` |
+| Dead Pixel Test | next (→ / Space / Enter), previous (← / Backspace), flash (F), close (Esc) | `PixelTest.svelte` |
+| Spectrogram & Waveform | play (Space), clear selection (Esc), loop (L), zoom (+ / = / −), start (Home) | `SpectrogramTool.svelte` |
+| BPM & Key Finder | tap (Space / Enter / T) | `BpmKeyTool.svelte` |
+| Song Identifier | move the section (← / →, Shift = 5 s) | `SongIdTool.svelte` |
+| SQLite Viewer | run the query (Ctrl+Enter) | `SqliteViewerTool.svelte` |
+| Fixed (locked rows) | Clean Keyboard "hold Esc 2 s" unlock (Rust hook), Ctrl+C/X/V/A text editing | `system.rs`, the browser |
+
+**Not in the registry, on purpose:** Enter-to-submit and Esc-to-cancel inside single text fields (search boxes, URL fields, inline editors, Metadata Viewer's tag editor, the annotation text box), the arrow/Enter/Esc keys of the Time & Date zone picker list (a combobox convention), Ctrl/Shift-click to select pages in the PDF organizer (mouse modifiers, not keys), and the settings in `Settings → AI`. These are text-field or pointer conventions rather than app shortcuts.
+**Bug fixed on the way:** in Spectrogram & Waveform, Esc cleared the selection *and* also left the tool (both handlers ran). It now clears the selection only while one exists; without a selection Esc goes Home as everywhere else.
+
+### 2.1 / 2.3 / 2.4 The page (`src/components/Keybinds.svelte`)
+- Sidebar button **Keybinds** (keyboard icon) directly above Settings; Settings keeps a "Keyboard shortcuts → Keybinds" link, and its Global hotkey section moved to the page (the on/off switch sits in the Global row).
+- Rows: action, description, key caps, **Edit**, per-row **Reset** (only when changed), a "changed" mark; locked rows show a lock with the reason. The search box filters by action name, group, description or key (`ctrl+z`, `strg z`).
+- **Edit** → "Press the new shortcut… (Esc to cancel)"; the combination is shown live while the keys are held and saved when they are released. While recording nothing else reacts to the keys (capture-phase listeners).
+- **Conflicts:** same group, or an app-wide shortcut (Global/App) that would shadow an editor one (or the other way round): the row asks "Replace" (the other action becomes *Not set*) or Cancel. The command palette's own keys and the Dead Pixel window are separate layers. **Blocked:** Ctrl+Alt+Del, Win+L, Ctrl+Shift+Esc. **Warned, can be used:** Alt+F4, Alt+Tab, any Win+key, Ctrl+C/V/X/A, F5, Ctrl+R/W.
+- **Global hotkey:** Windows must accept the combo first (`hotkey_set`); on failure (e.g. another program owns it) the error is shown and the old binding stays. It needs a modifier and a letter, digit, F1–F12 or named key. Reset and Standard Settings re-register the default.
+- **Standard Settings:** disabled when nothing is changed; asks "Reset all N changed keybinds to the standard settings?" (Reset / Cancel); empties `keybinds`, re-registers the global hotkey, shows a toast.
+- **Tests:** `scripts/unit/keybinds.test.ts` (63) and `scripts/keybinds-test.mjs` (48, real key events through CDP): sidebar position, rows for every action, search, record → live display → save on release → use (old key stops working, no restart) → reset, Esc cancels, German QWERTZ (key labelled Z vs. physical position), conflicts with Replace/Cancel, Standard Settings confirm/cancel/reset, blocked and warned combos, the global hotkey (real `RegisterHotKey`: free combo, no-modifier refusal, a Windows-owned combo, switch off/on, reset), tooltips following an edit, locked rows ignoring stored overrides. It snapshots and restores `settings.keybinds`, `hotkeyEnabled`, `kit.settings.v1` and the real global registration.
+- `ui-audit.mjs` now includes the Keybinds page (0 findings). Screenshots: `test/shots/phase5b/`.
+- **Checks run after the last edit:** svelte-check 0 errors; all unit suites; `cargo test --lib` 47; open-all-tools 159/159; e2e 137; ui-test 21; changes-test 12; system-test 22; p2-tools-test 14; p2b-test 7; p2b-ui-test 13; reveal-test 6; bulk-metadata-test 8; phase4b-test 10; ai-test 21; ai-text-test 34; ai-translator-test 44; ai-transcribe-test 32; ai-tts-test 23; ai-ocrpdf-test (all); ai-vision-test 45; keybinds-test 48; `Kit_0.14.0_x64-setup.exe` + `release-smoke.mjs` (version 0.14.0, Keybinds page opens without console errors). Not run: song-id-test (internet), p2c-test (real capture).
+- **Not tested here:** a real physical German keyboard (the key events are synthetic QWERTZ events: `key` "z" with `code` "KeyY"); the Windows-reserved combos are refused in the UI before Windows is asked.
 
 ## Phase 5A: UI polish and AI Tools category (round 13, version 0.13.0)
 **Tools:** no count change (159). Categories: AI Tools 5 → 8, Images 22 → 20, PDF 22 → 21.
@@ -88,7 +129,7 @@ Worst tools before: Case Converter (8 tab labels spilling at 960×640), Summariz
 
 ### 1.3 AI tools moved
 Every registry entry with `ai: true` is in **AI Tools** now: Remove Background and Blur Faces (from Images) and Make PDF Searchable (from PDF) joined Transcribe, Summarize, Ask a Document, Translator and Text to Speech. No other `ai: true` tool existed outside the category. Tool ids, aliases and remembered options are unchanged (favorites, recents and saved options keep working); Text from Images (Windows OCR, not `ai`) stays in Images. Counts: Video 28, Audio 16, Images 20, PDF 21, Documents 7, Files 12, AI Tools 8, Converters 3, Developer 24, System 20. `release-smoke.mjs` expects these counts and version 0.13.0; `TOOLS.md` is regenerated (the generator now reads `src/lib/tools/ai/*.tool.ts`, which it had skipped since 4D, and the category anchors work).
-- **Tests:** unit `tooltips` (fitMiddle: extension kept, always fits, Unicode); `ai-vision-test` and `ai-ocrpdf-test` now expect the AI Tools category. Run after the last edit: svelte-check 0 errors, all unit suites, `cargo test --lib` 47, open-all-tools 159/159, e2e 137, ui-test 21, changes-test 12, system-test 22, p2-tools-test 14, p2b-test 7, p2b-ui-test 13, reveal-test 6, bulk-metadata-test 8, phase4b-test 10, ai-test 21, ai-text-test 34, ai-translator-test 44, ai-transcribe-test 32, ai-tts-test 23, ai-ocrpdf-test (all), ai-vision-test 45, then the UI audit (0 severe findings) and `npx tauri build` → `Kit_0.13.0_x64-setup.exe` (99 MiB) + `release-smoke.mjs` PASS. Not run: song-id-test (internet), p2c-test (real capture), same as before.
+- **Tests:** unit `tooltips` (fitMiddle: extension kept, always fits, Unicode); `ai-vision-test` and `ai-ocrpdf-test` now expect the AI Tools category. Run after the last edit: svelte-check 0 errors, all unit suites, `cargo test --lib` 47, open-all-tools 159/159, e2e 137, ui-test 21, changes-test 12, system-test 22, p2-tools-test 14, p2b-test 7, p2b-ui-test 13, reveal-test 6, bulk-metadata-test 8, phase4b-test 10, ai-test 21, ai-text-test 34, ai-translator-test 44, ai-transcribe-test 32, ai-tts-test 23, ai-ocrpdf-test (all), ai-vision-test 45, then the UI audit (0 severe findings) and `npx tauri build` → `Kit_0.14.0_x64-setup.exe` (99 MiB) + `release-smoke.mjs` PASS. Not run: song-id-test (internet), p2c-test (real capture), same as before.
 
 ## Phase 4D: AI tools (round 12, version 0.12.0)
 **Count note:** the brief said 152 → 160 tools; the code had 151 after 4C (see 4C's count note), so 4D goes 151 → **159**.
@@ -223,6 +264,10 @@ After round 8 the whole program was reviewed read-only — the Rust core (`lib.r
 
 **Checks after the fixes:** svelte-check 0 errors; unit tests batch-a 59, batch-b 127, batch-c 138, changes 151, metastrip 165, p2b-media 17, songid 122, system 83; `cargo test --lib` 8; open-all-tools 144/144; system-test 22; changes-test 12; bulk-metadata-test 8; song-id-test 25 (10 real Shazam recognitions); ui-test 21; p2-tools-test 14; p2b-test 7; p2b-ui-test 13; reveal-test 6; e2e 137. Installer rebuilt (`Kit_0.8.0_x64-setup.exe`) and `release-smoke.mjs` passed.
 
+## Release notes (Kit 0.14.0)
+- **New Keybinds page** (above Settings): every keyboard shortcut in Kit in one list, grouped as Global / App / Tools & editors, with a search by action or key. Click Edit and press the new shortcut; Kit warns about clashes (and offers Replace), refuses Windows-reserved combinations, and tells you if another program already owns a global hotkey. Changes apply immediately, tooltips show your shortcuts, and **Standard Settings** puts everything back after a confirmation. Clean Keyboard's "hold Esc 2 s" unlock and the text-editing shortcuts are locked on purpose. The global hotkey setting moved here from Settings.
+- Fixed: Esc in Spectrogram & Waveform cleared the selection and also left the tool.
+
 ## Release notes (Kit 0.13.0)
 - **Cleaner layout:** every button, selector and text field now has the same height; text and icons are centred in buttons; tabs wrap instead of spilling out; tool cards keep their pills in place and clamp long descriptions to two lines; long file names are shortened in the middle; any text cut with "…" shows its full text when you hover it. Fixed at 125 % / 150 % display scaling and in the 960×640 window: Regex Tester, Time & Date, Clipboard History, Ports & Processes (table and search field), Jobs panel and several option panels.
 - **AI Tools:** Remove Background, Blur Faces and Make PDF Searchable moved into the AI Tools category (8 tools). Favorites and remembered settings are unchanged.
@@ -288,6 +333,7 @@ node scripts/song-id-test.mjs           # 31 Song Identifier checks: file mode (
                                         #   429/503/403/garbage/timeout/unreachable/cancel and the exact request payload
 node scripts/phase4b-test.mjs           # 10 Phase 4B checks: encoder detection/Settings, GPU + CPU-only jobs and notes, per-tool override,
                                         #   all five live previews, video size estimate within ±15 %
+node scripts/keybinds-test.mjs         # 48 Phase 5B checks: Keybinds page with real key events (record, use, reset, conflicts, global hotkey, German layout)
 node scripts/ui-audit.mjs [--tag=after]   # Phase 5A UI audit: every page and tool at 4 viewports, report + contact sheets in test/out/ui-audit/
 node scripts/changes-shots.mjs          # review screenshots → test/shots/changes/ (no screen capture)
 node scripts/phase4a-shots.mjs          # Phase 4A review screenshots → test/shots/phase4a/
@@ -306,7 +352,7 @@ Test output goes to `test/out` (git-ignored); your real output-folder setting is
 
 ## Build the installer
 ```bash
-npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.13.0_x64-setup.exe
+npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.14.0_x64-setup.exe
 # smoke-test the release exe (no dev hooks): start it with CDP, then
 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 src-tauri/target/release/kit.exe &
 node scripts/release-smoke.mjs       # engines, a real conversion, print-to-PDF, ExifTool 13.69 read/write + Metadata Viewer UI,
