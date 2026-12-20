@@ -1,20 +1,21 @@
 # Kit: all tools
 
-Every tool in Kit, grouped by the sidebar categories. Generated from the tool registry in `app/src/lib/tools/` (version 0.9.0: 141 tools) by `app/scripts/gen-tools-md.mjs`.
+Every tool in Kit, grouped by the sidebar categories. Generated from the tool registry in `app/src/lib/tools/` (version 0.9.0: 151 tools) by `app/scripts/gen-tools-md.mjs`.
 
 **Uses Internet** = needs the internet; **Internet optional** = works offline, with online features. Everything else runs fully offline.
 
 | Category | Tools |
 |---|---|
 | [Video](#video) | 28 |
-| [Audio](#audio) | 14 |
+| [Audio](#audio) | 16 |
 | [Images](#images) | 20 |
 | [PDF](#pdf) | 21 |
 | [Documents](#documents) | 7 |
 | [Files](#files) | 12 |
-| [Developer](#developer) | 23 |
-| [System](#system) | 16 |
-| **Total** | **141** |
+| [Converters](#converters) | 3 |
+| [Developer](#developer) | 24 |
+| [System](#system) | 20 |
+| **Total** | **151** |
 
 ## Video
 
@@ -67,6 +68,8 @@ Every tool in Kit, grouped by the sidebar categories. Generated from the tool re
 | **Record Audio** | Record from your microphone to MP3, M4A, WAV or FLAC |  |
 | **Song Identifier** | Find out which song is playing in an audio file or video link (online, via Shazam) | **Uses Internet** |
 | **Tag Editor** | Edit song titles, artists, albums and cover art |  |
+| **Spectrogram & Waveform** | See an audio file's waveform and spectrogram, measure peak, RMS and loudness, export PNG |  |
+| **BPM & Key Finder** | Detect the tempo and musical key of tracks (with Camelot codes), in batches, and tag them |  |
 
 ## Images
 
@@ -148,6 +151,14 @@ Every tool in Kit, grouped by the sidebar categories. Generated from the tool re
 | **Find Duplicates** | Find identical files and free up space safely |  |
 | **Organize Folder** | Sort any messy folder (Downloads, Desktop…) by type, website or month |  |
 
+## Converters
+
+| Tool | What it does | Network |
+|---|---|---|
+| **Time & Date** | Convert time zones, plan meetings, count days and business days between dates |  |
+| **Currency Converter** | Convert currencies with ECB reference rates, calculate with prices and see rate history | Internet optional |
+| **Unit Converter** | Length, weight, temperature, data size, speed, cooking and many more units |  |
+
 ## Developer
 
 | Tool | What it does | Network |
@@ -175,6 +186,7 @@ Every tool in Kit, grouped by the sidebar categories. Generated from the tool re
 | **Color Tools** | Pick colors from the screen, convert them, check contrast, build palettes and gradients |  |
 | **SQLite Viewer** | Browse tables, schema and run read-only queries on SQLite database files |  |
 | **Coordinate Picker** | Click a map to get coordinates, or look up a place (online) | **Uses Internet** |
+| **Mock Data Generator** | Generate realistic fake data (names, addresses, IBANs, dates…) as CSV, JSON, SQL or Excel |  |
 
 ## System
 
@@ -196,3 +208,7 @@ Every tool in Kit, grouped by the sidebar categories. Generated from the tool re
 | **Windows Tweaks** | Reversible toggles for file extensions, hidden files, classic menu and more |  |
 | **Display Control (DDC/CI)** | Set the brightness and contrast of external monitors |  |
 | **Mouse Settings** | Pointer speed, acceleration, scroll lines and button swap |  |
+| **Ports & Processes** | See which program uses a port, with addresses, PIDs and paths, and close it |  |
+| **Hosts File Editor** | Edit the Windows hosts file safely, with validation, backups and DNS flush |  |
+| **Environment Variables** | Edit user and system environment variables and PATH, with backups and undo |  |
+| **System Info Report** | Windows, CPU, GPU, RAM, drives and displays in one report, ready for a support ticket |  |

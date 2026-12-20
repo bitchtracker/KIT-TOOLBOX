@@ -3,22 +3,23 @@
 Free, offline file tools for Windows. It's a clean-room rebuild of the *functionality* of
 "Toolbox for Windows": none of its code, assets or branding are used. See `../PLAN.md` for the roadmap.
 
-## Status: Phase 1, 2, 2b, the Changes round, the improvements round, Phase 3, Phase 4A and Phase 4B done (141 tools) — version 0.10.0
+## Status: Phase 1, 2, 2b, the Changes round, the improvements round, Phase 3, Phase 4A, Phase 4B and Phase 4C done (151 tools) — version 0.11.0
 
-Version 0.10.0 = round 10 (Phase 4B: video engine and Song Identifier link mode). Phase 4 has four parts (4A–4D); the app's version counts finished rounds: one minor version per round (see `../PLAN.md`).
+Version 0.11.0 = round 11 (Phase 4C: 10 new tools — Converters, audio analysis, System, Mock Data). Phase 4 has four parts (4A–4D); the app's version counts finished rounds: one minor version per round (see `../PLAN.md`).
 
-Counts as shown in the app's sidebar (141 in total). Phase 2 tools are **bold**, Phase 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Phase 3 tools are marked ◆, and 4A merges are noted in place.
+Counts as shown in the app's sidebar (151 in total). Phase 2 tools are **bold**, Phase 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Phase 3 tools are marked ◆, 4A merges are noted in place, and Phase 4C tools are marked ◇.
 
 | Category | Tools |
 |---|---|
 | Video (28) | Compress (Quality / Target size), Convert, Trim, Resize, Crop, Rotate, Merge, Mute, Reverse, Change Speed, Video→GIF, Extract Audio, Extract Frames, Download Video, **Media Info, Replace Audio, Burn In Subtitles, Watermark Video, Record Screen**, *Split, Stabilize, Loop, GIF→MP4, Add Text to Video, Photos to Slideshow, Subtitle Tools, YouTube Subtitles, YouTube Thumbnail* |
-| Audio (14) | Convert, Trim, Merge, Clean Up (incl. *Smart RNNoise mode*), Normalize, Change Volume, Change Speed, **Record Audio**, *Change Pitch, Reverse, Fade In/Out, Make Ringtone, Tag Editor*, ★ Song Identifier (online) |
+| Audio (16) | Convert, Trim, Merge, Clean Up (incl. *Smart RNNoise mode*), Normalize, Change Volume, Change Speed, **Record Audio**, *Change Pitch, Reverse, Fade In/Out, Make Ringtone, Tag Editor*, ★ Song Identifier (online), ◇ Spectrogram & Waveform, ◇ BPM & Key Finder |
 | Images (20) | Compress, Convert, Resize, Crop, Rotate, ★ Bulk Remove Metadata (formerly Remove Metadata), Images→GIF, Text from Images, **Watermark Images, Redact Image, Beautify Screenshot, Screenshot (capture, open image, annotate)**, *GIF Tools, Collage / Join, Split into Grid, Image Adjust, Icon & Favicon Maker, SVG→PNG, Image→SVG, Metadata Viewer & Editor* |
 | PDF (21) | Merge, Split, Compress, Rotate, Remove Pages, Add Password, Remove Password, Watermark, Page Numbers, Images→PDF, PDF→Images, Extract Text, **Organize, Crop, Sign, Fill Form, Redact**, *Repair, Optimize for Web, Remove PDF Metadata, Extract Images* |
 | Documents (7) | **Office→PDF, Convert Documents, Markdown→PDF, Web Page→PDF, Word Counter, Case Converter**, *Excel ⇄ CSV/JSON* |
 | Files (12) | Hash Files, QR Code, **Zip Files, Unzip Files, Batch Rename, Find Duplicates, Organize Folder**, *File Type Detector, Split File, Join Files, Archive Converter, Encrypt Files* |
-| Developer (23) | JSON Formatter, Base64, UUID Generator, URL Encode/Decode, **JWT Decoder, Timestamp, Compare Text, Regex Tester, Clean Links, Unicode Inspector, Lorem Ipsum, Password Generator, CSV⇄JSON, Coordinate Picker**, *Text Lines, Extractor, Number Base, Cron Explainer, Subnet Calculator, Data Converter (JSON/YAML/XML/TOML), Code Formatter/Minifier, Color Tools (with screen eyedropper), SQLite Viewer* |
-| System (16) | ◆ Keep Awake, ◆ Presentation Mode, ◆ Clean Keyboard, ◆ Dead Pixel Test, ◆ Wi-Fi Passwords + QR, ◆ Storage Explorer, ◆ Disk Speed Test, ◆ Network Speed Test (online), ◆ Clipboard History, ◆ Startup Items, ◆ Eject All Drives, ◆ Uninstall App, ◆ Unblock Downloaded File, ◆ Windows Tweaks, ◆ Display Control (DDC/CI), ◆ Mouse Settings |
+| Converters (3) | ◇ Time & Date, ◇ Currency Converter (Internet optional), ◇ Unit Converter |
+| Developer (24) | JSON Formatter, Base64, UUID Generator, URL Encode/Decode, **JWT Decoder, Timestamp, Compare Text, Regex Tester, Clean Links, Unicode Inspector, Lorem Ipsum, Password Generator, CSV⇄JSON, Coordinate Picker**, *Text Lines, Extractor, Number Base, Cron Explainer, Subnet Calculator, Data Converter (JSON/YAML/XML/TOML), Code Formatter/Minifier, Color Tools (with screen eyedropper), SQLite Viewer*, ◇ Mock Data Generator |
+| System (20) | ◆ Keep Awake, ◆ Presentation Mode, ◆ Clean Keyboard, ◆ Dead Pixel Test, ◆ Wi-Fi Passwords + QR, ◆ Storage Explorer, ◆ Disk Speed Test, ◆ Network Speed Test (online), ◆ Clipboard History, ◆ Startup Items, ◆ Eject All Drives, ◆ Uninstall App, ◆ Unblock Downloaded File, ◆ Windows Tweaks, ◆ Display Control (DDC/CI), ◆ Mouse Settings, ◇ Ports & Processes, ◇ Hosts File Editor, ◇ Environment Variables, ◇ System Info Report |
 
 Rules every tool follows:
 - **Originals are never modified** unless you switch on an explicit overwrite option (Metadata Viewer & Editor, Bulk Remove Metadata; both keep ExifTool's `NAME.ext_original` backup). Results go to `Downloads\Kit\YYYY-MM-DD\`, and existing files are never overwritten (`name (2).ext`).
@@ -42,6 +43,14 @@ Rules every tool follows:
   - **Compress to Size → Compress Video** (`compress-to-size` removed; alias `compress to size`). New **Mode** switch: **Quality** (the previous behavior) and **Target size** (10/25/50/100 MB presets, custom MB, two-pass bitrate, automatic resolution cap and audio choice from Compress to Size).
   - `src/lib/migrate.ts` remaps favorites, recents and saved `toolOptions` from the old tool IDs on load (`kit.settings.v1`), including Compress to Size options → Compress Video `mode: "size"`.
 - **Tests:** `scripts/unit/search.test.ts` covers aliases, typos, ranking and migration; `scripts/unit/system.test.ts` unchanged; Rust tests now 11 (hotkey accelerator parsing). CDP checks run against `tauri dev` (see below); release smoke checks 141 tools, counts (Video 28, Images 20), Screenshot and the merged tools.
+
+## Phase 4C: New tools (round 11, version 0.11.0)
+- **Converters (new category):** Time & Date (convert, world clock, meeting planner, calculate incl. business days and bundled holidays, info), Currency Converter (ECB daily + history rates, disk cache with date, works offline, "Internet optional"), Unit Converter (17 categories, natural input, KB vs KiB).
+- **Audio:** Spectrogram & Waveform (peaks/tiles computed in the background, PNG + stats export) and BPM & Key Finder (Kit's own onset/autocorrelation tempo and chroma/Krumhansl–Kessler key detection, Camelot, batch CSV, write to tags, tap tempo). aubio (GPL) and Essentia (AGPL) were checked and not used; this is listed in Settings → Licenses and data sources.
+- **System:** Ports & Processes (`GetExtendedTcpTable`/`UdpTable`, graceful close then terminate, critical-process guard), Hosts File Editor (validation, backup on every save with the last 10 kept, restore, DNS flush), Environment Variables (User/System, PATH list editor, snapshot before each save, restore, JSON export/import, `WM_SETTINGCHANGE`), System Info Report (WMI/Win32, privacy toggle on by default, Markdown/TXT/JSON/HTML exports). Rust: `ports.rs`, `hostsfile.rs`, `envvars.rs`, `sysinfo.rs`, `currency.rs`, `audioviz.rs`; none of them needs admin at launch.
+- **Developer:** Mock Data Generator (seeded, locale-aware, CSV/JSON/JSONL/SQL/Excel, streamed to disk).
+- **Count note:** the brief says 11 tools / 152, but its tables list 10 (3+2+4+1), so the registry has **151**.
+- **Tests:** unit suites units 3047, timedate 1131, currency 153, bpmkey 70, spectro 97, mockdata 300, hosts 62, envvars 30, ports 29, sysinfo 108; `cargo test --lib` 44.
 
 ## Phase 4B: Video engine and Song Identifier links (round 10, version 0.10.0)
 - **GPU encoding (NVENC / QSV / AMF).** `src-tauri/src/encoders.rs` runs a 256×256 test encode for all 9 candidates (h264/hevc/av1 × nvenc/qsv/amf), caches the working list in `%APPDATA%\Kit\encoders.json`, and re-tests when the display-adapter driver signature changes or when Settings → Video → **Re-detect** is pressed. Settings → Video → **Encoder** offers Auto (default), CPU only and each detected encoder; every video re-encode tool (Compress, Convert, Trim, Split, Resize, Crop, Rotate, Merge, Reverse, Change Speed, Burn In Subtitles, Watermark Video, Stabilize, Loop, GIF to MP4, Add Text, Photos to Slideshow) has a per-tool **Encoder** dropdown (hidden on CPU-only machines), and jobs show `Encoder: …` in the job view. `src/lib/encodermap.ts` maps Kit's CRF-style quality to each family (`-crf`, `-cq`, `-global_quality`, `-qp_i/-qp_p`) and builds bitrate-VBR args for Target size; single-input GPU encodes add `-hwaccel auto`. A failed GPU encode retries the same command on CPU (without hardware decoding) and adds a note. GPU Target-size encodes verify the final size, retry once at an adjusted bitrate, and fall back to the CPU two-pass path when still more than 5 % off. Tested on this PC: NVIDIA NVENC H.264/H.265/AV1 (RTX 4070 SUPER) and AMD AMF H.264/H.265 (Radeon integrated graphics); QSV has no Intel adapter here, so its mapping is unit-tested only and not run on Intel hardware (AV1 AMF is also unsupported on this driver). CPU-only machines produce exactly the old commands. Record Screen uses the setting and shows `Encoding with …`; `p2c-test.mjs` was not run, so real screen-recording GPU use is unexercised. Compress Video's Quality option says "For the smallest file, use CPU."
@@ -147,6 +156,9 @@ After round 8 the whole program was reviewed read-only — the Rust core (`lib.r
 
 **Checks after the fixes:** svelte-check 0 errors; unit tests batch-a 59, batch-b 127, batch-c 138, changes 151, metastrip 165, p2b-media 17, songid 122, system 83; `cargo test --lib` 8; open-all-tools 144/144; system-test 22; changes-test 12; bulk-metadata-test 8; song-id-test 25 (10 real Shazam recognitions); ui-test 21; p2-tools-test 14; p2b-test 7; p2b-ui-test 13; reveal-test 6; e2e 137. Installer rebuilt (`Kit_0.8.0_x64-setup.exe`) and `release-smoke.mjs` passed.
 
+## Release notes (Kit 0.11.0)
+- **10 new tools:** Time & Date, Currency Converter, Unit Converter (new Converters category); Spectrogram & Waveform, BPM & Key Finder; Ports & Processes, Hosts File Editor, Environment Variables, System Info Report; Mock Data Generator. Hosts and Environment Variables back up on every save and can restore; nothing asks for administrator rights at launch.
+
 ## Release notes (Kit 0.10.0)
 - **GPU encoding:** hardware H.264/H.265/AV1 encoding through NVENC, QSV or AMF is detected with real test encodes (cached, re-tested on driver changes), configurable in Settings → Video and overridable per video tool; jobs show the encoder in use, GPU failures automatically retry on CPU, and Target-size mode checks the size and falls back to CPU two-pass when needed. CPU-only PCs behave exactly as before.
 - **Before/after previews:** Compress Video (5 s sample, estimated size ±15 % or predicted target-size quality), Compress Images and Image Adjust (exact output size and % saved, split/side-by-side/100 %), Compress PDF (page before/after + estimated total), Stabilize Video (cached sample analysis, synced playback). All run in the background and cancel when settings change.
@@ -218,11 +230,11 @@ Test output goes to `test/out` (git-ignored); your real output-folder setting is
 
 ## Build the installer
 ```bash
-npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.10.0_x64-setup.exe (≈93 MiB)
+npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.11.0_x64-setup.exe (≈93 MiB)
 # smoke-test the release exe (no dev hooks): start it with CDP, then
 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 src-tauri/target/release/kit.exe &
 node scripts/release-smoke.mjs       # engines, a real conversion, print-to-PDF, ExifTool 13.69 read/write + Metadata Viewer UI,
-                                     #   141 tools + sidebar counts (Video 28, Images 20, System 16), version 0.10.0 (settings + installer + app getVersion),
+                                     #   151 tools + sidebar counts (Video 28, Images 20, Converters 3, System 20), version 0.11.0 (settings + installer + app getVersion),
                                      #   Song Identifier / Bulk Remove Metadata / Screenshot / Color Tools / Compress Video / system tools open
                                      #   without console errors, bin/exiftool.exe + exiftool_files/exiftool.pl bundled; restores settings
 ```
