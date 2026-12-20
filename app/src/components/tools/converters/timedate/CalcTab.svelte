@@ -112,8 +112,27 @@
   .fld {
     display: grid;
     gap: 6px;
+    justify-items: start;
     color: var(--muted);
     font-size: var(--sm);
+  }
+  /* same look as the search field (.field): panel fill, subtle border, rounded corners, side padding */
+  .txt {
+    height: var(--ctl);
+    padding: 0 var(--m);
+    width: min(100%, 36ch);
+    color: var(--ink);
+    background: var(--panel);
+    border: 1px solid var(--edge);
+    border-radius: var(--r);
+    outline: none;
+  }
+  .txt:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .txt::placeholder {
+    color: var(--quiet);
   }
   .chips {
     flex-wrap: wrap;
