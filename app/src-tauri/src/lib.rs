@@ -24,6 +24,8 @@ mod envvars;
 mod sysinfo;
 // Phase 4D
 mod ai;
+mod tts;
+mod ocrwords;
 
 use serde::Serialize;
 use std::collections::HashMap;
@@ -641,6 +643,7 @@ pub fn run() {
             ocr_languages,
             ocr_max_dimension,
             strip_metadata,
+            ocrwords::ocr_words_image,
             optimize_png,
             hash_file,
             compress_pdf_images,
@@ -678,6 +681,9 @@ pub fn run() {
             ai::ai_model_download,
             ai::ai_model_cancel,
             ai::ai_model_delete,
+            tts::tts_win_voices,
+            tts::tts_win_synth,
+            tts::tts_cancel,
             storage::storage_scan,
             storage::storage_cancel,
             storage::dir_size,
