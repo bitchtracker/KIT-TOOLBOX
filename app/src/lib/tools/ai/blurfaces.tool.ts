@@ -6,7 +6,7 @@ const tool: ToolDef = {
   id: "blur-faces",
   name: "Blur Faces",
   desc: "Find faces in photos and videos and blur, pixelate or black them out",
-  cat: "Images",
+  cat: "AI Tools",
   icon: "shield",
   kind: "custom",
   component: BlurFacesTool,

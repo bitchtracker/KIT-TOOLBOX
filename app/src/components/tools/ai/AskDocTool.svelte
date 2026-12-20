@@ -300,7 +300,7 @@
             {#if engine === "llm" && models.length}
               <select id="ask-embed" bind:value={embedModel}><option value="">Automatic ({embedding() || "chat model"})</option>{#each models as m (m)}<option value={m}>{m}</option>{/each}</select>
             {:else}
-              <input id="ask-embed" type="text" bind:value={embedModel} placeholder={embedding() || "chat model"} />
+              <input id="ask-embed" class="ctl-input" style="width: 100%" type="text" bind:value={embedModel} placeholder={embedding() || "chat model"} />
             {/if}
           </label>
         {/if}

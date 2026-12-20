@@ -217,6 +217,20 @@ const MEASURE = String.raw`((rootSel) => {
     if (rad && ![4, 6, 10].includes(Math.round(rad)) && rad < 99) add("spacing-radius", el, { radius: rad });
   }
 
+  const hasBox = (e) => { if (!e) return false; const c = getComputedStyle(e); return parseFloat(c.borderTopWidth) > 0 || (c.backgroundColor !== "rgba(0, 0, 0, 0)" && e.tagName !== "BODY" && e.tagName !== "MAIN" && !e.classList.contains("ttool") && !e.classList.contains("pad")); };
+  // ---- 5b. table cells that stopped being table cells (a global .sub/.flex rule on a td breaks the table), unstyled inputs
+  for (const el of ROOT.querySelectorAll("td, th")) {
+    if (!vis(el) && el.getClientRects().length) continue;
+    const d = getComputedStyle(el).display;
+    if (d !== "table-cell" && d !== "none") add("table-cell-display", el, { display: d });
+  }
+  for (const el of ROOT.querySelectorAll("input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=hidden]):not([type=color]), textarea")) {
+    if (!vis(el)) continue;
+    const cs = getComputedStyle(el);
+    const bare = parseFloat(cs.borderTopWidth) === 0 && (cs.backgroundColor === "rgba(0, 0, 0, 0)" || cs.backgroundColor === "transparent");
+    if (bare && !el.closest(".field, .seg, [class*=editor], [contenteditable]") && !hasBox(el.parentElement) && !hasBox(el.parentElement?.parentElement)) add("unstyled-input", el, { w: Math.round(el.getBoundingClientRect().width), h: Math.round(el.getBoundingClientRect().height) });
+  }
+
   // ---- 6. panels shrunk below their content, sideways overflow
   const main = ROOT === document ? document.querySelector("main") : null;
   if (main) {
@@ -319,6 +333,8 @@ const TYPES = {
   "spacing-radius": "Border radius off the radius tokens",
   "page-overflow-x": "Sideways overflow",
   "panel-shrunk": "Panel clipped below its content",
+  "table-cell-display": "Table cell that is not display:table-cell (table layout broken)",
+  "unstyled-input": "Input without border or background (invisible field)",
 };
 const SEVERE = ["btn-center-x", "btn-center-y", "icon-label-y", "overflow-clip", "overflow-spill", "page-overflow-x", "panel-shrunk"];
 const counts = {}, perPage = new Map(), perType = {};

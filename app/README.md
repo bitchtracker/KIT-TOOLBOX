@@ -3,9 +3,9 @@
 Free, offline file tools for Windows. It's a clean-room rebuild of the *functionality* of
 "Toolbox for Windows": none of its code, assets or branding are used. See `../PLAN.md` for the roadmap.
 
-## Status: Phase 1, 2, 2b, the Changes round, the improvements round, Phase 3 and Phase 4 (4A, 4B, 4C, 4D) done (159 tools) — version 0.12.0
+## Status: Phase 1, 2, 2b, the Changes round, the improvements round, Phase 3, Phase 4 (4A–4D) and Phase 5A done (159 tools) — version 0.13.0
 
-Version 0.12.0 = round 12 (Phase 4D: shared AI infrastructure + 8 AI tools). Phase 4 has four parts (4A–4D); the app's version counts finished rounds: one minor version per round (see `../PLAN.md`).
+Version 0.13.0 = round 13 (Phase 5A: UI audit + polish, all AI tools in the AI Tools category). Phase 5 has four parts (5A–5D, see `../PHASE5.md`); the app's version counts finished rounds: one minor version per round (see `../PLAN.md`). **Count note:** the 5A brief expected 160 tools after Phase 4; the real state after 4D is 159 (see the 4C/4D count notes), and 5A adds or removes no tool.
 
 Counts as shown in the app's sidebar (159 in total). Phase 2 tools are **bold**, Phase 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Phase 3 tools are marked ◆, 4A merges are noted in place, Phase 4C tools are marked ◇, and Phase 4D tools are marked ✦ (all carry the **AI** pill).
 
@@ -13,11 +13,11 @@ Counts as shown in the app's sidebar (159 in total). Phase 2 tools are **bold**,
 |---|---|
 | Video (28) | Compress (Quality / Target size), Convert, Trim, Resize, Crop, Rotate, Merge, Mute, Reverse, Change Speed, Video→GIF, Extract Audio, Extract Frames, Download Video, **Media Info, Replace Audio, Burn In Subtitles, Watermark Video, Record Screen**, *Split, Stabilize, Loop, GIF→MP4, Add Text to Video, Photos to Slideshow, Subtitle Tools, YouTube Subtitles, YouTube Thumbnail* |
 | Audio (16) | Convert, Trim, Merge, Clean Up (incl. *Smart RNNoise mode*), Normalize, Change Volume, Change Speed, **Record Audio**, *Change Pitch, Reverse, Fade In/Out, Make Ringtone, Tag Editor*, ★ Song Identifier (online), ◇ Spectrogram & Waveform, ◇ BPM & Key Finder |
-| Images (22) | Compress, Convert, Resize, Crop, Rotate, ★ Bulk Remove Metadata (formerly Remove Metadata), Images→GIF, Text from Images, **Watermark Images, Redact Image, Beautify Screenshot, Screenshot (capture, open image, annotate)**, *GIF Tools, Collage / Join, Split into Grid, Image Adjust, Icon & Favicon Maker, SVG→PNG, Image→SVG, Metadata Viewer & Editor*, ✦ Remove Background, ✦ Blur Faces |
-| PDF (22) | Merge, Split, Compress, Rotate, Remove Pages, Add Password, Remove Password, Watermark, Page Numbers, Images→PDF, PDF→Images, Extract Text, **Organize, Crop, Sign, Fill Form, Redact**, *Repair, Optimize for Web, Remove PDF Metadata, Extract Images*, ✦ Make PDF Searchable |
+| Images (20) | Compress, Convert, Resize, Crop, Rotate, ★ Bulk Remove Metadata (formerly Remove Metadata), Images→GIF, Text from Images, **Watermark Images, Redact Image, Beautify Screenshot, Screenshot (capture, open image, annotate)**, *GIF Tools, Collage / Join, Split into Grid, Image Adjust, Icon & Favicon Maker, SVG→PNG, Image→SVG, Metadata Viewer & Editor* |
+| PDF (21) | Merge, Split, Compress, Rotate, Remove Pages, Add Password, Remove Password, Watermark, Page Numbers, Images→PDF, PDF→Images, Extract Text, **Organize, Crop, Sign, Fill Form, Redact**, *Repair, Optimize for Web, Remove PDF Metadata, Extract Images* |
 | Documents (7) | **Office→PDF, Convert Documents, Markdown→PDF, Web Page→PDF, Word Counter, Case Converter**, *Excel ⇄ CSV/JSON* |
 | Files (12) | Hash Files, QR Code, **Zip Files, Unzip Files, Batch Rename, Find Duplicates, Organize Folder**, *File Type Detector, Split File, Join Files, Archive Converter, Encrypt Files* |
-| AI Tools (5) | ✦ Transcribe, ✦ Summarize, ✦ Ask a Document, ✦ Translator (DeepL, Uses Internet), ✦ Text to Speech |
+| AI Tools (8) | ✦ Transcribe, ✦ Summarize, ✦ Ask a Document, ✦ Translator (DeepL, Uses Internet), ✦ Text to Speech, ✦ Remove Background, ✦ Blur Faces, ✦ Make PDF Searchable (the last three moved here in 5A; tool ids unchanged) |
 | Converters (3) | ◇ Time & Date, ◇ Currency Converter (Internet optional), ◇ Unit Converter |
 | Developer (24) | JSON Formatter, Base64, UUID Generator, URL Encode/Decode, **JWT Decoder, Timestamp, Compare Text, Regex Tester, Clean Links, Unicode Inspector, Lorem Ipsum, Password Generator, CSV⇄JSON, Coordinate Picker**, *Text Lines, Extractor, Number Base, Cron Explainer, Subnet Calculator, Data Converter (JSON/YAML/XML/TOML), Code Formatter/Minifier, Color Tools (with screen eyedropper), SQLite Viewer*, ◇ Mock Data Generator |
 | System (20) | ◆ Keep Awake, ◆ Presentation Mode, ◆ Clean Keyboard, ◆ Dead Pixel Test, ◆ Wi-Fi Passwords + QR, ◆ Storage Explorer, ◆ Disk Speed Test, ◆ Network Speed Test (online), ◆ Clipboard History, ◆ Startup Items, ◆ Eject All Drives, ◆ Uninstall App, ◆ Unblock Downloaded File, ◆ Windows Tweaks, ◆ Display Control (DDC/CI), ◆ Mouse Settings, ◇ Ports & Processes, ◇ Hosts File Editor, ◇ Environment Variables, ◇ System Info Report |
@@ -44,6 +44,51 @@ Rules every tool follows:
   - **Compress to Size → Compress Video** (`compress-to-size` removed; alias `compress to size`). New **Mode** switch: **Quality** (the previous behavior) and **Target size** (10/25/50/100 MB presets, custom MB, two-pass bitrate, automatic resolution cap and audio choice from Compress to Size).
   - `src/lib/migrate.ts` remaps favorites, recents and saved `toolOptions` from the old tool IDs on load (`kit.settings.v1`), including Compress to Size options → Compress Video `mode: "size"`.
 - **Tests:** `scripts/unit/search.test.ts` covers aliases, typos, ranking and migration; `scripts/unit/system.test.ts` unchanged; Rust tests now 11 (hotkey accelerator parsing). CDP checks run against `tauri dev` (see below); release smoke checks 141 tools, counts (Video 28, Images 20), Screenshot and the merged tools.
+
+## Phase 5A: UI polish and AI Tools category (round 13, version 0.13.0)
+**Tools:** no count change (159). Categories: AI Tools 5 → 8, Images 22 → 20, PDF 22 → 21.
+
+### 1.1 The UI audit (`scripts/ui-audit.mjs`)
+`node scripts/ui-audit.mjs [--tag=before|after] [--only=<tool-id|category|page>,…] [--no-shots] [--no-loaded]` (needs `tauri dev` on port 9333). It opens Home (All + each category), Settings, the Jobs panel, the command palette and **every tool** (plus the "file loaded" state of every tool that has a fixture), at the default window size, **960×640**, **125 %** and **150 %** scaling (CDP `Emulation.setDeviceMetricsOverride`; the physical window stays the same, so 125 %/150 % shrink the CSS viewport to 1024×640 / 853×533, like Windows does). It screenshots every state and measures the DOM:
+- text/icon centring in buttons, pills and tabs (1 px tolerance; clipped text such as line-clamped descriptions counts only where it is visible), icon vs. label alignment;
+- text clipped without ellipsis, content spilling out of its box, ellipsis without a tooltip (hover is simulated first, so the app's automatic tooltips count);
+- buttons/inputs of different height in one row, label vs. control alignment, off-token padding and radius on panels/cards;
+- panels clipped below their content, sideways overflow of the tool page, table cells that are not `display: table-cell`, input fields without border or fill.
+
+Output (git-ignored): `test/out/ui-audit/<tag>/report.md` + `report.json` (one row per finding: page, viewport, element, measured offset, screenshot), `shots/<viewport>/<page>.png` (242 pages × 4 viewports) and `sheets/<category>-<viewport>.png` contact sheets (`ui-audit-sheets.py`). Copies of both reports and before/after screenshots of the most-changed tools are in `test/shots/phase5a/`.
+
+**Findings, before the fixes** (distinct viewport × element pairs; the first version of the audit also flagged stacked drop zones, line-clamped text, top-aligned cards and borderless table inputs, which were false positives and are now handled in the script):
+
+| Issue | Before | After |
+|---|---:|---:|
+| Text/icon not centred in a button (`btn-center-x/y`, `icon-label-y`) | 18 | 0 |
+| Content spilling out of its box (`overflow-spill`), text clipped without ellipsis (`overflow-clip`) | 67 | 0 |
+| Sideways overflow (`page-overflow-x`) | 5 | 0 |
+| Ellipsis without tooltip (`trunc-no-tooltip`) | 50 | 0 |
+| Buttons/inputs of different height in one row (`row-height`) | 112 | 0 |
+| Label/control, padding/radius tokens, panel clipped | 0 | 0 |
+| Table cells broken, borderless inputs (checks added after the first run) | n/a | 0 / 20 (see below) |
+
+Worst tools before: Case Converter (8 tab labels spilling at 960×640), Summarize (format tabs), Time & Date (result rows 40 px wider than the panel at 150 %), Uninstall App (47 long paths without tooltip), Bulk Remove Metadata (preset cards 12 px off-centre), Record Screen (button content 12 px off-centre), Regex Tester (pattern field collapsed to 46 px at 150 %), Clipboard History, Home cards at 150 % (name + "Internet optional" pill spilling), all tools' primary buttons (38 px next to 34 px buttons).
+
+### 1.2 Fixes (shared components and tokens first)
+- **One control height token** `--ctl: 34px` (`src/styles.css`): buttons (also `.primary`, now the same height as every other button; it keeps its accent fill and 108 px minimum width), icon buttons (square), selects, tool text/number inputs, colour input. The 30/32/36/38 px one-offs in Settings, Settings → AI, Options, Color Tools, Environment Variables are gone. `.line > button` (compact row actions in lists) stays 30 px on purpose. New `.ctl-input` class for standalone text/number inputs (same border, fill, radius and height as selects).
+- **Tool cards** (Home, categories, search): `min-height` instead of a fixed height, so equal heights per grid row; name on one line with ellipsis, **description clamped to two lines** with the full text as tooltip; pills stay in the same place (right after the name, never squeezed); star button centred; visible hover and keyboard-focus background.
+- **Tabs / segmented controls** (`.seg`): labels no longer spill; the control wraps onto a second row when its labels don't fit (shared rule, previously only in Options).
+- **Tooltips for cut text:** `installAutoTitles()` (`src/lib/tooltips.ts`, installed once in `App.svelte`) sets the full text as the tooltip of any ellipsis/line-clamped element the first time it is hovered.
+- **File names are cut in the middle** (`very-long-na…me.mp4`) in the file list of every file tool and the Tag Editor list (`midcut` action, unit-tested `fitMiddle`; the full path stays the tooltip).
+- **Drop zones:** the text wraps and is centred (it used to spill at narrow widths); in the compact "files added" row the hint line is ellipsised instead of wrapping.
+- **Options column:** `.opt` grid tracks are `minmax(0, 1fr)`, so a long file name or label can no longer widen the whole options panel past its column; preset cards (`.card`) are left-aligned (they were centred by the global button rule, 2–12 px off).
+- **Table cells:** `td.sub` / `th.sub` are `table-cell` again (the global `.sub { display: block }` broke the Ports & Processes table: the User/Services/Actions cells piled up in one column); the Ports search field was borderless and invisible, now `.ctl-input`; its Refresh button is no longer washed-out grey.
+- **Jobs panel:** a long error message in a job row is ellipsised instead of widening the drawer.
+- **Per tool:** Regex Tester (pattern field wraps onto its own row instead of collapsing), Time & Date convert rows (columns `auto-fit` instead of 600 px of fixed minimums), Clipboard History header (text wraps).
+
+**Left as it is, with reasons:** the 12 inline cell editors in Hosts File Editor (IP / hostname / comment), the 4 value fields of Number Base Converter and the 4 per-column fields of Mock Data Generator are intentionally borderless: they sit inside a bordered row/card and look like text until focused. Left-aligned content in list rows, Home cards, preset cards and the sidebar is intentional (the audit does not centre-check elements whose `justify-content`/`align-items` is `start`).
+**Not covered by the audit:** result states (it screenshots the empty and "file loaded" state of each tool, not the state after a job finished) and dialogs that need real data (model download dialog, first-run prompts). Visual problems that are not geometry (colour, wrong icon, spacing that is merely inconsistent) can't be measured; the contact sheets in `test/out/ui-audit/after/sheets/` are for that review.
+
+### 1.3 AI tools moved
+Every registry entry with `ai: true` is in **AI Tools** now: Remove Background and Blur Faces (from Images) and Make PDF Searchable (from PDF) joined Transcribe, Summarize, Ask a Document, Translator and Text to Speech. No other `ai: true` tool existed outside the category. Tool ids, aliases and remembered options are unchanged (favorites, recents and saved options keep working); Text from Images (Windows OCR, not `ai`) stays in Images. Counts: Video 28, Audio 16, Images 20, PDF 21, Documents 7, Files 12, AI Tools 8, Converters 3, Developer 24, System 20. `release-smoke.mjs` expects these counts and version 0.13.0; `TOOLS.md` is regenerated (the generator now reads `src/lib/tools/ai/*.tool.ts`, which it had skipped since 4D, and the category anchors work).
+- **Tests:** unit `tooltips` (fitMiddle: extension kept, always fits, Unicode); `ai-vision-test` and `ai-ocrpdf-test` now expect the AI Tools category. Run after the last edit: svelte-check 0 errors, all unit suites, `cargo test --lib` 47, open-all-tools 159/159, e2e 137, ui-test 21, changes-test 12, system-test 22, p2-tools-test 14, p2b-test 7, p2b-ui-test 13, reveal-test 6, bulk-metadata-test 8, phase4b-test 10, ai-test 21, ai-text-test 34, ai-translator-test 44, ai-transcribe-test 32, ai-tts-test 23, ai-ocrpdf-test (all), ai-vision-test 45, then the UI audit (0 severe findings) and `npx tauri build` → `Kit_0.13.0_x64-setup.exe` (99 MiB) + `release-smoke.mjs` PASS. Not run: song-id-test (internet), p2c-test (real capture), same as before.
 
 ## Phase 4D: AI tools (round 12, version 0.12.0)
 **Count note:** the brief said 152 → 160 tools; the code had 151 after 4C (see 4C's count note), so 4D goes 151 → **159**.
@@ -178,6 +223,10 @@ After round 8 the whole program was reviewed read-only — the Rust core (`lib.r
 
 **Checks after the fixes:** svelte-check 0 errors; unit tests batch-a 59, batch-b 127, batch-c 138, changes 151, metastrip 165, p2b-media 17, songid 122, system 83; `cargo test --lib` 8; open-all-tools 144/144; system-test 22; changes-test 12; bulk-metadata-test 8; song-id-test 25 (10 real Shazam recognitions); ui-test 21; p2-tools-test 14; p2b-test 7; p2b-ui-test 13; reveal-test 6; e2e 137. Installer rebuilt (`Kit_0.8.0_x64-setup.exe`) and `release-smoke.mjs` passed.
 
+## Release notes (Kit 0.13.0)
+- **Cleaner layout:** every button, selector and text field now has the same height; text and icons are centred in buttons; tabs wrap instead of spilling out; tool cards keep their pills in place and clamp long descriptions to two lines; long file names are shortened in the middle; any text cut with "…" shows its full text when you hover it. Fixed at 125 % / 150 % display scaling and in the 960×640 window: Regex Tester, Time & Date, Clipboard History, Ports & Processes (table and search field), Jobs panel and several option panels.
+- **AI Tools:** Remove Background, Blur Faces and Make PDF Searchable moved into the AI Tools category (8 tools). Favorites and remembered settings are unchanged.
+
 ## Release notes (Kit 0.12.0)
 - **AI tools (8 new):** Transcribe, Summarize, Ask a Document, Translator (DeepL), Text to Speech, Remove Background, Blur Faces, Make PDF Searchable. A new **AI Tools** category and an **AI** pill; tools that can send data away say so (**Uses Internet**) as soon as you pick a cloud engine or a server on another machine.
 - **Settings → AI:** connect a local LLM server (KoboldCpp, Ollama, LM Studio, llama.cpp, Jan) or your own cloud account; API keys are stored in Windows Credential Manager; models for speech, voices and images download on first use (with licence and size shown) and can be deleted again.
@@ -228,7 +277,7 @@ node scripts/p2c-test.mjs [name]        # 6 checks: screenshot, screen/audio rec
 node scripts/reveal-test.mjs            # 6 Show in folder / Open folder checks with awkward file names
 node scripts/e2e-p2b.mjs                # Phase 2b engine tools only (subset of e2e.mjs)
 node scripts/p2b-ui-test.mjs            # 13 Phase 2b interactive tools through the UI (YouTube checks need internet)
-node scripts/open-all-tools.mjs         # opens all 141 tools; fails on any console error (catches broken mounts)
+node scripts/open-all-tools.mjs         # opens all 159 tools; fails on any console error (catches broken mounts)
 node scripts/system-test.mjs            # 22 Phase 3 system checks (layout overflow, change → verify → restore; needs internet for the Cloudflare part)
 node scripts/changes-test.mjs           # 12 Changes-round checks: Base64/URL, Organize Folder, watermark preview, annotate/redact, ExifTool
 node scripts/bulk-metadata-test.mjs     # 8 Bulk Remove Metadata checks: presets All/Standard/AI Only on JPEG/PNG/WebP/TIFF/HEIC + corrupt file,
@@ -239,6 +288,7 @@ node scripts/song-id-test.mjs           # 31 Song Identifier checks: file mode (
                                         #   429/503/403/garbage/timeout/unreachable/cancel and the exact request payload
 node scripts/phase4b-test.mjs           # 10 Phase 4B checks: encoder detection/Settings, GPU + CPU-only jobs and notes, per-tool override,
                                         #   all five live previews, video size estimate within ±15 %
+node scripts/ui-audit.mjs [--tag=after]   # Phase 5A UI audit: every page and tool at 4 viewports, report + contact sheets in test/out/ui-audit/
 node scripts/changes-shots.mjs          # review screenshots → test/shots/changes/ (no screen capture)
 node scripts/phase4a-shots.mjs          # Phase 4A review screenshots → test/shots/phase4a/
 node scripts/phase4b-shots.mjs          # Phase 4B review screenshots → test/shots/phase4b/
@@ -256,7 +306,7 @@ Test output goes to `test/out` (git-ignored); your real output-folder setting is
 
 ## Build the installer
 ```bash
-npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.12.0_x64-setup.exe
+npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.13.0_x64-setup.exe
 # smoke-test the release exe (no dev hooks): start it with CDP, then
 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 src-tauri/target/release/kit.exe &
 node scripts/release-smoke.mjs       # engines, a real conversion, print-to-PDF, ExifTool 13.69 read/write + Metadata Viewer UI,

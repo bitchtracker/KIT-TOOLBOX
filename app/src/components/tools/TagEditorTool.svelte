@@ -11,6 +11,7 @@
   import { tagWriteArgs } from "../../lib/tagwrite";
   import { onDrop } from "../../lib/toolkit";
   import type { InFile, ToolDef } from "../../lib/types";
+  import { midcut } from "../../lib/tooltips";
 
   let { tool }: { tool: ToolDef } = $props();
   const st = toolState(tool);
@@ -162,7 +163,7 @@
               <li>
                 <label>
                   <input type="checkbox" bind:checked={sel[it.file.path]} onchange={() => sel[it.file.path] && showCover(it)} />
-                  <span class="grow cut" title={it.file.path}>{it.file.name}</span>
+                  <span class="grow cut" title={it.file.path} use:midcut={it.file.name}></span>
                   <small>{it.tags.artist ?? ""}{it.tags.title ? ` – ${it.tags.title}` : ""}</small>
                   <small>{fmtBytes(it.file.size)}</small>
                 </label>

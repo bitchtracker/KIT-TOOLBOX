@@ -266,7 +266,7 @@
     display: block;
   }
   select {
-    height: 32px;
+    height: var(--ctl);
     background: var(--base);
     color: var(--ink);
     border: 1px solid var(--edge);

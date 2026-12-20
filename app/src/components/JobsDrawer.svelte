@@ -39,7 +39,7 @@
       <button class="grow job" onclick={() => show(j)}>
         <span class="cut"><b>{j.toolName}</b>&ensp;<small>{j.files.length} file{j.files.length === 1 ? "" : "s"}</small></span>
         {#if j.status === "running"}<progress max="100" value={Math.round(j.progress * 100)}></progress>
-        {:else}<small>{j.status === "done" ? "Finished" : j.status === "failed" ? (j.error ?? "Failed") : "Cancelled"}</small>{/if}
+        {:else}<small class="sub">{j.status === "done" ? "Finished" : j.status === "failed" ? (j.error ?? "Failed") : "Cancelled"}</small>{/if}
       </button>
       {#if j.status === "running"}
         <button onclick={() => cancelJob(j.id)}>Cancel</button>
@@ -56,6 +56,8 @@
   .job {
     display: block;
     height: auto;
+    min-width: 0;
+    overflow: hidden;
     text-align: left;
     padding: 0 var(--s);
   }

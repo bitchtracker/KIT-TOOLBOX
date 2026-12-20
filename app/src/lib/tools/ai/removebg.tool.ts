@@ -6,7 +6,7 @@ const tool: ToolDef = {
   id: "remove-background",
   name: "Remove Background",
   desc: "Cut the subject out of a photo: transparent, a new colour, a blurred background or another picture",
-  cat: "Images",
+  cat: "AI Tools",
   icon: "Images",
   kind: "custom",
   component: RemoveBgTool,

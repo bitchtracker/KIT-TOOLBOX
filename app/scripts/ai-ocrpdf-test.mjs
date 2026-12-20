@@ -156,7 +156,7 @@ const mixedPath = join(FX, "mixed.pdf");
 const results = [];
 try {
   const t = await ev(`(() => { const t = window.__kit.toolById("make-pdf-searchable"); return { name: t.name, cat: t.cat, ai: t.ai, aiTask: t.aiTask, net: t.network, aliases: t.aliases }; })()`);
-  check("registered: PDF category, ai + aiTask ocrpdf, no network", t.cat === "PDF" && t.ai === true && t.aiTask === "ocrpdf" && t.net === "none" && t.aliases.includes("ai"), J(t));
+  check("registered: AI Tools category, ai + aiTask ocrpdf, no network", t.cat === "AI Tools" && t.ai === true && t.aiTask === "ocrpdf" && t.net === "none" && t.aliases.includes("ai"), J(t));
 
   // ------------------------------------------------------------ scan with skew / upside down / sideways
   const shaBefore = sha(scanPath);

@@ -59,6 +59,29 @@ function evalArray(file, expr, depth = 0) {
   return out;
 }
 
+// tools/ai/*.tool.ts: each file declares ToolDef objects (or arrays) as top-level consts.
+function aiTools() {
+  const dir = join(APP, "src", "lib", "tools", "ai");
+  const out = [];
+  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".tool.ts")).sort()) {
+    const src = fs.readFileSync(join(dir, f), "utf8");
+    const sf = ts.createSourceFile(f, src, ts.ScriptTarget.Latest, true);
+    for (const st of sf.statements) {
+      if (!ts.isVariableStatement(st)) continue;
+      for (const d of st.declarationList.declarations) {
+        const init = d.initializer;
+        if (!init) continue;
+        const arr = ts.isArrayLiteralExpression(init) ? init : ts.factory.createArrayLiteralExpression([init]);
+        for (const el of arr.elements) {
+          if (!ts.isObjectLiteralExpression(el)) continue;
+          const id = propString(el, "id"), name = propString(el, "name"), cat = propString(el, "cat");
+          if (id && name && cat) out.push({ id, name, desc: propString(el, "desc"), cat, network: propString(el, "network") ?? "none" });
+        }
+      }
+    }
+  }
+  return out;
+}
 const v = (file, name) => evalArray(file, scopes.get(file).get(name));
 const media2 = v("media2", "mediaTools2");
 const ALL = [
@@ -72,6 +95,7 @@ const ALL = [
   ...v("files", "fileTools"),
   ...v("p2b", "p2bTools"),
   ...v("index", "customTools"),
+  ...aiTools(),
 ];
 const TOOLS = ALL.map((t, i) => [t, i])
   .sort((a, b) => CATEGORIES.indexOf(a[0].cat) - CATEGORIES.indexOf(b[0].cat) || a[1] - b[1])
@@ -82,8 +106,8 @@ if (TOOLS.every((t) => !t.network)) throw new Error("no network values found");
 const esc = (s) => String(s ?? "").replace(/\|/g, "\\|");
 const counts = CATEGORIES.map((c) => [c, TOOLS.filter((t) => t.cat === c).length]);
 const marker = (n) => (n === "required" ? "**Uses Internet**" : n === "optional" ? "Internet optional" : "");
-let md = `# Kit: all tools\n\nEvery tool in Kit, grouped by the sidebar categories. Generated from the tool registry in \`app/src/lib/tools/\` (version 0.9.0: ${TOOLS.length} tools) by \`app/scripts/gen-tools-md.mjs\`.\n\n**Uses Internet** = needs the internet; **Internet optional** = works offline, with online features. Everything else runs fully offline.\n\n| Category | Tools |\n|---|---|\n`;
-for (const [c, n] of counts) md += `| [${c}](#${c.toLowerCase()}) | ${n} |\n`;
+let md = `# Kit: all tools\n\nEvery tool in Kit, grouped by the sidebar categories. Generated from the tool registry in \`app/src/lib/tools/\` (version 0.13.0: ${TOOLS.length} tools) by \`app/scripts/gen-tools-md.mjs\`.\n\n**Uses Internet** = needs the internet; **Internet optional** = works offline, with online features. Everything else runs fully offline.\n\n| Category | Tools |\n|---|---|\n`;
+for (const [c, n] of counts) md += `| [${c}](#${c.toLowerCase().replace(/ /g, "-")}) | ${n} |\n`;
 md += `| **Total** | **${TOOLS.length}** |\n`;
 for (const c of CATEGORIES) {
   const list = TOOLS.filter((t) => t.cat === c);

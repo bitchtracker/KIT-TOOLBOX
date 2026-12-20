@@ -92,9 +92,9 @@
 <div class="pad ttool">
   <section class="panel stack">
     <div class="between">
-      <div>
+      <div class="grow">
         <b>{enabled ? "Watching the clipboard" : "Clipboard history is off"}</b>
-        <div class="sub">Only while it's switched on. Everything stays on this PC in your AppData folder; nothing is uploaded.</div>
+        <div class="sub wrap">Only while it's switched on. Everything stays on this PC in your AppData folder; nothing is uploaded.</div>
       </div>
       <button role="switch" aria-label="Watch my clipboard" aria-checked={enabled} class="switch" id="clip-toggle" onclick={toggle}></button>
     </div>

@@ -260,7 +260,7 @@
         <button id="env-tab-system" class:on={tab === "system"} onclick={() => setTab("system")}>System{changes.system.length ? ` •` : ""}</button>
       </div>
       <button id="env-refresh" onclick={load} disabled={loading || busy}>{loading ? "Reading…" : "Refresh"}</button>
-      <input id="env-search" class="search" type="search" placeholder="Filter…" bind:value={query} />
+      <input id="env-search" class="search ctl-input" type="search" placeholder="Filter…" bind:value={query} />
     </div>
     <div class="flex">
       <button id="env-export" class="outline" onclick={exportAll}>Export JSON</button>
@@ -431,7 +431,7 @@
 </div>
 
 <style>
-  .env .search { height: 30px; padding: 0 8px; min-width: 0; width: 180px; }
+  .env .search { min-width: 0; width: 180px; }
   .scroll { max-height: 280px; overflow: auto; min-width: 0; }
   table.data { table-layout: fixed; }
   table.data td.name { width: 30%; word-break: break-all; }

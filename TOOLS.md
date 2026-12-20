@@ -1,6 +1,6 @@
 # Kit: all tools
 
-Every tool in Kit, grouped by the sidebar categories. Generated from the tool registry in `app/src/lib/tools/` (version 0.9.0: 151 tools) by `app/scripts/gen-tools-md.mjs`.
+Every tool in Kit, grouped by the sidebar categories. Generated from the tool registry in `app/src/lib/tools/` (version 0.13.0: 159 tools) by `app/scripts/gen-tools-md.mjs`.
 
 **Uses Internet** = needs the internet; **Internet optional** = works offline, with online features. Everything else runs fully offline.
 
@@ -12,11 +12,11 @@ Every tool in Kit, grouped by the sidebar categories. Generated from the tool re
 | [PDF](#pdf) | 21 |
 | [Documents](#documents) | 7 |
 | [Files](#files) | 12 |
-| [AI Tools](#ai tools) | 0 |
+| [AI Tools](#ai-tools) | 8 |
 | [Converters](#converters) | 3 |
 | [Developer](#developer) | 24 |
 | [System](#system) | 20 |
-| **Total** | **151** |
+| **Total** | **159** |
 
 ## Video
 
@@ -151,6 +151,19 @@ Every tool in Kit, grouped by the sidebar categories. Generated from the tool re
 | **Batch Rename** | Rename many files at once with find/replace, numbering and case |  |
 | **Find Duplicates** | Find identical files and free up space safely |  |
 | **Organize Folder** | Sort any messy folder (Downloads, Desktop…) by type, website or month |  |
+
+## AI Tools
+
+| Tool | What it does | Network |
+|---|---|---|
+| **Ask a Document** | Chat with your PDF, Word and text files; answers cite the page they come from | Internet optional |
+| **Blur Faces** | Find faces in photos and videos and blur, pixelate or black them out |  |
+| **Make PDF Searchable** | Add an invisible text layer to scanned PDFs so you can search and copy their text |  |
+| **Remove Background** | Cut the subject out of a photo: transparent, a new colour, a blurred background or another picture |  |
+| **Summarize** | Summarize a text, document or transcript with your own LLM server or cloud provider | Internet optional |
+| **Transcribe** | Turn speech in audio or video into text and subtitles, on your computer |  |
+| **Translator** | Translate text, subtitles, Markdown and documents with DeepL, keeping timings, tags and layout | **Uses Internet** |
+| **Text to Speech** | Read text, documents or subtitles aloud and save MP3, M4A or WAV | Internet optional |
 
 ## Converters
 

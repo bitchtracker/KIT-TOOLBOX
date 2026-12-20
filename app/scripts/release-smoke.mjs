@@ -163,10 +163,10 @@ const r2 = await ev(`(async () => {
   return { sidebar, allTools, opened, binDir: bin, exiftoolExe, exiftoolPl, errors, uiVersion };
 })()`);
 console.log(JSON.stringify(r2, null, 2));
-const EXPECT_VERSION = "0.12.0";
+const EXPECT_VERSION = "0.13.0";
 const installer = join(ROOT, "src-tauri", "target", "release", "bundle", "nsis", `Kit_${EXPECT_VERSION}_x64-setup.exe`);
 const openOk = Object.entries(r2.opened).every(([n, o]) => o.found && o.heading === n && o.errors.length === 0);
-const expectCats = { All: 159, Video: 28, Audio: 16, Images: 22, PDF: 22, Documents: 7, Files: 12, "AI Tools": 5, Converters: 3, Developer: 24, System: 20 };
+const expectCats = { All: 159, Video: 28, Audio: 16, Images: 20, PDF: 21, Documents: 7, Files: 12, "AI Tools": 8, Converters: 3, Developer: 24, System: 20 };
 const catsOk = Object.entries(expectCats).every(([c, n]) => r2.sidebar[c] === n);
 const versionOk = r2.uiVersion === EXPECT_VERSION && existsSync(installer);
 const ok2 = r2.allTools === 159 && catsOk && versionOk && openOk && r2.exiftoolExe > 0 && r2.exiftoolPl > 0 && r2.errors.length === 0;

@@ -71,7 +71,7 @@
       <div>Scroll lines per wheel notch <div class="sub">How far one turn of the mouse wheel scrolls</div></div>
       <div class="flex">
         <label class="inline-opts"><input type="checkbox" bind:checked={pageScroll} onchange={() => set({ scroll_lines: pageScroll ? 4294967295 : 3 })} disabled={busy || loading} /> One whole screen</label>
-        <input type="number" min="1" max="50" value={pageScroll ? 3 : m.scroll_lines} disabled={pageScroll || busy || loading} aria-label="Scroll lines" style="width: 70px"
+        <input type="number" min="1" max="50" value={pageScroll ? 3 : m.scroll_lines} disabled={pageScroll || busy || loading} aria-label="Scroll lines" class="ctl-input" style="width: 70px"
           onchange={(e) => set({ scroll_lines: Math.max(1, Math.min(50, Number((e.target as HTMLInputElement).value) || 3)) })} />
       </div>
     </div>

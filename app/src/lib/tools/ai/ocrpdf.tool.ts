@@ -85,7 +85,7 @@ const tool: ToolDef = {
   id: "make-pdf-searchable",
   name: "Make PDF Searchable",
   desc: "Add an invisible text layer to scanned PDFs so you can search and copy their text",
-  cat: "PDF",
+  cat: "AI Tools",
   icon: "search",
   kind: "file",
   accept: ["pdf"],

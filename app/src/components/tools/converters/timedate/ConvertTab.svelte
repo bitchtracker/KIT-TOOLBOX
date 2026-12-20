@@ -123,7 +123,7 @@
     flex: 1;
     min-width: 0;
     display: grid;
-    grid-template-columns: minmax(120px, 1.2fr) 110px minmax(150px, 1fr) minmax(190px, 1.3fr);
+    grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
     gap: var(--m);
     height: auto;
     padding: 10px var(--m);

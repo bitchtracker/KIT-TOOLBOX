@@ -94,22 +94,22 @@
   .opt {
     display: grid;
     gap: var(--s);
+    min-width: 0; /* a long file name or label must not widen the whole options column */
+    grid-template-columns: minmax(0, 1fr);
   }
   .stack-s {
     display: grid;
     gap: var(--s);
+    grid-template-columns: minmax(0, 1fr);
   }
   .field.small {
-    height: 36px;
+    height: var(--ctl);
     background: var(--base);
-  }
-  .seg {
-    flex-wrap: wrap;
   }
   input[type="color"] {
     flex: none;
     width: 44px !important;
-    height: 32px;
+    height: var(--ctl);
     padding: 2px;
     border: 1px solid var(--edge);
     border-radius: 6px;
@@ -120,9 +120,6 @@
     font-size: 13px;
     color: var(--muted);
   }
-  .seg button {
-    min-width: fit-content;
-  }
   .cards {
     display: grid;
     gap: var(--s);
@@ -130,6 +127,7 @@
   .card {
     display: flex;
     align-items: flex-start;
+    justify-content: flex-start;
     gap: var(--m);
     width: 100%;
     height: auto;

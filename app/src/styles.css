@@ -35,6 +35,7 @@
   --body: 14px;
   --label: 15px;
   --title: 25px;
+  --ctl: 34px; /* one control height: buttons, selects, text inputs, icon buttons */
   --row: 59px;
   --nav: 36px;
   --side: clamp(192px, 18vw, 246px);
@@ -91,8 +92,9 @@ button {
   justify-content: center;
   white-space: nowrap;
   padding: 0 var(--m);
-  height: 34px;
+  height: var(--ctl);
   border-radius: var(--r);
+  line-height: 1.2;
   transition:
     background var(--fast),
     color var(--fast);
@@ -300,19 +302,21 @@ h2 {
   font-weight: 600;
 }
 .icon {
-  width: 32px;
+  width: var(--ctl);
   padding: 0;
-  height: 32px;
+  height: var(--ctl);
   color: var(--muted);
 }
 .seg {
   padding: 3px;
   gap: 2px;
   background: var(--bar);
+  flex-wrap: wrap; /* labels that don't fit one line wrap to a second row instead of spilling out */
 }
 .seg button {
   height: 28px;
   flex: 1;
+  min-width: max-content;
   font-size: var(--sm);
   color: var(--muted);
 }
@@ -337,14 +341,16 @@ h2 {
   grid-template-columns: 1fr;
 }
 .tool {
-  height: var(--row);
+  min-height: var(--row);
   min-width: 0;
   border-bottom: 1px solid var(--line);
   gap: 0;
+  align-items: stretch;
 }
 .tool > button:first-child {
-  height: 100%;
-  padding: 0 var(--xs);
+  height: auto;
+  min-height: var(--row);
+  padding: var(--s) var(--xs);
   gap: var(--l);
   justify-content: flex-start;
   text-align: left;
@@ -354,14 +360,39 @@ h2 {
   width: 19px;
   height: 19px;
 }
+.tool > .icon {
+  align-self: center;
+}
 .tool b {
   font-size: var(--label);
   font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tool .sub {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.tool:focus-within {
+  background: var(--hover);
 }
 .sub {
   display: block;
   font-weight: 400;
   margin-top: 2px;
+}
+td.sub,
+th.sub {
+  display: table-cell;
+  margin: 0;
+}
+.sub.wrap {
+  white-space: normal;
 }
 .single .detail {
   display: grid;
@@ -391,7 +422,6 @@ h2 {
   color: var(--bar);
   font-weight: 700;
   min-width: 108px;
-  height: 38px;
 }
 .primary:hover:not(:disabled) {
   background: var(--accent);
@@ -421,6 +451,9 @@ dialog {
   min-width: 0;
 }
 .drop {
+  white-space: normal;
+  text-align: center;
+  padding: var(--m) var(--l);
   width: 100%;
   height: clamp(106px, 21vh, 196px);
   border: 1px dashed var(--edge);
@@ -436,6 +469,14 @@ dialog {
   height: 82px;
   flex-direction: row;
 }
+.drop.short {
+  white-space: nowrap;
+}
+.drop.short small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .line {
   padding: var(--m) 0;
   border-bottom: 1px solid var(--line);
@@ -448,7 +489,7 @@ dialog {
   color: var(--muted);
 }
 select {
-  height: 36px;
+  height: var(--ctl);
   padding: 0 var(--s);
   background: var(--base);
   width: 100%;
@@ -703,6 +744,8 @@ dialog.drawer::backdrop {
 .ttool > section.panel { flex: none; }
 .ttool .bar { display: flex; flex-wrap: wrap; gap: var(--s); align-items: center; justify-content: space-between; }
 .ttool .bar > .flex { flex-wrap: wrap; }
+/* a search/pattern field next to other controls wraps onto its own row instead of collapsing */
+.ttool .bar > .field.grow { flex: 1 1 240px; }
 .ttool .panes { min-height: 220px; }
 .ttool textarea.short { flex: none; height: 120px; }
 .err { color: var(--rose); font-size: 13px; }
@@ -732,11 +775,16 @@ ins.diff-add { text-decoration: none; }
 del.diff-del { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--rose) 60%, transparent); }
 .pre { white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 13px; line-height: 1.6; background: var(--rail); border-radius: var(--r); padding: var(--l); overflow: auto; }
 
+/* standalone text/number input (not inside a .field): the same size, border and fill as selects and buttons */
+.ctl-input { height: var(--ctl); padding: 0 var(--s); color: var(--ink); background: var(--base); border: 1px solid var(--edge); border-radius: var(--r); outline: none; flex: none; }
+.ctl-input:focus-visible { border-color: var(--accent); }
+.ctl-input.grow { flex: 1; }
+
 /* native form controls inside tools: match the app */
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width: 15px; height: 15px; flex: none; margin: 0; }
 .inline-opts input[type="number"], .inline-opts input[type="text"], .inline-opts select,
 .ttool select, input[type="datetime-local"] {
-  height: 30px; padding: 0 8px; color: var(--ink); background: var(--base); border: 1px solid var(--edge);
+  height: var(--ctl); padding: 0 8px; color: var(--ink); background: var(--base); border: 1px solid var(--edge);
   border-radius: 6px; font: inherit; font-size: var(--sm); color-scheme: dark;
 }
 .inline-opts input:focus-visible, .inline-opts select:focus-visible, input[type="datetime-local"]:focus-visible { outline: none; border-color: var(--accent); }

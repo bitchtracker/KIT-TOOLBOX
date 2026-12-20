@@ -88,7 +88,7 @@ try {
     const PORTRAIT = join(FIX, "portrait.jpg"), CREW = join(FIX, "crew.jpg");
     const before = [await sha(win(PORTRAIT)), await sha(win(CREW))];
     const tool = await ev(`(() => { const t = window.__kit.toolById("remove-background"); return { cat: t.cat, net: t.network, ai: t.ai, task: t.aiTask, al: t.aliases.includes("ai") }; })()`);
-    check("Registered: Images, network none, ai + aiTask removebg", tool.cat === "Images" && tool.net === "none" && tool.ai && tool.task === "removebg" && tool.al, J(tool));
+    check("Registered: AI Tools, network none, ai + aiTask removebg", tool.cat === "AI Tools" && tool.net === "none" && tool.ai && tool.task === "removebg" && tool.al, J(tool));
 
     await openTool("remove-background");
     // small model first: also exercises the CPU (WASM) path with settings.ai.gpu = cpu
@@ -189,7 +189,7 @@ try {
   if (!only || only === "faces") {
     console.log("\n# Blur Faces (photos)");
     const tool = await ev(`(() => { const t = window.__kit.toolById("blur-faces"); return { cat: t.cat, net: t.network, ai: t.ai, task: t.aiTask, al: t.aliases.includes("ai") }; })()`);
-    check("Registered: Images, network none, ai + aiTask blurfaces", tool.cat === "Images" && tool.net === "none" && tool.ai && tool.task === "blurfaces" && tool.al, J(tool));
+    check("Registered: AI Tools, network none, ai + aiTask blurfaces", tool.cat === "AI Tools" && tool.net === "none" && tool.ai && tool.task === "blurfaces" && tool.al, J(tool));
     const engines = await ev(`window.__kit.ai.lib.TASK_ENGINES.blurfaces.map((e) => e.id)`);
     check("Blur Faces offers no cloud engine", !engines.includes("cloud"), J(engines));
     const CREWP = join(FIX, "crew.png"), PORTP = join(FIX, "portrait.png");

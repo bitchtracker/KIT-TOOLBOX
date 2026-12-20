@@ -100,7 +100,7 @@
 <div class="pad ttool">
   <section class="panel stack">
     <div class="line between" style="flex-wrap: wrap; gap: var(--m)">
-      <input id="pp-search" class="grow" style="min-width: 220px" placeholder="Port, process name or PID — e.g. 3000, node, pid 1234" bind:value={query} />
+      <input id="pp-search" class="grow ctl-input" style="min-width: 220px" placeholder="Port, process name or PID — e.g. 3000, node, pid 1234" bind:value={query} />
       <button class="primary" id="pp-refresh" onclick={load} disabled={loading}>{loading ? "Reading…" : "Refresh"}</button>
     </div>
     <div class="line" style="flex-wrap: wrap; gap: var(--m)">
@@ -134,7 +134,7 @@
               <td class="pp-name" title={r.path || "Path not readable without administrator rights"}><b>{r.name || "?"}</b>{#if r.path}<div class="sub cut">{r.path}</div>{/if}</td>
               <td class="sub">{r.user || "—"}</td>
               <td class="sub pp-svc" title={r.services.join("\n")}>{r.services.length ? r.services.join(", ") : "—"}</td>
-              <td class="pp-act">
+              <td><div class="pp-act">
                 <button class="outline" data-act="copy" title="Copy row" onclick={() => copyText(rowText(r))}>Copy</button>
                 {#if r.path}<button class="outline" data-act="reveal" title="Open file location" onclick={() => reveal(r.path).catch((e) => (error = String(e)))}>Folder</button>{/if}
                 {#if isCritical(r.pid, r.name)}
@@ -142,7 +142,7 @@
                 {:else}
                   <button class="outline" data-act="kill" disabled={busyPid === r.pid} onclick={() => kill(r)}>{busyPid === r.pid ? "Ending…" : "End"}</button>
                 {/if}
-              </td>
+              </div></td>
             </tr>
           {:else}
             <tr><td colspan="9"><small>{loading ? "Reading…" : "Nothing matches."}</small></td></tr>
@@ -162,5 +162,6 @@
   .pp-name { max-width: 240px; }
   .pp-name :global(.cut) { max-width: 240px; }
   .pp-svc { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  #pp-refresh { height: var(--ctl); font-size: var(--body); color: var(--bar); }
   .pp-act { display: flex; gap: 4px; align-items: center; }
 </style>

@@ -9,6 +9,7 @@
   import { fmtBytes, fmtTime, probe, VIDEO_EXT, AUDIO_EXT } from "../lib/media";
   import { addFiles, rememberOptions, saveSettings, settings, toast, toolState } from "../lib/state.svelte";
   import type { ToolDef } from "../lib/types";
+  import { midcut } from "../lib/tooltips";
 
   let { tool }: { tool: ToolDef } = $props();
   const st = toolState(tool);
@@ -111,7 +112,7 @@
           {#each st.files as f, i (f.path)}
             <div class="line">
               <Icon name={tool.cat === "PDF" ? "PDF" : tool.cat} />
-              <span class="grow cut" title={f.path}>{f.name}</span>
+              <span class="grow cut" title={f.path} use:midcut={f.name}></span>
               <small>{fmtBytes(f.size)}</small>
               {#if durations[f.path]}<small>{durations[f.path]}</small>{/if}
               {#if tool.ordered && st.files.length > 1}

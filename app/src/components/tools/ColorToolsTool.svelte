@@ -243,7 +243,7 @@
 <style>
   .ct h2 { font-size: var(--label); font-weight: 500; color: var(--heading); margin: var(--s) 0 0; }
   .pick { flex: 1; min-width: 280px; }
-  .txt { height: 32px; padding: 0 10px; color: var(--ink); background: var(--base); border: 1px solid var(--edge); border-radius: 6px; font: 13px var(--mono); }
+  .txt { height: var(--ctl); padding: 0 10px; color: var(--ink); background: var(--base); border: 1px solid var(--edge); border-radius: 6px; font: 13px var(--mono); }
   .txt:focus-visible { outline: none; border-color: var(--accent); }
   .txt.invalid { border-color: var(--rose); }
   .pick .txt { flex: 1; max-width: 460px; }
@@ -276,13 +276,13 @@
   .row small { color: var(--muted); }
   .sw { display: flex; gap: 4px; flex-wrap: wrap; }
   .hist { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-  .chip { width: 40px; height: 32px; padding: 0; border-radius: 6px; border: 1px solid #fff2; min-width: 0; }
+  .chip { width: 40px; height: var(--ctl); padding: 0; border-radius: 6px; border: 1px solid #fff2; min-width: 0; }
   .chip.wide { width: 96px; font: 11px var(--mono); display: grid; place-items: center; }
   .chip:hover { outline: 1px solid var(--ink); outline-offset: 1px; }
   .stops { display: flex; flex-wrap: wrap; gap: var(--s); align-items: center; }
   .stop { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: var(--sm); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 4px; }
   .stop .txt { width: 150px; }
-  .stop input[type="number"], .inline-opts input[type="number"] { width: 64px; height: 30px; padding: 0 6px; color: var(--ink); background: var(--base); border: 1px solid var(--edge); border-radius: 6px; }
+  .stop input[type="number"], .inline-opts input[type="number"] { width: 64px; height: var(--ctl); padding: 0 6px; color: var(--ink); background: var(--base); border: 1px solid var(--edge); border-radius: 6px; }
   .gprev { height: 200px; flex: none; }
   .gcode { flex-wrap: wrap; gap: var(--s); }
   .gcode code { flex: 1; min-width: 260px; background: var(--rail); border-radius: var(--r); padding: 8px 10px; }

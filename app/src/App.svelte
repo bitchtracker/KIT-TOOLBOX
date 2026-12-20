@@ -12,12 +12,15 @@
   import { applyServers } from "./lib/aiclient.svelte";
   import { addFiles, nav, ui } from "./lib/state.svelte";
   import { toolById } from "./lib/tools";
+  import { installAutoTitles } from "./lib/tooltips";
 
   const tool = $derived(nav.view === "tool" ? toolById(nav.toolId) : undefined);
 
   $effect(() => {
     void applyServers();
   });
+
+  $effect(() => installAutoTitles());
 
   $effect(() => {
     const un = getCurrentWebview().onDragDropEvent(async (e) => {
