@@ -167,7 +167,9 @@
     gap: 2px;
     height: auto;
     justify-items: start;
-    padding: 8px 10px;
+    align-content: center;
+    text-align: left;
+    padding: 8px 10px 8px 16px;
     background: var(--base);
     border: 1px solid var(--line);
     font-weight: 400;
