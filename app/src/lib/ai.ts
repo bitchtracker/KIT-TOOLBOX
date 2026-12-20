@@ -209,7 +209,7 @@ export interface KeyRef {
 }
 
 export interface HttpReq {
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "DELETE";
   url: string;
   headers?: Record<string, string>;
   body?: unknown;
@@ -633,10 +633,10 @@ export interface DeeplUsage {
 }
 
 /** "Test key" for DeepL: the usage endpoint answers 200 for a valid key (403 for a wrong key or the wrong plan host). */
-export async function deeplUsage(tp: Transport, plan: "free" | "pro", signal?: AbortSignal): Promise<DeeplUsage> {
+export async function deeplUsage(tp: Transport, plan: "free" | "pro", signal?: AbortSignal, over?: { base?: string; key?: string }): Promise<DeeplUsage> {
   let r: { status: number; body: string };
   try {
-    r = await tp.request({ method: "GET", url: `${deeplBase(plan)}/v2/usage`, key: { key: keyName.deepl, header: "Authorization", prefix: "DeepL-Auth-Key " }, signal, timeoutMs: 15_000 });
+    r = await tp.request({ method: "GET", url: `${over?.base ?? deeplBase(plan)}/v2/usage`, key: { key: over?.key ?? keyName.deepl, header: "Authorization", prefix: "DeepL-Auth-Key " }, signal, timeoutMs: 15_000 });
   } catch (e) {
     throw parseBackendError(e);
   }
