@@ -115,7 +115,7 @@
           </div>
           {#each hours as i (i)}
             {@const c = grid.cells[zi][i]}
-            <button class="cell" class:work={c.work} class:ovl={grid.overlap[i]} class:pick={i === picked} class:now={i === nowIdx} onclick={() => (sel = i)}
+            <button class="cell" class:wk={c.work} class:ovl={grid.overlap[i]} class:pick={i === picked} class:now={i === nowIdx} onclick={() => (sel = i)}
               title={`${at(z, t0 + i * HOUR)}${c.work ? " · working hours" : ""}`}>
               {#if c.day}<small class="dy">{c.day}</small>{/if}<span>{hourLabel(c)}</span>
             </button>
@@ -124,7 +124,7 @@
       </div>
     </div>
     <div class="legend flex">
-      <span class="sw work"></span><small>Working hours</small>
+      <span class="sw wk"></span><small>Working hours</small>
       <span class="sw ovl"></span><small>Everyone's working</small>
       <span class="sw now"></span><small>Now</small>
     </div>
@@ -159,8 +159,17 @@
     display: flex;
     align-items: center;
     gap: var(--s);
+    white-space: nowrap;
     color: var(--muted);
     font-size: var(--sm);
+  }
+  .lab :global(select),
+  .lab :global(input) {
+    width: auto;
+    flex: none;
+  }
+  .legend small {
+    margin-right: var(--s);
   }
   .scroll {
     overflow-x: auto;
@@ -196,7 +205,7 @@
     border: 1px solid transparent;
     position: relative;
   }
-  .cell.work {
+  .cell.wk {
     background: color-mix(in srgb, var(--accent) 24%, var(--base));
     color: var(--ink);
   }
@@ -266,7 +275,7 @@
   .sw:first-child {
     margin-left: 0;
   }
-  .sw.work {
+  .sw.wk {
     background: color-mix(in srgb, var(--accent) 24%, var(--base));
   }
   .sw.ovl {

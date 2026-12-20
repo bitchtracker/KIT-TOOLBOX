@@ -94,8 +94,8 @@ fn windows_loop(app: AppHandle, rx: Receiver<Cmd>) {
                                 current = old.filter(|(m, k)| {
                                     RegisterHotKey(None, HOTKEY_ID, *m | MOD_NOREPEAT, *k).is_ok()
                                 });
-                                let code = e.code().0 as u32;
-                                Err(if code == 1409 {
+                                // e.code() is an HRESULT (0x80070581), not the raw Win32 code 1409.
+                                Err(if e.code() == windows::core::HRESULT::from_win32(1409) {
                                     "That key combination is already used by another program.".to_string()
                                 } else {
                                     format!("Windows could not register this shortcut: {}", e.message())

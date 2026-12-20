@@ -178,4 +178,8 @@
   .si th { text-align: left; font-weight: 500; color: var(--dim, inherit); opacity: 0.8; padding: 3px 12px 3px 0; width: 220px; vertical-align: top; white-space: nowrap; }
   .si td { padding: 3px 0; word-break: break-word; }
   .si-sum { margin: 0; font-weight: 600; }
+  /* Green buttons: black text, also while disabled (dimmed via the background instead of opacity, which grayed the label). */
+  .ttool :global(button.primary) { color: #000; }
+  .ttool :global(button.primary:hover:not(:disabled)) { color: #000; }
+  .ttool :global(button.primary:disabled) { opacity: 1; color: #000; background: color-mix(in srgb, var(--accent) 55%, var(--panel)); }
 </style>
