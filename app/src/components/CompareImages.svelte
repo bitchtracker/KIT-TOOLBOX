@@ -1,9 +1,11 @@
 <script lang="ts">
   // Before/after image comparison: split slider (drag the divider) or side-by-side, plus a 100% toggle.
   let {
-    before, after, beforeW = 0, afterW = 0, stats = "", note = "", loading = false, error = "",
+    before, after, beforeW = 0, afterW = 0, stats = "", note = "", loading = false, error = "", transparent = false,
   }: {
     before: string; after: string; beforeW?: number; afterW?: number; stats?: string; note?: string; loading?: boolean; error?: string;
+    /** the after picture has transparent areas: show a checkerboard behind it instead of the before picture */
+    transparent?: boolean;
   } = $props();
 
   let mode = $state<"split" | "side">("split");
@@ -49,7 +51,7 @@
       {#if mode === "split"}
         <div class="frame" bind:this={frame} style={zoom ? `width:${beforeW || "auto"}px` : ""}>
           <img src={before} alt="Before" draggable="false" />
-          <div class="after" style={`clip-path: inset(0 0 0 ${split}%)`}><img src={after} alt="After" draggable="false" /></div>
+          <div class="after" class:checker={transparent} style={`clip-path: inset(0 0 0 ${split}%)`}><img src={after} alt="After" draggable="false" /></div>
           <span class="tag left">Before</span><span class="tag right">After</span>
           <div class="divider" role="slider" tabindex="0" aria-label="Comparison divider" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(split)}
             style={`left:${split}%`} onpointerdown={down} onpointermove={move} onkeydown={key}><span></span></div>
@@ -82,6 +84,7 @@
   .viewport:not(.zoomed) .frame img { max-width: 100%; max-height: 520px; width: auto; object-fit: contain; }
   .viewport:not(.zoomed) .after img { width: 100%; height: 100%; object-fit: fill; }
   .after { position: absolute; inset: 0; }
+  .after.checker { background: repeating-conic-gradient(#2a2a2a 0 25%, #222 0 50%) 0 0 / 16px 16px; }
   .after img { display: block; width: 100%; height: 100%; }
   .side { display: flex; gap: 10px; align-items: flex-start; max-width: 100%; }
   .side .frame { flex: 1 1 0; min-width: 0; }
