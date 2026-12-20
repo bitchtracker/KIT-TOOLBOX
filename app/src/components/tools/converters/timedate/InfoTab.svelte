@@ -148,6 +148,7 @@
     height: auto;
     justify-items: start;
     align-content: center;
+    justify-content: start; /* the global button rule centres the grid track, which hid the left alignment */
     text-align: left;
     padding: 8px 10px 8px 16px;
     background: var(--base);
