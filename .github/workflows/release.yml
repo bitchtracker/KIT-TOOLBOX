@@ -1,0 +1,59 @@
+# Builds the Windows installer and attaches it to a GitHub Release when a version tag is pushed:
+#   git tag v0.19.0 && git push origin v0.19.0
+# The tag must match the version in app/src-tauri/tauri.conf.json.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag matches the app version
+        run: |
+          v=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME does not match version $v"; exit 1; }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      - name: Install unzip (used by the engine download script)
+        shell: pwsh
+        run: choco install unzip -y --no-progress
+
+      - name: Download the bundled engines (ffmpeg, qpdf, yt-dlp, 7-Zip, ExifTool)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/fetch-engines.sh
+
+      - run: npm ci
+
+      - name: Build the installer
+        run: npx tauri build
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" src-tauri/target/release/bundle/nsis/*-setup.exe \
+            --title "Kit ${GITHUB_REF_NAME#v}" --generate-notes

@@ -498,6 +498,9 @@ HTML/Markdown/web pages are printed to PDF with WebView2's own engine (`ICoreWeb
 Native Rust handles OCR (`Windows.Media.Ocr`), the Song Identifier's HTTPS requests (`Windows.Web.Http`), lossless metadata stripping, PNG optimisation (oxipng), hashing and PDF image recompression (lopdf).
 pdf-lib (watermark, page numbers, images→PDF) and pdf.js (render, text) run in the UI.
 
+## Release (GitHub)
+Pushing a tag `vX.Y.Z` that matches the version in `src-tauri/tauri.conf.json` runs `.github/workflows/release.yml`: it downloads the engines, runs `npx tauri build` on a Windows runner and attaches `Kit_X.Y.Z_x64-setup.exe` to a GitHub Release. Steps: bump the version everywhere, commit, `git tag vX.Y.Z`, `git push origin vX.Y.Z`. The installer is not code-signed, so Windows SmartScreen warns on first run.
+
 ## Develop
 ```bash
 bash scripts/fetch-engines.sh        # once: download ffmpeg/ffprobe/qpdf/yt-dlp/7-Zip/ExifTool into src-tauri/bin
