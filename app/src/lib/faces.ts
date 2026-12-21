@@ -2,9 +2,10 @@
 // for video, and the ffmpeg filter builder. Runs unchanged in Node unit tests (node scripts/unit/faces.test.ts).
 
 export interface Box { x: number; y: number; w: number; h: number }
-export interface Det extends Box { score: number }
+/** A detection; `cat` is the Auto Blur category ("face" when missing). */
+export interface Det extends Box { score: number; cat?: string }
 /** A box shown over a picture: detected (`manual: false`) or drawn by hand; `on` = will be hidden. */
-export interface StageBox { id: string; box: Box; on: boolean; manual: boolean; label: string }
+export interface StageBox { id: string; box: Box; on: boolean; manual: boolean; label: string; cat?: string }
 export type FaceMode = "blur" | "pixelate" | "black";
 
 export const YUNET_SIZE = 640;
@@ -67,9 +68,9 @@ export function decodeYunet(out: { cls: Float32Array[]; obj: Float32Array[]; bbo
  * Non-maximum suppression: the best box wins; boxes that overlap it by IoU > `thr`, or that lie mostly inside it
  * (`contain`, the usual picture of a face cut by a tile border), are dropped.
  */
-export function nms(dets: Det[], thr = 0.35, contain = 0.7): Det[] {
+export function nms<T extends Det>(dets: T[], thr = 0.35, contain = 0.7): T[] {
   const sorted = [...dets].sort((a, b) => b.score - a.score);
-  const keep: Det[] = [];
+  const keep: T[] = [];
   for (const d of sorted) {
     const dup = keep.some((k) => {
       const i = intersection(k, d);
@@ -106,7 +107,7 @@ export function tileGrid(W: number, H: number, tile: number, overlap: number): B
 
 export interface Frame { t: number; boxes: Det[] }
 export interface Key { t: number; box: Box; score: number }
-export interface Track { id: number; keys: Key[]; /** hold the first/last box this long before/after (s) */ lead: number; tail: number; manual?: boolean }
+export interface Track { id: number; keys: Key[]; /** hold the first/last box this long before/after (s) */ lead: number; tail: number; manual?: boolean; /** Auto Blur category */ cat?: string }
 
 export interface TrackOpts {
   /** minimum IoU to continue a track */
@@ -137,6 +138,7 @@ export function trackFaces(frames: Frame[], interval: number, o: Partial<TrackOp
     const open = tracks.filter((t) => t.open);
     const pairs: { t: (typeof tracks)[number]; d: number; v: number }[] = [];
     open.forEach((t) => f.boxes.forEach((_, d) => {
+      if ((t.cat ?? "face") !== (f.boxes[d].cat ?? "face")) return;
       const v = affinity(t.keys[t.keys.length - 1].box, f.boxes[d], opt.iou);
       if (v > 0) pairs.push({ t, d, v });
     }));
@@ -146,20 +148,20 @@ export function trackFaces(frames: Frame[], interval: number, o: Partial<TrackOp
       if (usedT.has(p.t) || usedD.has(p.d)) continue;
       usedT.add(p.t);
       usedD.add(p.d);
-      const { score, ...box } = f.boxes[p.d];
+      const { score, cat: _c, ...box } = f.boxes[p.d];
       p.t.keys.push({ t: f.t, box, score });
       p.t.miss = 0;
     }
     for (const t of open) if (!usedT.has(t) && ++t.miss > opt.maxGap) t.open = false;
     f.boxes.forEach((d, i) => {
       if (usedD.has(i)) return;
-      const { score, ...box } = d;
-      tracks.push({ id: tracks.length + 1, keys: [{ t: f.t, box, score }], lead: interval, tail: interval, miss: 0, open: true });
+      const { score, cat, ...box } = d;
+      tracks.push({ id: tracks.length + 1, keys: [{ t: f.t, box, score }], lead: interval, tail: interval, miss: 0, open: true, cat });
     });
   }
   return tracks
     .filter((t) => t.keys.length >= opt.minHits || t.keys.some((k) => k.score >= opt.sureScore))
-    .map((t, i) => ({ id: i + 1, keys: t.keys, lead: t.lead, tail: t.tail }));
+    .map((t, i) => ({ id: i + 1, keys: t.keys, lead: t.lead, tail: t.tail, cat: t.cat }));
 }
 
 /** Time span (s) a track covers, hold zones included. */
@@ -198,7 +200,11 @@ export interface FilterOpts {
   strength: number;
   /** extra growth of every box in percent */
   padding: number;
+  /** share of `padding` per category (default 1) */
+  padScale?: Record<string, number>;
 }
+
+const padOf = (tr: Track, o: { padding: number; padScale?: Record<string, number> }) => o.padding * (o.padScale?.[tr.cat ?? "face"] ?? 1);
 
 const num = (v: number, d = 1) => String(Math.round(v * 10 ** d) / 10 ** d);
 const even = (v: number) => Math.max(2, Math.round(v / 2) * 2);
@@ -206,8 +212,8 @@ const even = (v: number) => Math.max(2, Math.round(v / 2) * 2);
 export interface Segment { t0: number; t1: number; a: Box; b: Box }
 
 /** Piecewise-linear segments (in clip time, shifted by `offset`, clamped to the clip) with padded, clamped boxes. */
-export function trackSegments(tr: Track, o: Pick<FilterOpts, "W" | "H" | "offset" | "duration" | "padding">): Segment[] {
-  const pad = (b: Box) => padBox(b, o.padding, o.W, o.H);
+export function trackSegments(tr: Track, o: Pick<FilterOpts, "W" | "H" | "offset" | "duration" | "padding" | "padScale">): Segment[] {
+  const pad = (b: Box) => padBox(b, padOf(tr, o), o.W, o.H);
   const [s0, s1] = trackSpan(tr);
   const raw: Segment[] = [];
   const k = tr.keys;
@@ -232,7 +238,7 @@ export interface Step { t0: number; t1: number; box: Box }
  * of the box between two steps. (drawbox only reads its x/y/w/h once, with the timestamp unknown, so a moving box
  * cannot be written as an expression.)
  */
-export function trackSteps(tr: Track, o: Pick<FilterOpts, "W" | "H" | "offset" | "duration" | "padding">, step: number): Step[] {
+export function trackSteps(tr: Track, o: Pick<FilterOpts, "W" | "H" | "offset" | "duration" | "padding" | "padScale">, step: number): Step[] {
   const out: Step[] = [];
   for (const s of trackSegments(tr, o)) {
     const still = s.a.x === s.b.x && s.a.y === s.b.y && s.a.w === s.b.w && s.a.h === s.b.h;
@@ -293,7 +299,7 @@ export function buildFaceFilter(tracks: Track[], o: FilterOpts): string {
   if (!tracks.length) return "[0:v]null[v]";
   const groups = new Map<number, { size: number; tracks: Track[] }>();
   for (const t of tracks) {
-    const size = trackSize(t, o.padding);
+    const size = trackSize(t, padOf(t, o));
     const key = Math.round(Math.log2(Math.max(size, 1)) * 3);
     const g = groups.get(key);
     if (g) { g.size = Math.max(g.size, size); g.tracks.push(t); } else groups.set(key, { size, tracks: [t] });

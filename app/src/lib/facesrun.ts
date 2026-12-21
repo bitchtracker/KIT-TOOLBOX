@@ -69,7 +69,7 @@ export async function openFaceDetector(gpu: GpuChoice): Promise<FaceDetector | n
  * The image with every box blurred, pixelated or blacked out (rect or ellipse). Pixels outside the boxes are copied
  * unchanged. Boxes are in image pixels (padding already applied).
  */
-export function applyFaces(img: Src, boxes: Box[], o: { mode: FaceMode; strength: number; shape: Shape }): HTMLCanvasElement {
+export function applyFaces(img: Src, boxes: (Box & { rect?: boolean })[], o: { mode: FaceMode; strength: number; shape: Shape }): HTMLCanvasElement {
   const out = canvas(img.width, img.height);
   const ctx = out.getContext("2d", { willReadFrequently: true })!;
   ctx.drawImage(img, 0, 0);
@@ -79,7 +79,7 @@ export function applyFaces(img: Src, boxes: Box[], o: { mode: FaceMode; strength
     if (w < 2 || h < 2) continue;
     ctx.save();
     ctx.beginPath();
-    if (o.shape === "ellipse") ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+    if (o.shape === "ellipse" && !b.rect) ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
     else ctx.rect(x, y, w, h);
     ctx.clip();
     if (o.mode === "black") {

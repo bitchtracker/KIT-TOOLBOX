@@ -3,11 +3,11 @@
 Free, offline file tools for Windows. It's a clean-room rebuild of the *functionality* of
 "Toolbox for Windows": none of its code, assets or branding are used. See `../PLAN.md` for the roadmap.
 
-## Status: Phase 1, 2, 2b, the Changes round, the improvements round, Phase 3, Phase 4 (4A–4D) Phase 5A–5D and Phase 6A done (160 tools) — version 0.17.0
+## Status: Phase 1, 2, 2b, the Changes round, the improvements round, Phase 3, Phase 4 (4A–4D) Phase 5A–5D, Phase 6A and Phase 6B done (160 tools) — version 0.18.0
 
-Version 0.17.0 = round 17 (Phase 6A: wider setup step tabs, Blur Faces is no longer see-through, new Crypto Converter; Phase 6 has seven parts, 6A–6G, see `../PHASE6.md`); 0.16.0 = round 16 (Phase 5D: first-run setup; **Phase 5 is complete**); 0.15.0 = round 15 (Phase 5C: engine updates and the notification box); 0.14.0 = round 14 (Phase 5B: Keybinds page and one keybinding registry); 0.13.0 = round 13 (Phase 5A: UI audit + polish, all AI tools in the AI Tools category). Phase 5 has four parts (5A–5D, see `../PHASE5.md`); the app's version counts finished rounds: one minor version per round (see `../PLAN.md`). **Count notes:** the 5A brief expected 160 tools after Phase 4; the real state after 4D is 159 (see the 4C/4D count notes), and 5A–5D add or remove no tool. The 6A brief therefore says "160 → 161", but the real state before it was 159, so 6A takes the app to **160** (Converters 3 → 4); the brief's numbers are off by one for the same reason.
+Version 0.18.0 = round 18 (Phase 6B: Blur Faces became **Auto Blur** with faces, license plates, people, text and screens); 0.17.0 = round 17 (Phase 6A: wider setup step tabs, Blur Faces is no longer see-through, new Crypto Converter; Phase 6 has seven parts, 6A–6G, see `../PHASE6.md`); 0.16.0 = round 16 (Phase 5D: first-run setup; **Phase 5 is complete**); 0.15.0 = round 15 (Phase 5C: engine updates and the notification box); 0.14.0 = round 14 (Phase 5B: Keybinds page and one keybinding registry); 0.13.0 = round 13 (Phase 5A: UI audit + polish, all AI tools in the AI Tools category). Phase 5 has four parts (5A–5D, see `../PHASE5.md`); the app's version counts finished rounds: one minor version per round (see `../PLAN.md`). **Count notes:** the 5A brief expected 160 tools after Phase 4; the real state after 4D is 159 (see the 4C/4D count notes), and 5A–5D add or remove no tool. The 6A brief therefore says "160 → 161", but the real state before it was 159, so 6A takes the app to **160** (Converters 3 → 4); the brief's numbers are off by one for the same reason.
 
-Counts as shown in the app's sidebar (160 in total). Phase 2 tools are **bold**, Phase 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Phase 3 tools are marked ◆, 4A merges are noted in place, Phase 4C tools are marked ◇, Phase 4D tools are marked ✦ (all carry the **AI** pill), and Phase 6A tools are marked ❖.
+Counts as shown in the app's sidebar (160 in total). Phase 2 tools are **bold**, Phase 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Phase 3 tools are marked ◆, 4A merges are noted in place, Phase 4C tools are marked ◇, Phase 4D tools are marked ✦ (all carry the **AI** pill), and Phase 6A tools are marked ❖. (Phase 6B adds no tool: Blur Faces became Auto Blur, same id `blur-faces`.)
 
 | Category | Tools |
 |---|---|
@@ -17,7 +17,7 @@ Counts as shown in the app's sidebar (160 in total). Phase 2 tools are **bold**,
 | PDF (21) | Merge, Split, Compress, Rotate, Remove Pages, Add Password, Remove Password, Watermark, Page Numbers, Images→PDF, PDF→Images, Extract Text, **Organize, Crop, Sign, Fill Form, Redact**, *Repair, Optimize for Web, Remove PDF Metadata, Extract Images* |
 | Documents (7) | **Office→PDF, Convert Documents, Markdown→PDF, Web Page→PDF, Word Counter, Case Converter**, *Excel ⇄ CSV/JSON* |
 | Files (12) | Hash Files, QR Code, **Zip Files, Unzip Files, Batch Rename, Find Duplicates, Organize Folder**, *File Type Detector, Split File, Join Files, Archive Converter, Encrypt Files* |
-| AI Tools (8) | ✦ Transcribe, ✦ Summarize, ✦ Ask a Document, ✦ Translator (DeepL, Uses Internet), ✦ Text to Speech, ✦ Remove Background, ✦ Blur Faces, ✦ Make PDF Searchable (the last three moved here in 5A; tool ids unchanged) |
+| AI Tools (8) | ✦ Transcribe, ✦ Summarize, ✦ Ask a Document, ✦ Translator (DeepL, Uses Internet), ✦ Text to Speech, ✦ Remove Background, ✦ Auto Blur (formerly Blur Faces: faces, license plates, people, text, screens), ✦ Make PDF Searchable (the last three moved here in 5A; tool ids unchanged) |
 | Converters (4) | ◇ Time & Date, ◇ Currency Converter (Internet optional), ❖ Crypto Converter (Internet optional), ◇ Unit Converter |
 | Developer (24) | JSON Formatter, Base64, UUID Generator, URL Encode/Decode, **JWT Decoder, Timestamp, Compare Text, Regex Tester, Clean Links, Unicode Inspector, Lorem Ipsum, Password Generator, CSV⇄JSON, Coordinate Picker**, *Text Lines, Extractor, Number Base, Cron Explainer, Subnet Calculator, Data Converter (JSON/YAML/XML/TOML), Code Formatter/Minifier, Color Tools (with screen eyedropper), SQLite Viewer*, ◇ Mock Data Generator |
 | System (20) | ◆ Keep Awake, ◆ Presentation Mode, ◆ Clean Keyboard, ◆ Dead Pixel Test, ◆ Wi-Fi Passwords + QR, ◆ Storage Explorer, ◆ Disk Speed Test, ◆ Network Speed Test (online), ◆ Clipboard History, ◆ Startup Items, ◆ Eject All Drives, ◆ Uninstall App, ◆ Unblock Downloaded File, ◆ Windows Tweaks, ◆ Display Control (DDC/CI), ◆ Mouse Settings, ◇ Ports & Processes, ◇ Hosts File Editor, ◇ Environment Variables, ◇ System Info Report |
@@ -44,6 +44,42 @@ Rules every tool follows:
   - **Compress to Size → Compress Video** (`compress-to-size` removed; alias `compress to size`). New **Mode** switch: **Quality** (the previous behavior) and **Target size** (10/25/50/100 MB presets, custom MB, two-pass bitrate, automatic resolution cap and audio choice from Compress to Size).
   - `src/lib/migrate.ts` remaps favorites, recents and saved `toolOptions` from the old tool IDs on load (`kit.settings.v1`), including Compress to Size options → Compress Video `mode: "size"`.
 - **Tests:** `scripts/unit/search.test.ts` covers aliases, typos, ranking and migration; `scripts/unit/system.test.ts` unchanged; Rust tests now 11 (hotkey accelerator parsing). CDP checks run against `tauri dev` (see below); release smoke checks 141 tools, counts (Video 28, Images 20), Screenshot and the merged tools.
+
+## Phase 6B: Auto Blur, more than faces (round 18, version 0.18.0)
+**Tools:** no count change (**160**). The 6B brief says "161", which assumed the 6A count of 161; the real count after 6A is 160 (see the count note at the top), so it stays 160. Blur Faces is now **Auto Blur**: same tool id `blur-faces` (so favourites, recents, saved options and links keep working), name "Auto Blur", aliases `blur faces`, `blur license plates`, `blur plates`, `blur text`, `blur people`, `blur screens`, `face blur`, … and the old ones.
+
+### 2.1 Categories
+A **Look for** checklist in the options (ids `bf-cat-face|plate|person|text|screen`), each category with its own switch, colour and a hint. Faces are on by default, the rest off (every other category loads a detector, so it asks first). Boxes show their category as colour and label ("Plate 1", "Person 2", "Text 3", "Screen 1"); every box can be unticked and you can still draw your own. Switching a category on looks for it in the open photo straight away (videos: "Scan again to include …"); switching it off hides its boxes and leaves that category alone when saving. The choices (categories, text filter, style, strength, padding, sensitivity) are remembered in `settings.toolOptions["blur-faces"]`.
+- **Faces:** YuNet as before.
+- **License plates:** a YOLOX-S fine-tuned on plates (see licences below). Rectangular boxes. Trained on **US plates**: plates of other countries may be missed (the tool says so; add a box by hand and check the result).
+- **People:** the COCO class *person* of a YOLOX model, whole bodies. Padding share 20 %.
+- **Screens:** COCO classes *laptop*, *tv* and *cell phone*: the box covers the whole device, not just the glass (a limit of the COCO classes). Padding share 20 %.
+- **Text:** Windows' built-in OCR (`ocr_words_image`, already in Kit for Make PDF Searchable). One box per recognised line. **Text filter** (`bf-text-filter`): *All text*, *E-mail addresses*, *Phone numbers*, *Web addresses*, *Card numbers*, *Numbers (house numbers, IDs)*: only the words that make up a match of the Extractor tool's patterns are boxed (a phone number over three words is one box). There is no filter for names or addresses (no reliable pattern; hide all text instead). Pictures larger than the OCR engine's limit (2600 px) are downscaled for the recognition only. Padding share 50 %.
+- Padding is a share of the box per category (`CATS[].padScale`): faces and plates 100 %, text 50 %, people and screens 20 %, so a body box is not grown by 30 % on every side. Non-face boxes are rectangles even when "Oval" is chosen (ovals are for faces).
+- Sensitivity works per category: faces 0.95…0.30 as before, people/screens 0.60…0.15, plates 0.85…0.35 (the plate model gives ~0.55 to unrelated things such as a suit, real plates 0.9+).
+
+### 2.2 Models and licences (checked 2026-12-21)
+All run locally through the 4D model manager (first-use dialog with size, licence and location; SHA-256 verified); `src/lib/aimodels/faces.models.ts`; the licence text is in Settings → Licenses and data sources ("Auto Blur").
+| Model | What | Size | Licence |
+|---|---|---|---|
+| YuNet (OpenCV Zoo) | faces | 0.2 MB | MIT |
+| `yolox-coco`: OpenCV Zoo `object_detection_yolox_2022nov.onnx` | people, screens | 34.2 MB | Apache-2.0 (YOLOX, Megvii; COCO) |
+| `yolox-plates`: `autolane/yolox-s-alpr` `yolox_plates_s.onnx` | license plates | 34.1 MB | Apache-2.0 (declared by the publisher) |
+- **Rejected:** the Ultralytics YOLO family (AGPL-3.0); `ankandrew/open-image-models` yolo-v9 plate detector (repo is MIT, but it is trained with a fork of the GPL-3.0 YOLOv9 code and the author would not say the weights are free of it, see the open issue #22); the plate models whose weights I did not check further (D-FINE, RT-DETR, RF-DETR variants) are heavier and some inherit datasets of unclear terms.
+- **Residual risk (documented, not hidden):** the plate model's **training dataset** (`Autolane/us-license-plates`) has no visible licence (the page was not accessible); the weights themselves are published under Apache-2.0 and start from the COCO-trained YOLOX-S checkpoint (Apache-2.0). If that is not acceptable, remove the `yolox-plates` entry and the "plate" category stays off with a note.
+- One shared decoder: both YOLOX files output the raw 8400-anchor grid (dx, dy, log w, log h, objectness, class scores for strides 8/16/32); `decodeYolox` in `src/lib/autoblur.ts` handles both.
+- The ONNX session cache now keeps up to **four** sessions (it was two): Auto Blur holds three detectors at once.
+
+### 2.3 Video
+- All categories run on video: the scan runs the switched-on detectors on every sampled frame (frames stream from ffmpeg; the OCR reads the frame's JPEG file), boxes are **tracked per category** (a face and the person around it never merge into one track), interpolated between the samples, and rendered with the 6A filter (per-size strength, full-range gray mask, GPU encoder when available: the info line shows "Encoder: NVIDIA NVENC H.264").
+- **Speed setting:** *2/s, 4/s, 8/s* as before, plus **Every frame**, **Every 2nd** and **Every 3rd** frame (`bf-rate-f1|f2|f3`, rate = fps / n). Changing it or switching on a category that was not scanned needs "Scan again". Text boxes in video are re-derived from the stored OCR lines, so the text filter changes live.
+- The 5 s preview, scrubbing, manual boxes and per-track unticking work for all categories.
+
+### 2.4 Quality
+- The 6A strength/opacity rules apply to every category (blur radius is a share of the box size, fully opaque inside the box, pixelate block size scales with the box).
+- **Tests:** `scripts/unit/autoblur.test.ts` (categories, thresholds, YOLOX decoding of a synthetic output, per-class NMS, preprocessing, text boxes for every filter, category-separated tracking and per-category padding in the filter) and `scripts/autoblur-test.mjs` (needs `tauri dev`, the real models and Windows OCR; fixtures in `test/fixtures/ai`, see `SOURCE.md`): registry and search; every category is found (3 faces and 3 people in the crew photo, the plate on the car and nothing else, no false plate in a portrait, 5+ pedestrians, the laptop, both OCR lines, the number filter); **not detectable after the blur** for faces, plates and text at strengths 7 and 10 (detector re-run on the output: 0 found again, 1.5-2.7 % of the detail left) and pixelate at 10; the tool itself (default categories, switching a category on finds the plate, labels and colours, text filter, options remembered, a **switched-off category and an unticked box are left bit-identical**, a ticked plate is hidden with everything else bit-identical, a missing model shows the first-use dialog and cancelling switches the category off); video (plate-pan clip: tracks, every-frame vs every-3rd scan, render with the GPU encoder, plate found in the original frames and not again after the blur; faces + people tracks; text tracks). Screenshots: `test/shots/phase6b/`.
+- **Checks run after the last edit:** svelte-check 0 errors; all 36 unit suites; `cargo test --lib` 55 of 56 (`envvars::write_backup_restore_on_selftest_key` fails only when the whole suite runs in parallel, passes alone, unrelated); autoblur-test 54/54; blur-faces-test, crypto-test all pass; setup-test 141; open-all-tools 160/160; e2e 137; ui-test 21; system-test 22; ai-vision-test faces 16/16 and video 13/13; ui-audit 250 pages × 4 viewports: 0 new findings (4 `btn-center-x` on Storage Explorer's "D:" drive button and 20 "unstyled input" in Number Base / Hosts File Editor are outside this round); `npx tauri build` and `release-smoke.mjs` against the release exe: PASS (version 0.18.0). A bug found by open-all-tools on the way: the tool's options-saving effect looped (`effect_update_depth_exceeded`) until `saveSettings()` was wrapped in `untrack`.
+- **Not tested / limits:** plates from outside the US (only the California fixture was available), a second language for the OCR beyond the user's profile languages, and phones/TVs as screens (only a laptop and a phone on the laptop photo).
 
 ## Phase 6A: Quick fixes and Crypto Converter (round 17, version 0.17.0)
 **Tools:** 159 → **160** (Converters 3 → 4; see the count note at the top). Three things: the setup wizard's step tabs, the Blur Faces leak, and the Crypto Converter.
@@ -365,6 +401,11 @@ After round 8 the whole program was reviewed read-only — the Rust core (`lib.r
 
 **Checks after the fixes:** svelte-check 0 errors; unit tests batch-a 59, batch-b 127, batch-c 138, changes 151, metastrip 165, p2b-media 17, songid 122, system 83; `cargo test --lib` 8; open-all-tools 144/144; system-test 22; changes-test 12; bulk-metadata-test 8; song-id-test 25 (10 real Shazam recognitions); ui-test 21; p2-tools-test 14; p2b-test 7; p2b-ui-test 13; reveal-test 6; e2e 137. Installer rebuilt (`Kit_0.8.0_x64-setup.exe`) and `release-smoke.mjs` passed.
 
+## Release notes (Kit 0.18.0)
+- **Blur Faces is now Auto Blur:** besides faces it can hide **license plates, people, text and screens** in photos and videos. Switch on what to look for; each box shows its kind and can be unticked; your own boxes still work. Text can be limited to e-mail addresses, phone numbers, web addresses, card numbers or plain numbers. Videos follow every kind of box and can check every frame, every 2nd or every 3rd frame.
+- New detectors download once when you switch a category on (about 34 MB each for plates and for people/screens; you see the size and licence first). Everything stays on your PC. The plate detector is trained on US plates.
+- Everything you had keeps working: the tool id, favourites, recents and the search names "Blur Faces" and "blur license plates".
+
 ## Release notes (Kit 0.17.0)
 - **New: Crypto Converter** (Converters): convert Bitcoin, Ethereum and the top 100 coins to currencies and back, in coins' own units (sats, mBTC, gwei, wei, …), a calculator ("1500 sats + 2 USD in EUR"), search for any coin, favourites, and 24 h / 7 d / 1 y price charts. Uses CoinGecko's public price API when online and shows the saved prices with their date and time when offline. Prices are indicative, not trading advice.
 - **Fixed: Blur Faces in videos was see-through** (about 8 % of the original shone through the blur and half of the colour stayed). Blur now fully covers each face, its strength follows each face's size, and the default padding is 30 % so hair and ears are covered too.
@@ -429,6 +470,7 @@ WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333 npx tauri dev
 ## Test (with `tauri dev` running as above)
 ```bash
 node scripts/e2e.mjs [tool-id-filter]   # 137 checks: every tool on real fixtures, verified with ffprobe/qpdf/PIL/PyMuPDF
+node scripts/autoblur-test.mjs [part]    # Auto Blur with the real models and OCR: every category, "not detectable after blur", the tool, video (detect|blur|ui|video)
 node scripts/crypto-test.mjs            # 54 checks: Crypto Converter against a local mock of CoinGecko + ECB (no internet)
 node scripts/blur-faces-test.mjs        # Blur Faces: re-runs the real face detector on blurred photos and video at strengths 1-10
 node scripts/ui-test.mjs                # 21 UI checks: search, palette, favorites, file tool flow, jobs, settings, 960×640
@@ -472,7 +514,7 @@ Test output goes to `test/out` (git-ignored); your real output-folder setting is
 
 ## Build the installer
 ```bash
-npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.17.0_x64-setup.exe
+npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.18.0_x64-setup.exe
 # smoke-test the release exe (no dev hooks): start it with CDP, then
 KIT_NO_SETUP=1 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 src-tauri/target/release/kit.exe &   # KIT_NO_SETUP: no first-run intro over the smoke run
 node scripts/release-smoke.mjs       # engines, a real conversion, print-to-PDF, ExifTool 13.69 read/write + Metadata Viewer UI,

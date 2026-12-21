@@ -150,7 +150,7 @@
       {/if}
     </div>
   {/each}
-  <small>Blur Faces, Remove Background and Make PDF Searchable always run on this PC. Cloud transcription works with OpenAI and Groq keys only (other providers have no speech-to-text endpoint).</small>
+  <small>Auto Blur, Remove Background and Make PDF Searchable always run on this PC. Cloud transcription works with OpenAI and Groq keys only (other providers have no speech-to-text endpoint).</small>
 
   <h3>Built-in models</h3>
   <div class="between">

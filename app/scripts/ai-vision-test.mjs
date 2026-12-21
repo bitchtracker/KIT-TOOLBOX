@@ -29,7 +29,8 @@ const ev = k.evaluate;
 const waitFor = async (expr, ms = 60000) => { const t = Date.now(); for (;;) { try { const v = await ev(expr); if (v) return v; } catch {} if (Date.now() - t > ms) return false; await sleep(150); } };
 const prev = await useTestSettings(k, OUT);
 const savedAi = await ev(`JSON.stringify(window.__kit.state.settings.ai)`);
-const savedToolOptions = await ev(`JSON.stringify(window.__kit.state.settings.toolOptions)`);
+const savedToolOptions = await ev(`(() => { const o = { ...window.__kit.state.settings.toolOptions }; delete o["blur-faces"]; return JSON.stringify(o); })()`);
+await ev(`(() => { delete window.__kit.state.settings.toolOptions["blur-faces"]; return 1; })()`); // Auto Blur remembers its categories: start from the defaults
 const savedStore = await ev(`localStorage.getItem("kit.settings.v1")`);
 
 const openTool = async (id) => {

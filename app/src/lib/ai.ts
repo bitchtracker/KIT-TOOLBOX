@@ -84,13 +84,13 @@ export const TASK_ENGINES: Record<AiTask, { id: AiEngine; label: string }[]> = {
   translate: [{ id: "deepl", label: "DeepL" }],
   tts: [{ id: "piper", label: "Local (Piper voices)" }, { id: "windows", label: "Windows built-in voices" }],
   removebg: [{ id: "local", label: "Local (ONNX model)" }],
-  blurfaces: [{ id: "local", label: "Local (ONNX face detector)" }],
+  blurfaces: [{ id: "local", label: "Local (ONNX detectors)" }],
   ocrpdf: [{ id: "local", label: "Local (Windows OCR)" }],
 };
 
 export const TASK_NAMES: Record<AiTask, string> = {
   transcribe: "Transcribe", summarize: "Summarize", ask: "Ask a Document", translate: "Translator",
-  tts: "Text to Speech", removebg: "Remove Background", blurfaces: "Blur Faces", ocrpdf: "Make PDF Searchable",
+  tts: "Text to Speech", removebg: "Remove Background", blurfaces: "Auto Blur", ocrpdf: "Make PDF Searchable",
 };
 
 /** Merge saved settings over the defaults (older settings files have no `ai`, or only some fields). */

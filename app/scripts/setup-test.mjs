@@ -146,7 +146,7 @@ try {
   check("nothing contacted the LLM mock before a button was pressed", llm.seen.length === seenBefore);
   check("model checklist lists the 4 tools with size and licence", await ev(`(() => { const rows = [...document.querySelectorAll("#setup-models .model")]; return rows.length === 4 && rows.every((r) => /\\d/.test(r.querySelector(".meta b")?.textContent ?? "") || /Installed/.test(r.textContent)) && rows.every((r) => r.querySelector(".meta small")?.textContent.trim()); })()`));
   const names = await ev(`JSON.stringify([...document.querySelectorAll("#setup-models .model b")].map((b) => b.textContent.trim()))`).then(JSON.parse);
-  check("rows: Transcribe, Text to Speech, Remove Background, Blur Faces", ["Transcribe", "Text to Speech", "Remove Background", "Blur Faces"].every((n) => names.includes(n)));
+  check("rows: Transcribe, Text to Speech, Remove Background, Auto Blur", ["Transcribe", "Text to Speech", "Remove Background", "Auto Blur"].every((n) => names.includes(n)));
   check("Download now is disabled until something is ticked", await ev(`${q("#setup-download")}.disabled`));
   if (!kobold) console.log("NOTE  port 5001 is taken on this PC: using the address field instead of 'Find local servers'");
   // no server found (only meaningful when nothing real runs on the usual ports): the mock on 5001 is stopped for this check

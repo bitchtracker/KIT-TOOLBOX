@@ -54,7 +54,7 @@ export const MODEL_CHOICES: ModelChoice[] = [
   { id: "transcribe", tool: "Transcribe", models: ["whisper-cpp-cpu", "whisper-base"] },
   { id: "tts", tool: "Text to Speech", models: ["piper-engine", "piper-voice-en_US-ljspeech-medium", "piper-voice-de_DE-thorsten-medium"] },
   { id: "removebg", tool: "Remove Background", models: ["u2netp"] },
-  { id: "blurfaces", tool: "Blur Faces", models: ["yunet"] },
+  { id: "blurfaces", tool: "Auto Blur", models: ["yunet"] },
 ];
 
 /** "MIT (OpenAI Whisper weights, …)" → "MIT": the licence name for a one-line summary. */

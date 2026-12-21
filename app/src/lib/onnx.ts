@@ -87,8 +87,8 @@ export function openModel(folder: string, file: string, gpu: GpuChoice): Promise
     })();
     cache.set(key, p);
     p.catch(() => cache.delete(key));
-    // keep at most two sessions in memory
-    if (cache.size > 2) {
+    // keep at most four sessions in memory (Auto Blur uses three small detectors at once)
+    if (cache.size > 4) {
       const first = cache.keys().next().value as string;
       const old = cache.get(first);
       cache.delete(first);

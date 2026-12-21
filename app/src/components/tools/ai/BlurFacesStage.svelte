@@ -1,6 +1,8 @@
 <script lang="ts">
   // A picture with face boxes on top: click a box to switch it on/off, drag on empty space to add a box by hand.
   import type { Box, StageBox } from "../../../lib/faces";
+  import { CATS } from "../../../lib/autoblur";
+  const colour = (c?: string) => CATS.find((x) => x.id === c)?.colour;
 
   let { src, w, h, boxes, shape, interactive = true, ontoggle, onadd }: {
     src: string; w: number; h: number; boxes: StageBox[]; shape: "rect" | "ellipse"; interactive?: boolean;
@@ -37,8 +39,8 @@
   <svg bind:this={svg} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="presentation"
     onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={() => (drag = null)} class:add={interactive}>
     {#each boxes as b (b.id)}
-      <g data-box={b.id} class:off={!b.on} class:manual={b.manual} onclick={() => interactive && ontoggle?.(b.id)} role="button" tabindex="-1" onkeydown={() => {}}>
-        {#if shape === "ellipse"}
+      <g data-box={b.id} data-cat={b.cat ?? "face"} style={!b.manual && colour(b.cat) ? `--c:${colour(b.cat)}` : ""} class:off={!b.on} class:manual={b.manual} onclick={() => interactive && ontoggle?.(b.id)} role="button" tabindex="-1" onkeydown={() => {}}>
+        {#if shape === "ellipse" && (b.cat ?? "face") === "face"}
           <ellipse cx={b.box.x + b.box.w / 2} cy={b.box.y + b.box.h / 2} rx={b.box.w / 2} ry={b.box.h / 2} style={`stroke-width:${stroke}px`} />
         {:else}
           <rect x={b.box.x} y={b.box.y} width={b.box.w} height={b.box.h} style={`stroke-width:${stroke}px`} />
@@ -58,7 +60,7 @@
   svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
   svg.add { cursor: crosshair; }
   g { cursor: pointer; }
-  g rect, g ellipse { fill: color-mix(in srgb, var(--accent) 16%, transparent); stroke: var(--accent); vector-effect: non-scaling-stroke; stroke-width: 2px !important; }
+  g rect, g ellipse { fill: color-mix(in srgb, var(--c, var(--accent)) 16%, transparent); stroke: var(--c, var(--accent)); vector-effect: non-scaling-stroke; stroke-width: 2px !important; }
   g.manual rect, g.manual ellipse { stroke: var(--sky, #6cb6ff); fill: color-mix(in srgb, var(--sky, #6cb6ff) 16%, transparent); }
   g.off rect, g.off ellipse { fill: transparent; stroke: #bbb; stroke-dasharray: 6 4; }
   g text { fill: #fff; paint-order: stroke; stroke: rgba(0, 0, 0, 0.7); stroke-width: 3px; font-family: inherit; pointer-events: none; }

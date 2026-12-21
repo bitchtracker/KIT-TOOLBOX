@@ -5,7 +5,7 @@ import { chooseEncoder } from "./encoder.svelte";
 import { cpuEncoder, type ResolvedEncoder } from "./encodermap";
 import { qualityCodecArgs } from "./videoencode";
 import { probe } from "./media";
-import { buildFaceFilter, type FaceMode, type Frame, type Track } from "./faces";
+import { buildFaceFilter, type Det, type FaceMode, type Frame, type Track } from "./faces";
 import type { FaceDetector } from "./facesrun";
 
 export interface VideoInfo { duration: number; w: number; h: number; fps: number; hasAudio: boolean }
@@ -30,8 +30,14 @@ export class Stopper {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const lastLine = (s: string) => s.trim().split(/\r?\n/).filter(Boolean).slice(-2).join(" ");
 
-/** Detect faces `rate` times per second. Boxes are in the video's displayed pixels. */
-export async function detectVideo(path: string, info: VideoInfo, det: FaceDetector, rate: number, stop: Stopper, onProgress: (f: number) => void): Promise<Frame[]> {
+/**
+ * What looks at one sampled frame: its decoded picture, the JPEG file it came from (for OCR), the time in the clip and the
+ * factor from the picture's pixels to the video's. Returns boxes in the video's displayed pixels.
+ */
+export type FrameDetector = (bmp: ImageBitmap, file: string, t: number, k: number) => Promise<Det[]>;
+
+/** Detect `rate` times per second (a face detector, or a function that runs any set of detectors). Boxes are in the video's displayed pixels. */
+export async function detectVideo(path: string, info: VideoInfo, det: FaceDetector | FrameDetector, rate: number, stop: Stopper, onProgress: (f: number) => void): Promise<Frame[]> {
   const dir = joinPath(await tempDir(), `faces-${Date.now().toString(36)}`);
   await makeDir(dir);
   const id = newProcId("ff");
@@ -47,8 +53,11 @@ export async function detectVideo(path: string, info: VideoInfo, det: FaceDetect
     const bmp = await createImageBitmap(new Blob([await readFile(file)]));
     try {
       const k = info.w / bmp.width;
-      const boxes = (await det.detect(bmp, 0.3, false)).map((d) => ({ x: d.x * k, y: d.y * k, w: d.w * k, h: d.h * k, score: d.score }));
-      frames.push({ t: (n - 1) / rate, boxes });
+      const t = (n - 1) / rate;
+      const boxes = typeof det === "function"
+        ? await det(bmp, file, t, k)
+        : (await det.detect(bmp, 0.3, false)).map((d) => ({ x: d.x * k, y: d.y * k, w: d.w * k, h: d.h * k, score: d.score }));
+      frames.push({ t, boxes });
     } finally {
       bmp.close();
       await removeFile(file);
@@ -94,6 +103,8 @@ export interface RenderOpts {
   mode: FaceMode;
   strength: number;
   padding: number;
+  /** share of `padding` per category */
+  padScale?: Record<string, number>;
   /** encoder choice of the tool ("settings" | "auto" | "cpu" | an id) */
   encoder: string;
   /** render only this part (preview); times are seconds of the source */
@@ -104,7 +115,7 @@ export interface RenderOpts {
 export async function renderVideo(path: string, out: string, info: VideoInfo, tracks: Track[], o: RenderOpts, stop: Stopper, onProgress: (f: number) => void): Promise<{ enc: ResolvedEncoder }> {
   const start = o.range?.start ?? 0;
   const duration = o.range ? Math.min(o.range.duration, Math.max(0.1, info.duration - start)) : info.duration;
-  const graph = buildFaceFilter(tracks, { W: info.w, H: info.h, fps: info.fps, duration, offset: start, mode: o.mode, strength: o.strength, padding: o.padding });
+  const graph = buildFaceFilter(tracks, { W: info.w, H: info.h, fps: info.fps, duration, offset: start, mode: o.mode, strength: o.strength, padding: o.padding, padScale: o.padScale });
   const script = await uniquePath(await tempDir(), "faces-filter.txt");
   await writeText(script, graph);
   const preview = !!o.range;

@@ -127,7 +127,7 @@ const r2 = await ev(`(async () => {
   const allTools = document.querySelectorAll(".tool").length;
   const opened = {};
   for (const name of ["Song Identifier", "Bulk Remove Metadata", "Screenshot", "Color Tools", "Compress Video", "Keep Awake", "Network Speed Test", "Storage Explorer", "Unblock Downloaded File", "Windows Tweaks", "Mouse Settings",
-    "Time & Date", "Currency Converter", "Crypto Converter", "Unit Converter", "Spectrogram & Waveform", "BPM & Key Finder", "Ports & Processes", "Hosts File Editor", "Environment Variables", "System Info Report", "Mock Data Generator"]) {
+    "Time & Date", "Currency Converter", "Crypto Converter", "Unit Converter", "Auto Blur", "Spectrogram & Waveform", "BPM & Key Finder", "Ports & Processes", "Hosts File Editor", "Environment Variables", "System Info Report", "Mock Data Generator"]) {
     await back();
     await setQuery(name);
     const card = [...document.querySelectorAll(".tool")].find((t) => t.querySelector("b")?.textContent.trim() === name);
@@ -181,7 +181,7 @@ const r2 = await ev(`(async () => {
   return { sidebar, allTools, opened, keybinds, engineCheck, setupCheck, binDir: bin, exiftoolExe, exiftoolPl, errors, uiVersion };
 })()`);
 console.log(JSON.stringify(r2, null, 2));
-const EXPECT_VERSION = "0.17.0";
+const EXPECT_VERSION = "0.18.0";
 const installer = join(ROOT, "src-tauri", "target", "release", "bundle", "nsis", `Kit_${EXPECT_VERSION}_x64-setup.exe`);
 const openOk = Object.entries(r2.opened).every(([n, o]) => o.found && o.heading === n && o.errors.length === 0);
 const expectCats = { All: 160, Video: 28, Audio: 16, Images: 20, PDF: 21, Documents: 7, Files: 12, "AI Tools": 8, Converters: 4, Developer: 24, System: 20 };

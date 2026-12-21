@@ -1,6 +1,7 @@
 <script lang="ts">
-  // Blur Faces: local face detector (YuNet via ONNX Runtime Web). Photos (batch) and video (tracked boxes, ffmpeg render).
-  import { onMount } from "svelte";
+  // Auto Blur (tool id blur-faces): local detectors for faces, license plates, people, text and screens (ONNX Runtime Web + Windows OCR).
+  // Photos (batch) and video (tracked boxes, ffmpeg render).
+  import { onMount, untrack } from "svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "../../Icon.svelte";
   import ToolHeader from "../../ToolHeader.svelte";
@@ -8,20 +9,25 @@
   import { baseName, expandPaths, extOf, makeOutputDir, removeFile, reveal, stemOf, tempDir, uniquePath } from "../../../lib/backend";
   import { loadImagePath, saveCanvas } from "../../../lib/imaging";
   import { IMAGE_EXT, VIDEO_EXT, fmtTime } from "../../../lib/media";
-  import { settings, toast } from "../../../lib/state.svelte";
+  import { saveSettings, settings, toast } from "../../../lib/state.svelte";
   import { onDrop } from "../../../lib/toolkit";
   import { videoFileUrl } from "../../../lib/previewfile";
   import { encoderOption, loadEncoders } from "../../../lib/encoder.svelte";
   import { boxAt, padBox, staticTrack, trackFaces, type Box, type Det, type FaceMode, type Frame, type StageBox, type Track } from "../../../lib/faces";
-  import { applyFaces, openFaceDetector, type FaceDetector, type Shape, type Src } from "../../../lib/facesrun";
-  import { Stopper, detectVideo, renderVideo, stillAt, videoInfo, type VideoInfo } from "../../../lib/facesvideo";
+  import { applyFaces, type Shape, type Src } from "../../../lib/facesrun";
+  import { Stopper, detectVideo, renderVideo, stillAt, videoInfo, type FrameDetector, type VideoInfo } from "../../../lib/facesvideo";
+  import { CATS, DEFAULT_CATS, TEXT_FILTERS, catInfo, catThreshold, textBoxes, type Cat, type CatDet, type OcrLine, type TextFilter } from "../../../lib/autoblur";
+  import { AutoDetector } from "../../../lib/autorun";
 
   type Status = "idle" | "working" | "ready" | "saved" | "failed";
   interface Manual { id: number; box: Box; on: boolean }
   interface Item {
     id: number; path: string; name: string; kind: "image" | "video"; status: Status; error: string; w: number; h: number; out: string;
-    dets: Det[] | null; off: number[]; manual: Manual[];
-    info: VideoInfo | null; frames: Frame[] | null; rate: number; offTracks: number[];
+    /** detections of faces, plates, people, screens (text is derived from `lines` with the text filter) */
+    dets: CatDet[] | null; off: number[]; offText: number[]; manual: Manual[];
+    /** categories that have been looked for in this file */
+    scanned: Cat[]; lines: OcrLine[] | null;
+    info: VideoInfo | null; frames: Frame[] | null; frameText: { t: number; lines: OcrLine[] }[]; rate: number; offTracks: number[];
   }
 
   let items = $state<Item[]>([]);
@@ -29,13 +35,33 @@
   let nextId = 1;
   const imgs = new Map<number, HTMLImageElement>();
 
-  let mode = $state<FaceMode>("blur");
-  let shape = $state<Shape>("ellipse");
-  let strength = $state(6);
-  let padding = $state(30);
-  let sens = $state(54);
-  /** detections below this score are ignored (sensitivity 0..100 → 0.95..0.30) */
-  const minScore = $derived(Math.round((0.95 - (sens / 100) * 0.65) * 100) / 100);
+  // ---- remembered choices (settings.toolOptions) ----
+  const TOOL = "blur-faces";
+  interface Opts { cats: Record<Cat, boolean>; textFilter: TextFilter; mode: FaceMode; shape: Shape; strength: number; padding: number; sens: number }
+  const saved = { cats: { ...DEFAULT_CATS }, textFilter: "all", mode: "blur", shape: "ellipse", strength: 6, padding: 30, sens: 54, ...(settings.toolOptions[TOOL] ?? {}) } as Opts;
+  saved.cats = { ...DEFAULT_CATS, ...saved.cats };
+  let cats = $state<Record<Cat, boolean>>(saved.cats);
+  let textFilter = $state<TextFilter>(saved.textFilter);
+  let mode = $state<FaceMode>(saved.mode);
+  let shape = $state<Shape>(saved.shape);
+  let strength = $state(saved.strength);
+  let padding = $state(saved.padding);
+  let sens = $state(saved.sens);
+  $effect(() => {
+    const snap: Opts = { cats: { ...cats }, textFilter, mode, shape, strength, padding, sens };
+    // Untracked: saveSettings() reads all settings, which must not make this effect depend on its own write.
+    untrack(() => {
+      settings.toolOptions[TOOL] = snap;
+      saveSettings();
+    });
+  });
+  /** the categories that are switched on */
+  const wanted = $derived(CATS.filter((c) => cats[c.id]).map((c) => c.id));
+  /** detections below this score are ignored (sensitivity 0..100; faces 0.95..0.30, other detectors 0.60..0.15) */
+  const keep = (d: Det) => cats[(d.cat ?? "face") as Cat] && d.score >= catThreshold(d.cat as Cat | undefined, sens);
+  /** the padding setting applied to a category (OCR boxes and whole bodies need less) */
+  const padOfCat = (c: string | undefined) => padding * catInfo(c as Cat | undefined).padScale;
+  const padScale = Object.fromEntries(CATS.map((c) => [c.id, c.padScale]));
   let rate = $state(4);
   let encoder = $state("settings");
   const encOpt = encoderOption();
@@ -58,30 +84,45 @@
 
   const cur = $derived(items[sel] ?? null);
   const isVideo = $derived(cur?.kind === "video");
+  const fps = $derived(cur?.info?.fps ?? 30);
 
   // ------------------------------------------------------------------ boxes of the current item
   let nextManual = 1;
   function tracksOf(it: Item): Track[] {
     if (!it.frames) return [];
-    const frames = it.frames.map((f) => ({ t: f.t, boxes: f.boxes.filter((b) => b.score >= minScore) }));
+    const text = cats.text ? new Map(it.frameText.map((x) => [x.t, textBoxes(x.lines, textFilter)])) : null;
+    const frames = it.frames.map((f) => ({ t: f.t, boxes: [...f.boxes.filter(keep), ...(text?.get(f.t) ?? [])] }));
     return trackFaces(frames, 1 / it.rate);
   }
   const tracks = $derived(cur && cur.kind === "video" ? [...tracksOf(cur), ...cur.manual.map((m) => staticTrack(1000 + m.id, m.box, cur.info?.duration ?? 0))] : []);
+
+  const SINGULAR: Record<Cat, string> = { face: "face", plate: "plate", person: "person", text: "text area", screen: "screen" };
+  const PLURAL: Record<Cat, string> = { face: "faces", plate: "plates", person: "people", text: "text areas", screen: "screens" };
+  const labelOf = (cat: string | undefined, n: number) => `${catInfo(cat as Cat | undefined).noun} ${n}`;
+
+  /** Detections of an image that pass the category and sensitivity settings, with their ids ("d3" = it.dets[3], "x2" = text box 2). */
+  function shown(it: Item): { id: string; d: CatDet; off: boolean }[] {
+    const dets = (it.dets ?? []).flatMap((d, i) => (keep(d) ? [{ id: `d${i}`, d, off: it.off.includes(i) }] : []));
+    const text = cats.text && it.lines ? textBoxes(it.lines, textFilter).map((d, i) => ({ id: `x${i}`, d, off: it.offText.includes(i) })) : [];
+    return [...dets, ...text];
+  }
 
   /** Boxes drawn over the current picture (padding included: that is the area that will be hidden). */
   const stageBoxes = $derived.by<StageBox[]>(() => {
     const it = cur;
     if (!it || !stageW) return [];
+    const count: Record<string, number> = {};
+    const n = (c: string | undefined) => (count[c ?? "face"] = (count[c ?? "face"] ?? 0) + 1);
     if (it.kind === "image") {
-      const faces = (it.dets ?? []).flatMap((d, i) => (d.score >= minScore ? [{ id: `d${i}`, box: padBox(d, padding, it.w, it.h), on: !it.off.includes(i), manual: false, label: `Face ${i + 1}` }] : []));
-      return [...faces, ...it.manual.map((m) => ({ id: `m${m.id}`, box: padBox(m.box, padding, it.w, it.h), on: m.on, manual: true, label: `Box ${m.id}` }))];
+      const auto = shown(it).map((x) => ({ id: x.id, box: padBox(x.d, padOfCat(x.d.cat), it.w, it.h), on: !x.off, manual: false, label: labelOf(x.d.cat, n(x.d.cat)), cat: x.d.cat ?? "face" }));
+      return [...auto, ...it.manual.map((m) => ({ id: `m${m.id}`, box: padBox(m.box, padding, it.w, it.h), on: m.on, manual: true, label: `Box ${m.id}` }))];
     }
     const w = it.info!.w, h = it.info!.h;
     return tracks.flatMap((tr) => {
       const b = boxAt(tr, t);
       if (!b) return [];
       const on = tr.manual ? !!it.manual.find((m) => 1000 + m.id === tr.id)?.on : !it.offTracks.includes(tr.id);
-      return [{ id: `t${tr.id}`, box: padBox(b, padding, w, h), on, manual: !!tr.manual, label: tr.manual ? `Box ${tr.id - 1000}` : `Face ${tr.id}` }];
+      return [{ id: `t${tr.id}`, box: padBox(b, padOfCat(tr.cat), w, h), on, manual: !!tr.manual, label: tr.manual ? `Box ${tr.id - 1000}` : labelOf(tr.cat, n(tr.cat)), cat: tr.cat ?? "face" }];
     });
   });
 
@@ -95,7 +136,7 @@
       return;
     }
     for (const e of fresh) {
-      items.push({ id: nextId++, path: e.path, name: baseName(e.path), kind: VIDEO_EXT.includes(extOf(e.path)) ? "video" : "image", status: "idle", error: "", w: 0, h: 0, out: "", dets: null, off: [], manual: [], info: null, frames: null, rate: 4, offTracks: [] });
+      items.push({ id: nextId++, path: e.path, name: baseName(e.path), kind: VIDEO_EXT.includes(extOf(e.path)) ? "video" : "image", status: "idle", error: "", w: 0, h: 0, out: "", dets: null, off: [], offText: [], manual: [], scanned: [], lines: null, info: null, frames: null, frameText: [], rate: 4, offTracks: [] });
     }
     if (sel < 0) await select(0);
   }
@@ -129,40 +170,57 @@
     return img;
   }
 
-  let detector: FaceDetector | null = null;
-  async function getDetector(): Promise<FaceDetector> {
-    detector = await openFaceDetector(settings.ai.gpu);
-    if (!detector) throw new Error("cancelled");
-    info = `Detector on ${detector.ep === "webgpu" ? "the GPU (WebGPU)" : "the CPU (WASM)"}${detector.fallback ? ` · ${detector.fallback}` : ""}`;
+  let detector: AutoDetector | null = null;
+  /** Open the models of `list` (first-use download dialog per model). */
+  async function getDetector(list: Cat[]): Promise<AutoDetector> {
+    detector ??= new AutoDetector(settings.ai.gpu);
+    if (!(await detector.prepare(list))) throw new Error("cancelled");
+    info = `Detectors on ${detector.where}`;
     return detector;
   }
+  /** Categories that are switched on but not looked for in this file yet. */
+  const missing = (it: Item) => wanted.filter((c) => !it.scanned.includes(c));
 
   async function detectImage(it: Item) {
-    if (it.dets) return;
+    const need = missing(it);
+    if (!need.length) return;
     it.status = "working";
     try {
       const img = await imageOf(it);
       const t0 = performance.now();
-      it.dets = await (await getDetector()).detect(img as Src);
+      const d = await getDetector(need);
+      const r = await d.run(img as Src, need);
+      it.dets = [...(it.dets ?? []), ...r.dets];
+      if (r.lines) it.lines = r.lines;
+      it.scanned = [...it.scanned, ...need];
       info += ` · ${Math.round(performance.now() - t0)} ms`;
       it.status = "ready";
     } catch (e) {
-      it.status = "failed";
+      it.status = it.dets ? "ready" : "failed";
       it.error = e instanceof Error ? e.message : String(e);
       throw e;
     }
   }
 
   async function detectClip(it: Item) {
-    if (it.frames && it.rate === rate) return;
+    if (it.frames && it.rate === rate && !missing(it).length) return;
     it.status = "working";
-    step = "Looking for faces…";
+    step = `Looking for ${wanted.map((c) => PLURAL[c]).join(", ")}…`;
     progress = 0;
     stopper = new Stopper();
     try {
-      const d = await getDetector();
+      const d = await getDetector(wanted);
       const inf = it.info ?? (it.info = await videoInfo(it.path));
-      it.frames = await detectVideo(it.path, inf, d, rate, stopper, (f) => (progress = f));
+      const scanCats = [...wanted];
+      const text: { t: number; lines: OcrLine[] }[] = [];
+      const perFrame: FrameDetector = async (bmp, file, t, k) => {
+        const r = await d.run(bmp as unknown as Src, scanCats, { tiles: false, floor: 0.1, ocrPath: file });
+        if (r.lines) text.push({ t, lines: r.lines.map((l) => ({ words: l.words.map((w) => ({ text: w.text, x: w.x * k, y: w.y * k, w: w.w * k, h: w.h * k })) })) });
+        return r.dets.map((x) => ({ ...x, x: x.x * k, y: x.y * k, w: x.w * k, h: x.h * k }));
+      };
+      it.frames = await detectVideo(it.path, inf, perFrame, rate, stopper, (f) => (progress = f));
+      it.frameText = text;
+      it.scanned = scanCats;
       it.rate = rate;
       it.offTracks = [];
       it.status = "ready";
@@ -221,6 +279,7 @@
     if (!it) return;
     if (id[0] === "m") { const m = it.manual.find((x) => `m${x.id}` === id); if (m) m.on = !m.on; }
     else if (id[0] === "d") { const n = Number(id.slice(1)); const k = it.off.indexOf(n); if (k >= 0) it.off.splice(k, 1); else it.off.push(n); }
+    else if (id[0] === "x") { const n = Number(id.slice(1)); const k = it.offText.indexOf(n); if (k >= 0) it.offText.splice(k, 1); else it.offText.push(n); }
     else if (id[0] === "t") {
       const n = Number(id.slice(1));
       if (n >= 1000) { const m = it.manual.find((x) => 1000 + x.id === n); if (m) m.on = !m.on; }
@@ -237,10 +296,10 @@
     showResult = false;
   }
 
-  /** Faces of an item that will be hidden (padded, in image pixels). */
-  function imageBoxes(it: Item): Box[] {
-    const faces = (it.dets ?? []).flatMap((d, i) => (d.score >= minScore && !it.off.includes(i) ? [padBox(d, padding, it.w, it.h)] : []));
-    return [...faces, ...it.manual.filter((m) => m.on).map((m) => padBox(m.box, padding, it.w, it.h))];
+  /** What will be hidden in an image (padded, in image pixels); only faces keep the chosen shape, the rest are rectangles. */
+  function imageBoxes(it: Item): (Box & { rect?: boolean })[] {
+    const auto = shown(it).flatMap((x) => (x.off ? [] : [{ ...padBox(x.d, padOfCat(x.d.cat), it.w, it.h), rect: (x.d.cat ?? "face") !== "face" }]));
+    return [...auto, ...it.manual.filter((m) => m.on).map((m) => padBox(m.box, padding, it.w, it.h))];
   }
 
   async function updateResult() {
@@ -260,7 +319,7 @@
     if (old) URL.revokeObjectURL(old);
   }
   $effect(() => {
-    void [showResult, mode, shape, strength, padding, minScore, cur?.off.length, cur?.manual.length, cur?.manual.map((m) => m.on).join(), cur?.dets];
+    void [showResult, mode, shape, strength, padding, sens, wanted.join(), textFilter, cur?.off.length, cur?.offText.length, cur?.lines, cur?.manual.length, cur?.manual.map((m) => m.on).join(), cur?.dets];
     if (showResult && cur?.kind === "image") void updateResult();
   });
 
@@ -297,7 +356,7 @@
     try {
       const tr = tracksOf(it).filter((x) => !it.offTracks.includes(x.id));
       const man = it.manual.filter((m) => m.on).map((m) => staticTrack(1000 + m.id, m.box, inf.duration));
-      const r = await renderVideo(it.path, out, inf, [...tr, ...man], { mode, strength, padding, encoder }, stopper, (f) => (progress = f));
+      const r = await renderVideo(it.path, out, inf, [...tr, ...man], { mode, strength, padding, padScale, encoder }, stopper, (f) => (progress = f));
       info = `Encoder: ${r.enc.label}`;
       it.out = out;
       it.status = "saved";
@@ -367,7 +426,7 @@
       await detectClip(it);
       const tr = tracksOf(it).filter((x) => !it.offTracks.includes(x.id));
       const man = it.manual.filter((m) => m.on).map((m) => staticTrack(1000 + m.id, m.box, inf.duration));
-      await renderVideo(it.path, tmp, inf, [...tr, ...man], { mode, strength, padding, encoder, range: { start: t, duration: 5 } }, stopper, (f) => (progress = f));
+      await renderVideo(it.path, tmp, inf, [...tr, ...man], { mode, strength, padding, padScale, encoder, range: { start: t, duration: 5 } }, stopper, (f) => (progress = f));
       const v = await videoFileUrl(tmp);
       clipUrl = v.url;
       clipRevoke = v.revoke;
@@ -390,7 +449,28 @@
     return () => { revokeStage(); closeClip(); clearTimeout(stillTimer); stopper?.stop(); if (import.meta.env.DEV) delete w.__kitBlurFaces; };
   });
   $effect(() => onDrop((p) => void add(p)));
-  const found = $derived(cur?.kind === "image" ? stageBoxes.filter((b) => !b.manual && true).length : tracks.filter((x) => !x.manual).length);
+  /** "3 faces, 1 plate" (what is found of the switched-on categories) */
+  const summary = $derived.by(() => {
+    const n: Record<string, number> = {};
+    const list = cur?.kind === "image" ? stageBoxes.filter((b) => !b.manual).map((b) => b.cat) : tracks.filter((x) => !x.manual).map((x) => x.cat);
+    for (const c of list) n[c ?? "face"] = (n[c ?? "face"] ?? 0) + 1;
+    const parts = CATS.filter((c) => cats[c.id]).map((c) => `${n[c.id] ?? 0} ${(n[c.id] ?? 0) === 1 ? SINGULAR[c.id] : PLURAL[c.id]}`);
+    return parts.join(", ");
+  });
+  // switching a category on looks for it in the open photo (videos: "Scan again")
+  $effect(() => {
+    void wanted.join();
+    untrack(() => {
+      const it = cur;
+      if (it?.kind === "image" && stageW && it.status !== "working" && missing(it).length) {
+        const need = missing(it);
+        void detectImage(it).catch((e) => {
+          if (e instanceof Error && e.message === "cancelled") for (const c of need) cats[c] = false;
+          else err = e instanceof Error ? e.message : String(e);
+        });
+      }
+    });
+  });
 </script>
 
 <ToolHeader />
@@ -405,14 +485,14 @@
         <small id="bf-progress">{step || "Working…"} {Math.round(progress * 100)}%{batch && batch.total > 1 ? ` · file ${Math.min(batch.done + 1, batch.total)} of ${batch.total}` : ""}</small>
         <button id="bf-stop" class="outline" onclick={stop}>Stop</button>
       {:else}
-        <button id="bf-save" class="primary" disabled={busy || !items.length} onclick={() => run(items)}>{items.length > 1 ? `Hide faces in all ${items.length}` : "Hide faces and save"}</button>
+        <button id="bf-save" class="primary" disabled={busy || !items.length || !wanted.length} onclick={() => run(items)}>{items.length > 1 ? `Hide in all ${items.length}` : "Hide and save"}</button>
         {#if items.length > 1}<button id="bf-save-one" disabled={busy || !cur} onclick={() => run(cur ? [cur] : [])}>Only this one</button>{/if}
       {/if}
     </div>
   </div>
 
   {#if !items.length}
-    <button class="drop" id="bf-drop" onclick={pick}><Icon name="shield" /><span>Drop photos or videos here or click to add</span><small>Faces are found on this PC. Nothing is uploaded.</small></button>
+    <button class="drop" id="bf-drop" onclick={pick}><Icon name="shield" /><span>Drop photos or videos here or click to add</span><small>Faces, plates, people, text and screens are found on this PC. Nothing is uploaded.</small></button>
   {:else}
     <div class="layout">
       <section class="main">
@@ -432,14 +512,14 @@
           {#if err}<p class="err" role="alert" id="bf-error">{err}</p>{/if}
           <div class="between">
             <small id="bf-found">
-              {#if cur.kind === "image"}{cur.status === "working" ? "Looking for faces…" : `${found} face${found === 1 ? "" : "s"} found`}{:else if cur.frames}{`${found} face${found === 1 ? "" : "s"} tracked`}{:else}Not scanned yet{/if}
+              {#if !wanted.length}Switch on something to look for{:else if cur.kind === "image"}{cur.status === "working" ? "Looking…" : `${summary} found`}{:else if cur.frames}{`${summary} tracked`}{missing(cur).length ? ` · scan again to include ${missing(cur).map((c) => PLURAL[c]).join(", ")}` : ""}{:else}Not scanned yet{/if}
               · click a box to switch it off, drag on the picture to add one
             </small>
             {#if cur.kind === "image"}
               <div class="seg" role="group" aria-label="Preview"><button id="bf-view-boxes" class:on={!showResult} onclick={() => (showResult = false)}>Boxes</button><button id="bf-view-result" class:on={showResult} onclick={() => (showResult = true)}>Result</button></div>
             {:else}
               <div class="flex">
-                <button id="bf-find" disabled={busy} onclick={findFaces}>{cur.frames && cur.rate === rate ? "Scan again" : "Find faces"}</button>
+                <button id="bf-find" disabled={busy} onclick={findFaces}>{cur.frames && cur.rate === rate ? "Scan again" : "Find"}</button>
                 <button id="bf-clip" disabled={busy} onclick={previewClip} title="Render 5 seconds from the position below with the current settings">Preview 5 s</button>
               </div>
             {/if}
@@ -478,7 +558,7 @@
                 {@const on = tr.manual ? !!cur.manual.find((m) => 1000 + m.id === tr.id)?.on : !cur.offTracks.includes(tr.id)}
                 <label class="chip" class:off={!on}>
                   <input type="checkbox" checked={on} onchange={() => toggle(`t${tr.id}`)} />
-                  {#if tr.manual}Box {tr.id - 1000} · whole video{:else}Face {tr.id} · {fmtTime(Math.max(0, tr.keys[0].t))}–{fmtTime(tr.keys[tr.keys.length - 1].t)}{/if}
+                  {#if tr.manual}Box {tr.id - 1000} · whole video{:else}{catInfo(tr.cat as Cat | undefined).noun} {tr.id} · {fmtTime(Math.max(0, tr.keys[0].t))}–{fmtTime(tr.keys[tr.keys.length - 1].t)}{/if}
                 </label>
               {/each}
             {/if}
@@ -492,7 +572,17 @@
       </section>
 
       <aside class="panel stack opts">
-        <div class="f">Hide faces with
+        <div class="f" id="bf-cats">Look for
+          {#each CATS as c (c.id)}
+            <label class="cat" title={c.hint}><input type="checkbox" id={`bf-cat-${c.id}`} bind:checked={cats[c.id]} /><i style:background={c.colour}></i>{c.label}</label>
+          {/each}
+          {#if cats.text}
+            <label class="inline-opts">Text <select id="bf-text-filter" bind:value={textFilter}>{#each TEXT_FILTERS as f (f.id)}<option value={f.id}>{f.label}</option>{/each}</select></label>
+            <small>Text is found with Windows' text recognition. With a filter only the matching words are hidden (patterns of the Extractor tool).</small>
+          {/if}
+          <small>Each switch loads its detector once (a download the first time, you see its size and licence first). Plates are found best on US plates.</small>
+        </div>
+        <div class="f">Hide with
           <div class="seg" role="group" aria-label="Style">
             <button id="bf-mode-blur" class:on={mode === "blur"} onclick={() => (mode = "blur")}>Blur</button>
             <button id="bf-mode-pixelate" class:on={mode === "pixelate"} onclick={() => (mode = "pixelate")}>Pixelate</button>
@@ -511,13 +601,16 @@
         </div>
         <div class="f">Detection
           <label class="inline-opts">Sensitivity <input id="bf-score" type="range" min="0" max="100" step="2" bind:value={sens} /><b>{sens}</b></label>
-          <small>Higher finds more (and more false) faces. Very small or hidden faces can be missed: add a box by dragging, and always check the result.</small>
+          <small>Higher finds more (and more false) boxes. Small, hidden or unusual things can be missed: add a box by dragging, and always check the result.</small>
         </div>
         <div class="f">Video
           <div class="seg" role="group" aria-label="Scans per second">
             {#each [2, 4, 8] as r}<button id={`bf-rate-${r}`} class:on={rate === r} onclick={() => (rate = r)}>{r}/s</button>{/each}
           </div>
-          <small>How often faces are looked for; boxes are followed in between.</small>
+          <div class="seg" role="group" aria-label="Frames to check">
+            {#each [1, 2, 3] as n}<button id={`bf-rate-f${n}`} class:on={Math.abs(rate - fps / n) < 0.01} onclick={() => (rate = fps / n)} title={n === 1 ? "Check every frame (slow on long videos)" : `Check every ${n === 2 ? "2nd" : "3rd"} frame`}>{n === 1 ? "Every frame" : `Every ${n === 2 ? "2nd" : "3rd"}`}</button>{/each}
+          </div>
+          <small>How often things are looked for; boxes are followed in between. Every frame is the most exact, every 2nd or 3rd frame is faster for long videos.</small>
           {#if encOpt.type === "select" && encOpt.choices.length > 3}
             <label class="inline-opts">Encoder <select id="bf-encoder" bind:value={encoder}>{#each encOpt.choices as c}<option value={c.value}>{c.label}</option>{/each}</select></label>
           {/if}
@@ -537,6 +630,8 @@
   .f :global(label.inline-opts) { white-space: nowrap; }
   .opts :global(select) { width: 100%; }
   .f { display: grid; gap: 8px; color: var(--muted); font-size: var(--sm); }
+  .cat { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: var(--sm); }
+  .cat i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
   .f small, .info { color: var(--muted); line-height: 1.4; }
   .files { display: flex; flex-wrap: wrap; gap: 6px; max-height: 96px; overflow: auto; }
   .file { display: flex; align-items: center; border: 1px solid var(--edge); border-radius: 6px; background: var(--panel); max-width: 260px; }

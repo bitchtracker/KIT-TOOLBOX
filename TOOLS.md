@@ -1,6 +1,6 @@
 # Kit: all tools
 
-Every tool in Kit, grouped by the sidebar categories. Generated from the tool registry in `app/src/lib/tools/` (version 0.17.0: 160 tools) by `app/scripts/gen-tools-md.mjs`.
+Every tool in Kit, grouped by the sidebar categories. Generated from the tool registry in `app/src/lib/tools/` (version 0.18.0: 160 tools) by `app/scripts/gen-tools-md.mjs`.
 
 **Uses Internet** = needs the internet; **Internet optional** = works offline, with online features. Everything else runs fully offline.
 
@@ -157,7 +157,7 @@ Every tool in Kit, grouped by the sidebar categories. Generated from the tool re
 | Tool | What it does | Network |
 |---|---|---|
 | **Ask a Document** | Chat with your PDF, Word and text files; answers cite the page they come from | Internet optional |
-| **Blur Faces** | Find faces in photos and videos and blur, pixelate or black them out |  |
+| **Auto Blur** | Faces, license plates, people, text and screens: find them in photos and videos and blur, pixelate or black them out |  |
 | **Make PDF Searchable** | Add an invisible text layer to scanned PDFs so you can search and copy their text |  |
 | **Remove Background** | Cut the subject out of a photo: transparent, a new colour, a blurred background or another picture |  |
 | **Summarize** | Summarize a text, document or transcript with your own LLM server or cloud provider | Internet optional |
