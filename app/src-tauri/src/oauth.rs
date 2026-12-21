@@ -224,6 +224,13 @@ mod tests {
         assert!(e.starts_with("portbusy:"), "{e}");
     }
 
+    /// Audit RN-5 (Medium): `%aé` slices through a multi-byte character and panics. Expected to fail until 6G (`cargo test -- --ignored`).
+    #[test]
+    #[ignore = "audit RN-5: expected to fail until 6G"]
+    fn decoding_never_panics_on_multibyte_text() {
+        assert_eq!(pct_decode("%aé"), "%aé");
+    }
+
     #[test]
     fn decodes_queries() {
         let q = query("code=a%2Fb&state=x+y&flag&bad=%zz&end=%4");

@@ -841,3 +841,21 @@ pub fn run() {
             }
         });
 }
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+
+    /// Audit TT-4 (High): `unique_path` only looks at the disk, so two jobs asking for the same name get the same path and
+    /// the second `ffmpeg -y` overwrites the first one's output. Expected to fail until 6G (`cargo test -- --ignored`).
+    #[test]
+    #[ignore = "audit TT-4: expected to fail until 6G"]
+    fn two_callers_never_get_the_same_output_path() {
+        let d = std::env::temp_dir().join(format!("kit-audit-unique-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let a = unique_path(d.to_string_lossy().to_string(), "result.mp4".into());
+        let b = unique_path(d.to_string_lossy().to_string(), "result.mp4".into());
+        let _ = std::fs::remove_dir_all(&d);
+        assert_ne!(a, b, "the name was handed out twice");
+    }
+}

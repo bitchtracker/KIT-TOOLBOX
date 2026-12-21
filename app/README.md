@@ -45,6 +45,25 @@ Rules every tool follows:
   - `src/lib/migrate.ts` remaps favorites, recents and saved `toolOptions` from the old tool IDs on load (`kit.settings.v1`), including Compress to Size options → Compress Video `mode: "size"`.
 - **Tests:** `scripts/unit/search.test.ts` covers aliases, typos, ranking and migration; `scripts/unit/system.test.ts` unchanged; Rust tests now 11 (hotkey accelerator parsing). CDP checks run against `tauri dev` (see below); release smoke checks 141 tools, counts (Video 28, Images 20), Screenshot and the merged tools.
 
+## Release notes 6F: Full bug and security audit (report only, no version change)
+A read-through and test of the whole program after 0.21.0. **Nothing was fixed and the version stays 0.21.0**; the fixes come in 6G. The report is **[AUDIT-PHASE6.md](../AUDIT-PHASE6.md)** (every finding with severity, location, what happens, how to reproduce, suggested fix and effort, sorted Critical → Low).
+
+| Severity | Count |
+|---|---:|
+| Critical | 1 |
+| High | 21 |
+| Medium | 106 |
+| Low | 98 |
+| **Total** | **226** (after merging 19 duplicate reports) |
+
+- **Critical:** option values of type colour/time reach ffmpeg filtergraphs unchecked, so an MCP client can make Kit render the text of any local file into an output (proved with the real ffmpeg).
+- **High, in short:** no CSP and an open command surface (ExifTool `-if` runs Perl), clipboard history stores password-manager secrets, `recycle` can delete permanently, Uninstall App never starts the uninstaller, Eject needs admin and forces dismounts, downloads and the bundled engines can skip checksums, Split Video hangs on a zero part length, in-place metadata strip can lose the original, concurrent jobs can overwrite each other's output, the MCP log keeps generated passwords, MCP "always allow" trusts a self-reported name, Data/JSON/CSV/XML converters change data silently, Diff and Coordinate tools show wrong output, the Environment editor can rename the wrong variable.
+- **Tools run:** `cargo audit` (0 vulnerabilities), `cargo deny` (config `src-tauri/deny.toml`; 5 transitive MPL-2.0 crates need the owner's decision), `npm audit` (0), `cargo clippy` (default and pedantic, plus a panic-surface pass), and a fuzz/property pass over the parsers.
+- **Regression tests (expected to fail until 6G):** `node scripts/unit/audit-regress.test.ts` (7 cases; prints XFAIL, exits 0, and exits 1 with XPASS once a bug is fixed so the case gets turned into a normal test) and `cargo test --lib -- --ignored` (2 cases). The rest of the suite is unchanged and passes.
+- **Estimated effort for 6G:** Critical + High about 6.5 working days; adding the data-loss and security-flavoured Medium findings about 12 more; everything about 54 days (see the report).
+- **Covered / not covered:** all Rust modules, the tool registry and every file-tool module, every `src/lib` module and every tool component were read by at least one reviewer; Appendix B of the report lists, per slice, what was only grepped or sampled (mostly pure-presentation parts of converter screens, the long UI-walk bodies of some CDP test scripts and parts of the data tables). Nothing was run in the GUI except by the lead for the key proofs. Follow-up sessions can pick up Appendix B.
+- **Found on the way (tests):** some AI test scripts delete the user's installed AI models (e.g. `whisper-tiny`) from `%APPDATA%\Kit\models`; the report lists it (TS-18) with the other test-hygiene findings.
+
 ## Release notes 6E: MCP server (round 21, version 0.21.0)
 **Tools:** no count change (**160**). Settings → **MCP server** (off by default) lets AI agents that speak the Model Context Protocol (Hermes Agent, Claude Desktop, Cursor, VS Code, …) use Kit's tools: 80 file tools and 16 text/developer tools are offered, as **96 MCP tools** generated from the tool registry.
 
