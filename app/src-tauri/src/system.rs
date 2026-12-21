@@ -9,11 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-pub(crate) fn kit_data() -> PathBuf {
-    let d = dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("Kit");
-    let _ = std::fs::create_dir_all(&d);
-    d
-}
+pub(crate) use crate::paths::kit_data;
 
 pub(crate) fn read_json(name: &str) -> Option<serde_json::Value> {
     std::fs::read_to_string(kit_data().join(name)).ok().and_then(|s| serde_json::from_str(&s).ok())

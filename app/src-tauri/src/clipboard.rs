@@ -35,7 +35,7 @@ static STORE: LazyLock<Mutex<Store>> = LazyLock::new(|| {
 const MAX_UNPINNED: usize = 100;
 
 fn data_dir() -> PathBuf {
-    let d = dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("Kit").join("clipboard");
+    let d = crate::paths::kit_data().join("clipboard");
     let _ = std::fs::create_dir_all(&d);
     d
 }

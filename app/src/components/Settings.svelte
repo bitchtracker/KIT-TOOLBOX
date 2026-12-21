@@ -6,7 +6,8 @@
   import SettingsEngines from "./SettingsEngines.svelte";
   import { LICENSES } from "../lib/aimodels";
   import { getVersion } from "@tauri-apps/api/app";
-  import { engines, defaultOutputRoot, reveal } from "../lib/backend";
+  import { engines, defaultOutputRoot, openPath, reveal } from "../lib/backend";
+  import { invoke } from "@tauri-apps/api/core";
   import { ACCENTS, applyAppearance, nav, saveSettings, settings, toast, ui } from "../lib/state.svelte";
   import { syncKeepAwake } from "../lib/jobs.svelte";
   import { encoderState, loadEncoders } from "../lib/encoder.svelte";
@@ -44,6 +45,10 @@
     settings.outputRoot = await defaultOutputRoot();
     saveSettings();
   }
+  let dataInfo = $state<{ portable: boolean; dir: string } | null>(null);
+  $effect(() => {
+    void invoke<{ portable: boolean; dir: string }>("data_info").then((i) => (dataInfo = i)).catch(() => {});
+  });
   function set<K extends keyof typeof settings>(k: K, v: (typeof settings)[K]) {
     settings[k] = v;
     saveSettings();
@@ -144,6 +149,17 @@
           <button class:on={settings.density === "comfortable"} onclick={() => set("density", "comfortable")}>Comfortable</button>
         </div>
       </div>
+    </section>
+
+    <section class="panel stack" id="settings-data" data-portable={dataInfo?.portable ?? false}>
+      <h2>Data {#if dataInfo?.portable}<small>Portable mode</small>{/if}</h2>
+      <div class="between">
+        <div class="grow">{dataInfo?.portable ? "Everything Kit saves is in this folder next to Kit:" : "Kit keeps its data (caches, backups, downloaded models, clipboard history) in:"}<br /><small class="cut block" id="data-dir">{dataInfo?.dir ?? "…"}</small></div>
+        <button class="outline" id="open-data-folder" disabled={!dataInfo} onclick={() => dataInfo && openPath(dataInfo.dir).catch((e) => toast(String(e)))}>Open data folder</button>
+      </div>
+      {#if dataInfo?.portable}
+        <small id="portable-note">Portable mode: settings, favourites, engine updates, downloaded models, clipboard history and temporary files stay in that folder, so you can move the whole Kit folder. Windows registry and Start menu are not touched. <b>API keys are the exception:</b> they live in Windows Credential Manager of this Windows user and do not travel with the folder; on another PC or user, enter them again.</small>
+      {/if}
     </section>
 
     <section class="panel stack">

@@ -154,7 +154,7 @@
         <small>You will see these labels on tool cards and tool pages. “Uses Internet” tools cannot work without a connection; “Internet optional” tools work offline and go online only for an option you choose.</small>
 
       {:else if cur === "engines"}
-        <p>Kit uses free programs (FFmpeg, yt-dlp, qpdf, 7-Zip, ExifTool) to do the work. Newer versions can be fetched from their official release pages.</p>
+        <p>Kit uses free programs (FFmpeg, yt-dlp, qpdf, 7-Zip, ExifTool) to do the work. Newer versions can be fetched from their official release pages. yt-dlp is not part of the installer: Kit downloads it the first time a link tool needs it.</p>
         <div class="modes" role="radiogroup" aria-label="Engine updates">
           {#each UPDATE_MODES as m (m.v)}
             <label class="mode" class:on={settings.engineUpdates.mode === m.v}>

@@ -34,9 +34,7 @@ const CANDIDATES: [(&str, &str, &str, &str); 9] = [
 ];
 
 fn data_dir() -> PathBuf {
-    let d = dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("Kit");
-    let _ = std::fs::create_dir_all(&d);
-    d
+    crate::paths::kit_data()
 }
 
 fn cache_path() -> PathBuf {

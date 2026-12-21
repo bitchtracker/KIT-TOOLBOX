@@ -478,7 +478,7 @@ pub async fn ai_oauth_post(state: State<'_, Arc<Ai>>, id: String, url: String, b
 // ---------------------------------------------------------------- Model manager
 
 fn models_dir() -> PathBuf {
-    let d = dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("Kit").join("models");
+    let d = crate::paths::kit_data().join("models");
     let _ = std::fs::create_dir_all(&d);
     d
 }

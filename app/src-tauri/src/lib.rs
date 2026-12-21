@@ -26,6 +26,7 @@ mod sysinfo;
 // Phase 4D
 mod ai;
 mod oauth;
+mod paths;
 mod tts;
 mod ocrwords;
 // Phase 5C
@@ -609,6 +610,8 @@ fn setup_suppressed() -> bool {
 }
 
 pub fn run() {
+    paths::init();
+    native::ensure_webview2();
     let awake = Arc::new(AtomicBool::new(false));
     {
         // Keep-awake ticker: while a job runs, tell Windows the system is in use.
@@ -700,6 +703,7 @@ pub fn run() {
             ai::ai_exec,
             ai::ai_set_servers,
             ai::ai_http,
+            paths::data_info,
             ai::ai_oauth_post,
             oauth::oauth_bind,
             oauth::oauth_wait,

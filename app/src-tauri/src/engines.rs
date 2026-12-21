@@ -67,7 +67,7 @@ fn engines_root() -> PathBuf {
             return PathBuf::from(p); // tests keep their engine cache away from the real one
         }
     }
-    dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("Kit").join("engines")
+    crate::paths::kit_local().join("engines")
 }
 
 #[derive(Serialize, Deserialize, Default, Clone)]

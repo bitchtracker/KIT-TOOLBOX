@@ -28,12 +28,19 @@ function ensureListener() {
 let seq = 0;
 export const newProcId = (prefix = "p") => `${prefix}-${Date.now().toString(36)}-${(seq++).toString(36)}`;
 
+/**
+ * Engines that are not in the installer wait here until they are installed: `engines.svelte.ts` registers a hook for
+ * `yt-dlp` that shows the first-use download dialog. A hook that throws (the user said no) stops the run.
+ */
+export const beforeRun: Record<string, () => Promise<void>> = {};
+
 /** Run an engine (ffmpeg, ffprobe, yt-dlp, qpdf, soffice) and stream its output lines. */
 export async function runProcess(
   program: string,
   args: string[],
   opts: { id?: string; onLine?: LineHandler; cwd?: string; keepLines?: number; stdin?: boolean } = {},
 ): Promise<ProcResult> {
+  await beforeRun[program]?.();
   await ensureListener();
   const id = opts.id ?? newProcId(program);
   if (opts.onLine) handlers.set(id, opts.onLine);
@@ -51,8 +58,10 @@ export async function runProcess(
   }
 }
 
-export const runCapture = (program: string, args: string[]) =>
-  invoke<ProcResult>("run_capture", { program, args });
+export const runCapture = async (program: string, args: string[]) => {
+  await beforeRun[program]?.();
+  return invoke<ProcResult>("run_capture", { program, args });
+};
 export const cancelProcess = (id: string) => invoke<void>("cancel_process", { id });
 export const expandPaths = (paths: string[]) => invoke<FileEntry[]>("expand_paths", { paths });
 export const readText = (path: string) => invoke<string>("read_text", { path });

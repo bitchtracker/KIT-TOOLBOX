@@ -13,10 +13,10 @@ Requirements (Windows 10/11): [Node.js](https://nodejs.org) 22 or newer, the [Ru
 ```bash
 cd app
 npm install
-bash scripts/fetch-engines.sh   # downloads FFmpeg, yt-dlp, qpdf, 7-Zip, ExifTool into src-tauri/bin (git-bash)
+bash scripts/fetch-engines.sh   # downloads FFmpeg, qpdf, 7-Zip, ExifTool into src-tauri/bin (git-bash); add --with-yt-dlp for the tests that run it
 ```
 
-`fetch-engines.sh` downloads separate programs under their own licenses (for example a GPL build of FFmpeg). They are not part of this repository.
+`fetch-engines.sh` downloads separate programs under their own licenses (for example a GPL build of FFmpeg). They are not part of this repository. yt-dlp is not in the installer: Kit downloads it the first time a link tool needs it.
 
 ## Run
 
@@ -24,6 +24,7 @@ bash scripts/fetch-engines.sh   # downloads FFmpeg, yt-dlp, qpdf, 7-Zip, ExifToo
 cd app
 npm run tauri dev      # development window
 npm run tauri build    # installer in src-tauri/target/release/bundle
+node scripts/build-portable.mjs   # after the build: Kit_<version>_x64-portable.zip (unzip anywhere, nothing is installed; data stays in its data\ folder)
 npm run check          # type check
 ```
 

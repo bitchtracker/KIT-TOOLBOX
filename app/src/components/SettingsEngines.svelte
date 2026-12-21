@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { invoke } from "@tauri-apps/api/core";
   import NetworkBadge from "./NetworkBadge.svelte";
   import { openUrl } from "../lib/backend";
-  import { checkAll, eng, installEngine, refreshList, rollbackEngine, setEngineInterval, setEngineMode, statusOf, updatesOff, type EngineRow } from "../lib/engines.svelte";
+  import { ON_DEMAND, checkAll, ensureEngine, eng, installEngine, refreshList, rollbackEngine, setEngineInterval, setEngineMode, statusOf, updatesOff, type EngineRow } from "../lib/engines.svelte";
   import { UPDATE_MODES, shortVersion, type CheckInterval } from "../lib/engineupdate";
   import { settings, toast } from "../lib/state.svelte";
 
@@ -13,8 +14,10 @@
     { v: "weekly", label: "Weekly" },
   ];
 
+  let where = $state("");
   $effect(() => {
     void refreshList().catch(() => {});
+    void invoke<string>("engines_root_path").then((p) => (where = p)).catch(() => {});
   });
 
   const setMode = setEngineMode;
@@ -32,7 +35,9 @@
     if (m < 48 * 60) return `${Math.round(m / 60)} h ago`;
     return new Date(ms).toLocaleDateString();
   };
+  const missing = (r: EngineRow) => !r.installed && !!ON_DEMAND[r.id];
   const statusText = (r: EngineRow) => {
+    if (missing(r)) return "Not installed: downloaded the first time a tool needs it";
     switch (statusOf(r)) {
       case "installing": return "Updating…";
       case "available": return `Update available: ${shortVersion(r.id, r.latest?.version)}`;
@@ -51,7 +56,7 @@
     <h2>Engine updates</h2>
     <NetworkBadge network="required" note="Asks GitHub and exiftool.org for new versions and downloads them when you allow it" />
   </div>
-  <small>The free programs that do the actual work. Updated copies are kept in <code>%LOCALAPPDATA%\Kit\engines</code>; the copies installed with Kit are never changed and stay as the fallback.</small>
+  <small>The free programs that do the actual work. Updated copies are kept in <code>{where || "%LOCALAPPDATA%\\Kit\\engines"}</code>; the copies installed with Kit are never changed and stay as the fallback. yt-dlp is not part of the installer: it is downloaded when a tool first needs it (or with Install here).</small>
 
   <div class="stack-s" role="radiogroup" aria-label="Engine updates">
     {#each MODES as m (m.v)}
@@ -81,13 +86,14 @@
           {@const st = statusOf(r)}
           <tr data-engine={r.id} data-status={st}>
             <td><b>{r.name}</b></td>
-            <td title={r.source === "updated" ? `Updated copy; bundled: ${r.bundled ?? "?"}` : "Installed with Kit"}>{shortVersion(r.id, r.installed)}<small class="block">{r.source === "updated" ? "updated" : "bundled"}</small></td>
+            <td title={r.source === "updated" ? `Updated copy; bundled: ${r.bundled ?? "?"}` : "Installed with Kit"}>{missing(r) ? "not installed" : shortVersion(r.id, r.installed)}<small class="block">{missing(r) ? `${ON_DEMAND[r.id]?.size}` : r.source === "updated" ? "updated" : "bundled"}</small></td>
             <td>{r.latest ? shortVersion(r.id, r.latest.version) : "—"}{#if r.latest && !r.latest.sha256}<small class="block warn" title="The publisher lists no checksum for this download">not checksum-verified</small>{/if}</td>
             <td><small class="cut">{r.latest?.source ?? "—"}</small></td>
             <td><small>{when(r.checkedAt)}</small></td>
             <td class:err={st === "error"} class:good={st === "uptodate"} class:warn={st === "available"}><small class="status" title={st === "error" ? r.error : ""}>{statusText(r)}</small></td>
             <td>
               <div class="acts">
+              {#if missing(r)}<button class="outline" data-act="install" onclick={() => ensureEngine(r.id).catch(() => {})}>Install</button>{/if}
               {#if canUpdate(r)}<button class="outline" data-act="update" disabled={!!eng.installing[r.id]} onclick={() => installEngine(r.id)}>Update</button>{/if}
               {#if r.source === "updated"}<button data-act="rollback" disabled={!!eng.installing[r.id]} title={r.previous === "bundled" ? "Back to the version installed with Kit" : `Back to ${shortVersion(r.id, r.previous)}`} onclick={() => rollbackEngine(r.id)}>Roll back</button>{/if}
               {#if r.latest}<button class="icon" aria-label="Release notes" title="Release notes" onclick={() => openUrl(r.latest!.notesUrl).catch(() => toast("Could not open the release notes"))}>↗</button>{/if}

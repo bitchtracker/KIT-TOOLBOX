@@ -6,7 +6,8 @@ import { join, resolve } from "node:path";
 import { connect } from "./cdp.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const port = Number(process.argv[2] ?? 9334);
+const portable = process.argv.includes("--portable");
+const port = Number(process.argv.slice(2).find((a) => /^\d+$/.test(a)) ?? 9334);
 const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
 const page = targets.find((t) => t.type === "page");
 const ws = new WebSocket(page.webSocketDebuggerUrl);
@@ -43,7 +44,8 @@ const r = await ev(`(async () => {
   const e = await inv("engines");
   const f = await inv("run_capture", { program: "ffmpeg", args: ["-hide_banner", "-version"] });
   const q = await inv("run_capture", { program: "qpdf", args: ["--version"] });
-  const y = await inv("run_capture", { program: "yt-dlp", args: ["--version"] });
+  // yt-dlp is not in the installer (6D): it is downloaded on first use, so "not installed" is the expected answer here
+  const y = await inv("run_capture", { program: "yt-dlp", args: ["--version"] }).then((r) => r, () => ({ stdout: "not installed (downloaded on first use)" }));
   const o = await inv("ocr_languages");
   await inv("make_dir", { path: ${JSON.stringify(join(ROOT, "test", "out"))} });
   const c = await inv("run_capture", { program: "ffmpeg", args: ["-hide_banner", "-y", "-i", ${JSON.stringify(src)}, "-vn", "-c:a", "libmp3lame", ${JSON.stringify(out)}] });
@@ -167,9 +169,11 @@ const r2 = await ev(`(async () => {
   const eEng = await inv("engines");
   // (a machine where the user already installed an update resolves that engine from the engine cache instead)
   const ffUpdated = eList.find((r) => r.id === "ffmpeg")?.source === "updated";
-  const engineCheck = { rows: eList.length, allBundled: eList.every((r) => !!r.installed && (r.source === "bundled" || r.source === "updated")), updated: eList.filter((r) => r.source === "updated").map((r) => r.id), ffmpegFromBundle: ffUpdated ? eEng.ffmpeg_dir !== eEng.bin_dir : eEng.ffmpeg_dir === eEng.bin_dir };
+  const engineCheck = { rows: eList.length, allBundled: eList.filter((r) => r.id !== "yt-dlp").every((r) => !!r.installed && (r.source === "bundled" || r.source === "updated")), updated: eList.filter((r) => r.source === "updated").map((r) => r.id), ffmpegFromBundle: ffUpdated ? eEng.ffmpeg_dir !== eEng.bin_dir : eEng.ffmpeg_dir === eEng.bin_dir };
   // First-run setup (Phase 5D): the smoke run is started with KIT_NO_SETUP=1, so the intro must not be on screen.
   const setupCheck = { suppressed: await inv("setup_suppressed"), overlay: !!document.querySelector("#setup-overlay") };
+  const dataInfo = await inv("data_info");
+  const ytRow = eList.find((r) => r.id === "yt-dlp");
   const e = await inv("engines");
   const bin = String(e.bin_dir).replace(/^[\\\\][\\\\][?][\\\\]/, "");
   const size = (p) => inv("file_size", { path: p }).then((n) => n, (err) => -1);
@@ -178,16 +182,19 @@ const r2 = await ev(`(async () => {
   console.error = oe;
   window.removeEventListener("error", onErr);
   window.removeEventListener("unhandledrejection", onErr);
-  return { sidebar, allTools, opened, keybinds, engineCheck, setupCheck, binDir: bin, exiftoolExe, exiftoolPl, errors, uiVersion };
+  return { sidebar, allTools, opened, keybinds, engineCheck, setupCheck, dataInfo, ytMissing: !ytRow?.installed, binDir: bin, exiftoolExe, exiftoolPl, errors, uiVersion };
 })()`);
 console.log(JSON.stringify(r2, null, 2));
-const EXPECT_VERSION = "0.19.0";
-const installer = join(ROOT, "src-tauri", "target", "release", "bundle", "nsis", `Kit_${EXPECT_VERSION}_x64-setup.exe`);
+const EXPECT_VERSION = "0.20.0";
+const installer = portable ? join(ROOT, "src-tauri", "target", "release", "bundle", "portable", `Kit_${EXPECT_VERSION}_x64-portable.zip`) : join(ROOT, "src-tauri", "target", "release", "bundle", "nsis", `Kit_${EXPECT_VERSION}_x64-setup.exe`);
 const openOk = Object.entries(r2.opened).every(([n, o]) => o.found && o.heading === n && o.errors.length === 0);
 const expectCats = { All: 160, Video: 28, Audio: 16, Images: 20, PDF: 21, Documents: 7, Files: 12, "AI Tools": 8, Converters: 4, Developer: 24, System: 20 };
 const catsOk = Object.entries(expectCats).every(([c, n]) => r2.sidebar[c] === n);
+const norm = (p) => String(p).replace(/^[\\][\\][?][\\]/, "").toLowerCase();
+const dataOk = portable ? r2.dataInfo.portable && norm(r2.dataInfo.dir) === norm(r2.binDir.replace(/[\\]bin$/i, "") + "\\data") : !r2.dataInfo.portable;
+console.log(`data folder: ${r2.dataInfo.dir} (portable=${r2.dataInfo.portable}, expected portable=${portable}); yt-dlp not bundled: ${r2.ytMissing}`);
 const versionOk = r2.uiVersion === EXPECT_VERSION && existsSync(installer);
-const ok2 = r2.allTools === 160 && catsOk && versionOk && openOk && r2.exiftoolExe > 0 && r2.exiftoolPl > 0 && r2.errors.length === 0 && r2.keybinds.found && r2.keybinds.heading === "Keybinds" && r2.keybinds.rows >= 40 && r2.keybinds.errors.length === 0 && r2.engineCheck.rows === 5 && r2.engineCheck.allBundled && r2.engineCheck.ffmpegFromBundle && r2.setupCheck.suppressed && !r2.setupCheck.overlay;
+const ok2 = dataOk && r2.allTools === 160 && catsOk && versionOk && openOk && r2.exiftoolExe > 0 && r2.exiftoolPl > 0 && r2.errors.length === 0 && r2.keybinds.found && r2.keybinds.heading === "Keybinds" && r2.keybinds.rows >= 40 && r2.keybinds.errors.length === 0 && r2.engineCheck.rows === 5 && r2.engineCheck.allBundled && r2.engineCheck.ffmpegFromBundle && r2.setupCheck.suppressed && !r2.setupCheck.overlay;
 console.log(`version UI=${r2.uiVersion} (want ${EXPECT_VERSION}), installer ${existsSync(installer) ? "present" : "MISSING"}: ${installer}`);
 console.log(ok2 ? "RELEASE ROUND-3 CHECKS: PASS" : "RELEASE ROUND-3 CHECKS: FAIL");
 

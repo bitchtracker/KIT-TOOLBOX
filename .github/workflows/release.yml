@@ -1,4 +1,4 @@
-# Builds the Windows installer and attaches it to a GitHub Release when a version tag is pushed:
+# Builds the Windows installer and the portable zip and attaches them to a GitHub Release when a version tag is pushed:
 #   git tag v0.19.0 && git push origin v0.19.0
 # The tag must match the version in app/src-tauri/tauri.conf.json.
 name: Release
@@ -51,9 +51,12 @@ jobs:
       - name: Build the installer
         run: npx tauri build
 
+      - name: Build the portable zip
+        run: node scripts/build-portable.mjs
+
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" src-tauri/target/release/bundle/nsis/*-setup.exe \
+          gh release create "$GITHUB_REF_NAME" src-tauri/target/release/bundle/nsis/*-setup.exe src-tauri/target/release/bundle/portable/*-portable.zip \
             --title "Kit ${GITHUB_REF_NAME#v}" --generate-notes

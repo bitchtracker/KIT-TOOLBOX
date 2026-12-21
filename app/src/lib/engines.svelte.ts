@@ -4,7 +4,7 @@
 // everything that touches files or the network is the Rust module engines.rs.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { openUrl } from "./backend";
+import { beforeRun, openUrl } from "./backend";
 import { loadEncoders } from "./encoder.svelte";
 import {
   ENGINE_IDS, REAL_ENDPOINTS, checkDue, fetchLatest, isNewer, shortVersion,
@@ -326,3 +326,84 @@ export function initEngineUpdates() {
     if (settings.engineUpdates.interval !== "startup") void checkAll(false);
   }, 6 * 3600 * 1000);
 }
+
+// ---------------------------------------------------------------- engines that are not in the installer (first use)
+
+/** Engines the installer does not contain: downloaded once, when a tool first needs them. */
+export const ON_DEMAND: Partial<Record<EngineId, { why: string; size: string }>> = {
+  "yt-dlp": { why: "Download Video, YouTube Subtitles, YouTube Thumbnail and the Song Identifier's link mode use yt-dlp to read links.", size: "about 23 MB" },
+};
+
+export const engineDialog = $state<{ open: boolean; id: EngineId | null; phase: "ask" | "working" | "error"; step: string; done: number; total: number; error: string; where: string }>({
+  open: false, id: null, phase: "ask", step: "", done: 0, total: 0, error: "", where: "",
+});
+
+let waiting: { id: EngineId; promise: Promise<void>; resolve: () => void; reject: (e: Error) => void } | null = null;
+
+/** Resolves when `id` is installed. For an on-demand engine that is missing it asks first (what, how big, from where) and downloads. Rejects when the user says no. */
+export async function ensureEngine(id: EngineId): Promise<void> {
+  if (!eng.loaded) await refreshList();
+  if (rowOf(id)?.installed) return;
+  if (!ON_DEMAND[id]) throw new Error(`${rowOf(id)?.name ?? id} is missing from this installation.`);
+  if (waiting?.id === id) return waiting.promise;
+  let resolve!: () => void, reject!: (e: Error) => void;
+  const promise = new Promise<void>((res, rej) => ((resolve = res), (reject = rej)));
+  waiting = { id, promise, resolve, reject };
+  const where = await invoke<string>("engines_root_path").catch(() => "");
+  Object.assign(engineDialog, { open: true, id, phase: "ask", step: "", done: 0, total: 0, error: "", where });
+  return promise;
+}
+
+function closeEngineDialog(err?: Error) {
+  engineDialog.open = false;
+  const w = waiting;
+  waiting = null;
+  if (err) w?.reject(err);
+  else w?.resolve();
+}
+
+/** The dialog's Download button: latest release → download, verify, test → switch on. Works whatever the update mode is. */
+export async function downloadEngineNow() {
+  const id = engineDialog.id;
+  if (!id) return;
+  const name = rowOf(id)?.name ?? id;
+  Object.assign(engineDialog, { phase: "working", step: "downloading", done: 0, total: 0, error: "" });
+  const un = await listen<{ id: string; step: string; done: number; total: number }>("engine-progress", (e) => {
+    if (e.payload.id !== id) return;
+    engineDialog.step = e.payload.step;
+    engineDialog.done = e.payload.done;
+    engineDialog.total = e.payload.total;
+  });
+  try {
+    engineDialog.step = "looking";
+    const f = await fetchLatest(id, http, endpoints(), null);
+    if (f.notModified) throw new Error(`${name}: the publisher's answer was empty.`);
+    const l = f.latest;
+    await invoke("engine_install", { args: { id, version: l.version, url: l.url, sha256: l.sha256, archive: l.archive, expect: testing() ? null : l.expect } });
+    await invoke("engine_activate", { id, version: l.version });
+    await refreshList();
+    closeEngineDialog();
+    toast(`${name} ${shortVersion(id, l.version)} installed`);
+  } catch (e) {
+    const m = String(e instanceof Error ? e.message : e);
+    if (m.startsWith("cancelled")) closeEngineDialog(new Error(`${name} was not downloaded.`));
+    else {
+      engineDialog.phase = "error";
+      engineDialog.error = m.replace(/^(network|timeout|offline|unreachable|tls|blocked|verify|extract|test|disk|busy): /, "");
+    }
+  } finally {
+    un();
+  }
+}
+
+/** The dialog's Cancel button. */
+export async function cancelEngineDialog() {
+  const id = engineDialog.id;
+  if (engineDialog.phase === "working" && id && engineDialog.step !== "looking") {
+    await invoke("engine_cancel", { id });
+    return; // downloadEngineNow() closes the dialog when Rust reports "cancelled"
+  }
+  closeEngineDialog(new Error(`${rowOf(id!)?.name ?? id} was not downloaded.`));
+}
+
+beforeRun["yt-dlp"] = () => ensureEngine("yt-dlp");

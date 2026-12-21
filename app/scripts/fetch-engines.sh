@@ -12,7 +12,8 @@ curl -sSL -o qpdf.zip "$QPDF_URL"
 rm -rf ffx qx && mkdir ffx qx && unzip -q ff.zip -d ffx && unzip -q qpdf.zip -d qx
 cp ffx/*/bin/ffmpeg.exe ffx/*/bin/ffprobe.exe ffx/*/bin/*.dll "$BIN"/
 cp qx/*/bin/qpdf.exe qx/*/bin/*.dll "$BIN"/
-curl -sSL -o "$BIN/yt-dlp.exe" https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe
+# yt-dlp is not in the installer (Kit downloads it on first use); `--with-yt-dlp` fetches it for development and tests that run it
+if [ "${1:-}" = "--with-yt-dlp" ]; then curl -sSL -o "$BIN/yt-dlp.exe" https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe; fi
 # 7-Zip: the official installer is itself a 7z archive; the tiny standalone 7zr.exe unpacks 7z.exe + 7z.dll
 SEVEN_URL=$(curl -sSL https://api.github.com/repos/ip7z/7zip/releases/latest | grep -o 'https://[^"]*-x64\.exe' | head -1)
 curl -sSL -o 7zr.exe https://www.7-zip.org/a/7zr.exe
@@ -27,10 +28,13 @@ ET_SUM=$(curl -sSL https://exiftool.org/checksums.txt | grep "SHA2-256(exiftool-
 echo "$ET_SUM *et.zip" | sha256sum -c -
 rm -rf etx && mkdir etx && unzip -q et.zip -d etx
 cp etx/*/"exiftool(-k).exe" "$BIN/exiftool.exe" && rm -rf "$BIN/exiftool_files" && cp -r etx/*/exiftool_files "$BIN/" && chmod -R u+w "$BIN/exiftool_files"  # the zip marks files read-only; Tauri must be able to overwrite its copies
+# Trim what ExifTool never loads (6D): other languages (`-lang`, unused), the tag-name manuals, and Perl's own test/build modules.
+EXL="$BIN/exiftool_files/lib"
+rm -rf "$EXL/Image/ExifTool/Lang" "$EXL/Image/ExifTool/TagNames.pod" "$EXL/Image/ExifTool/MIEUnits.pod" "$EXL/Test" "$EXL/TAP" "$EXL/ExtUtils" "$EXL/CPAN" "$EXL/Benchmark.pm"
 # RNNoise model for Clean Up Audio (speech recordings; the models are declared not copyrightable)
 curl -sSL -o "$BIN/rnnoise-speech.rnnn" https://raw.githubusercontent.com/GregorR/rnnoise-models/master/somnolent-hogwash-2018-09-01/sh.rnnn
 "$BIN/ffmpeg.exe" -hide_banner -version | head -1
 "$BIN/qpdf.exe" --version | head -1
-echo "yt-dlp $("$BIN/yt-dlp.exe" --version)"
+[ -f "$BIN/yt-dlp.exe" ] && echo "yt-dlp $("$BIN/yt-dlp.exe" --version)"
 "$BIN/7z.exe" i | sed -n 2p
 echo "ExifTool $("$BIN/exiftool.exe" -ver)"

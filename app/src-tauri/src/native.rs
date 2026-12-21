@@ -330,3 +330,33 @@ pub fn hash_file(app: &AppHandle, id: &str, path: &str, algos: &[String]) -> Res
     if let Some(h) = crc { out.insert("CRC32".into(), format!("{:08x}", h.finalize())); }
     Ok(out)
 }
+
+/// Windows 10 without the WebView2 runtime would show nothing but an empty window (or an error nobody can read):
+/// say what is missing and offer the download page, then stop. Windows 11 always has it.
+#[cfg(windows)]
+pub fn ensure_webview2() {
+    use webview2_com::Microsoft::Web::WebView2::Win32::GetAvailableCoreWebView2BrowserVersionString;
+    use windows::core::w;
+    use windows_core::{PCWSTR, PWSTR};
+    use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO};
+    let mut ver = PWSTR::null();
+    let found = unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut ver as *mut PWSTR) }.is_ok() && !ver.is_null();
+    if found {
+        return;
+    }
+    let pick = unsafe {
+        MessageBoxW(
+            None,
+            w!("Kit needs the Microsoft Edge WebView2 Runtime, which is not installed on this PC.\n\nOpen the download page now?\n(https://developer.microsoft.com/microsoft-edge/webview2/)"),
+            w!("Kit"),
+            MB_YESNO | MB_ICONWARNING,
+        )
+    };
+    if pick == IDYES {
+        let _ = shell_open("https://developer.microsoft.com/microsoft-edge/webview2/");
+    }
+    std::process::exit(1);
+}
+
+#[cfg(not(windows))]
+pub fn ensure_webview2() {}

@@ -3,9 +3,9 @@
 Free, offline file tools for Windows. It's a clean-room rebuild of the *functionality* of
 "Toolbox for Windows": none of its code, assets or branding are used.
 
-## Status: 160 tools, version 0.19.0
+## Status: 160 tools, version 0.20.0
 
-Version 0.19.0 = round 19 (Release notes 6C: **Sign in with browser** for OpenRouter, API key page flow for the other providers); 0.18.0 = round 18 (Release notes 6B: Blur Faces became **Auto Blur** with faces, license plates, people, text and screens); 0.17.0 = round 17 (Release notes 6A: wider setup step tabs, Blur Faces is no longer see-through, new Crypto Converter); 0.16.0 = round 16 (Release notes 5D: first-run setup); 0.15.0 = round 15 (Release notes 5C: engine updates and the notification box); 0.14.0 = round 14 (Release notes 5B: Keybinds page and one keybinding registry); 0.13.0 = round 13 (Release notes 5A: UI audit + polish, all AI tools in the AI Tools category). The app's version counts finished rounds: one minor version per round. **Count notes:** the real state after 4D is 159 tools (see the 4C/4D count notes), 5A–5D add or remove no tool, and 6A takes the app to **160** (Converters 3 → 4).
+Version 0.20.0 = round 20 (Release notes 6D: smaller installer, yt-dlp downloaded on first use, portable ZIP); 0.19.0 = round 19 (Release notes 6C: **Sign in with browser** for OpenRouter, API key page flow for the other providers); 0.18.0 = round 18 (Release notes 6B: Blur Faces became **Auto Blur** with faces, license plates, people, text and screens); 0.17.0 = round 17 (Release notes 6A: wider setup step tabs, Blur Faces is no longer see-through, new Crypto Converter); 0.16.0 = round 16 (Release notes 5D: first-run setup); 0.15.0 = round 15 (Release notes 5C: engine updates and the notification box); 0.14.0 = round 14 (Release notes 5B: Keybinds page and one keybinding registry); 0.13.0 = round 13 (Release notes 5A: UI audit + polish, all AI tools in the AI Tools category). The app's version counts finished rounds: one minor version per round. **Count notes:** the real state after 4D is 159 tools (see the 4C/4D count notes), 5A–5D add or remove no tool, and 6A takes the app to **160** (Converters 3 → 4).
 
 Counts as shown in the app's sidebar (160 in total). Release notes 2 tools are **bold**, Release notes 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Release notes 3 tools are marked ◆, 4A merges are noted in place, Release notes 4C tools are marked ◇, Release notes 4D tools are marked ✦ (all carry the **AI** pill), and Release notes 6A tools are marked ❖. (Release notes 6B adds no tool: Blur Faces became Auto Blur, same id `blur-faces`.)
 
@@ -44,6 +44,64 @@ Rules every tool follows:
   - **Compress to Size → Compress Video** (`compress-to-size` removed; alias `compress to size`). New **Mode** switch: **Quality** (the previous behavior) and **Target size** (10/25/50/100 MB presets, custom MB, two-pass bitrate, automatic resolution cap and audio choice from Compress to Size).
   - `src/lib/migrate.ts` remaps favorites, recents and saved `toolOptions` from the old tool IDs on load (`kit.settings.v1`), including Compress to Size options → Compress Video `mode: "size"`.
 - **Tests:** `scripts/unit/search.test.ts` covers aliases, typos, ranking and migration; `scripts/unit/system.test.ts` unchanged; Rust tests now 11 (hotkey accelerator parsing). CDP checks run against `tauri dev` (see below); release smoke checks 141 tools, counts (Video 28, Images 20), Screenshot and the merged tools.
+
+## Release notes 6D: Smaller install and portable version (round 20, version 0.20.0)
+**Tools:** no count change (**160**). Installer 99.3 MiB → **76.3 MiB (−23 %)**, installed folder 277 MiB → **250 MiB**, plus a **portable ZIP**.
+
+### 4.1 Size tables (bytes; "packed" = each part alone through 7-Zip LZMA `-mx=7`, a guide to what it costs in the installer; the parts do not add up to the installer because the installer packs everything as one solid archive with NSIS's LZMA settings)
+Baseline = 0.19.0 as released (measured first; this table was written into the README together with the changes, not committed before them).
+
+| Part | Baseline unpacked | Baseline packed | 0.20.0 unpacked | 0.20.0 packed |
+|---|---:|---:|---:|---:|
+| `avcodec-63.dll` (FFmpeg, shared build) | 122,511,360 | 31,252,155 | same | same |
+| `avfilter-12.dll` | 38,067,200 | 11,912,618 | same | same |
+| `yt-dlp.exe` | 23,676,803 | 23,274,919 | **not shipped** | **0** |
+| `avformat-63.dll` | 23,235,072 | 7,892,352 | same | same |
+| `qpdf30.dll` | 7,415,808 | 1,894,675 | same | same |
+| `avdevice-63.dll` | 4,950,528 | 1,453,038 | same | same |
+| `exiftool_files\` (Perl + ExifTool) | 34,802,214 | 7,733,546 | 29,558,043 | 7,112,961 |
+| `kit.exe` (Rust + embedded web assets) | 24,266,752 | 11,460,443 | 24,275,456 | ≈ 11.5 M |
+| other `bin\` files (ffmpeg/ffprobe/qpdf/7z, VC runtime, avutil/swscale/swresample, RNNoise model) | 11,586,109 | not measured | same | same |
+| **`bin\` total** | 266,245,094 | | 237,324,120 | |
+| **Installed folder** (exe + `bin\`) | 290,511,846 | | 261,599,576 | |
+| **Installer** | **104,093,452** (99.27 MiB) | | **80,007,333** (76.30 MiB) | |
+
+Web assets inside the exe (`dist\`, 37.6 MB unpacked): the ONNX Runtime web WASM is 28.7 MB of it (needed by Remove Background and Auto Blur), the app code is `index-*.js` 2.1 MB, `pdf.worker` 1.4 MB, `pdf` 0.8 MB, sql.js WASM 0.7 MB. The AI engines of 4D (whisper.cpp, Piper, the models) are not bundled; they are downloaded on first use.
+
+### 4.2 Ideas, measured
+| Idea | Result | Decision |
+|---|---|---|
+| FFmpeg shared build | already the case since the start (`avcodec`/`avfilter`/… DLLs shared by ffmpeg.exe and ffprobe.exe) | nothing to gain |
+| Custom FFmpeg with fewer codecs | `avcodec`+`avfilter`+`avformat` are 51 MB of the 76 MB installer, but Kit needs libx264/x265/vp9/svt-av1/aom/NVENC/QSV/AMF, libass, vidstab, rubberband, arnndn … (the list the engine updater checks); no prebuilt smaller build with all of them exists and one cannot be built here | not done; the updater keeps using BtbN's GPL shared build |
+| **yt-dlp on demand** | 23.3 MB packed (22 % of the installer); used only by Download Video, YouTube Subtitles/Thumbnail and Song Identifier link mode | **done** (you chose this): see below |
+| Rust profile | already `lto`, `codegen-units = 1`, `strip`. `opt-level = "s"`: exe 24.27 → 20.47 MB (≈ −2 MB packed), but a micro-benchmark of the Rust hot paths (release build, same code) showed **JPEG encoding 20 % slower** (275 → 334 ms for 5 encodes); SHA-256 and oxipng were equal | kept `opt-level = 3` ("no tool slower") |
+| `panic = "abort"` | would save well under 1 MB; a panic in a command thread would then end the whole app instead of one command | not done |
+| NSIS compression | already `SetCompressor /SOLID "lzma"` | nothing to gain |
+| UPX | not allowed | no |
+| **ExifTool trim** | removed `Image\ExifTool\Lang` (other languages; Kit never passes `-lang`), the tag-name manuals (`TagNames.pod`, `MIEUnits.pod`) and Perl's own `Test`, `TAP`, `ExtUtils`, `CPAN`, `Benchmark` modules: −5.2 MB unpacked, −0.6 MB packed. changes-test (ExifTool section), bulk-metadata-test and `release-smoke.mjs` (ExifTool read and write) pass | **done** in `scripts/fetch-engines.sh` |
+| 7-Zip | `7z.exe` + `7z.dll` = 2.4 MB unpacked, needed for engine updates (zip/7z) | nothing to gain |
+| Web assets / lazy loading | the app code is 2 MB of JS plus WASM, all inside the exe's 11.5 MB packed; the tool registry imports each tool component, so lazy loading would change start-up, not install size, and touches every tool | not done |
+
+### What "yt-dlp on demand" means
+- `yt-dlp.exe` is no longer in the installer or the portable ZIP. `fetch-engines.sh` fetches it only with `--with-yt-dlp` (for developers and the tests that run it).
+- **First use:** `backend.ts` has a `beforeRun` hook per program; `engines.svelte.ts` registers one for yt-dlp (`ensureEngine`). Any `runProcess`/`runCapture` of yt-dlp (Download Video, YouTube Subtitles, YouTube Thumbnail, Song Identifier link mode) first opens **EngineDialog**: what it is and why a tool needs it, the size (about 23 MB), the source (github.com/yt-dlp/yt-dlp), where it is kept; **Download** / **Cancel**. The download goes through the 5C installer path (release API → SHA-256 from the publisher's `SHA2-256SUMS` → bundled 7-Zip/copy → `--version` smoke test → switch), so it works whatever the update mode is (even "Off": it is an explicit action), shows progress and errors (with Try again), and is **never started silently**. Cancel stops the tool with "yt-dlp was not downloaded."
+- Afterwards it lives in the engine folder like any updated engine (updates, Roll back and the table in Settings → Engine updates work as before; with nothing to roll back to, "Roll back" returns to "not installed") and works offline.
+- Settings → Engine updates lists yt-dlp as "not installed, about 23 MB" with an **Install** button. The first-run setup text says yt-dlp is downloaded when a link tool first needs it. Automatic update modes never download a missing engine.
+- `release-smoke.mjs` now expects yt-dlp to be absent (the installer must not contain it).
+
+### 4.3 Portable version
+- **`Kit_<version>_x64-portable.zip`** from `node scripts/build-portable.mjs` (after `npx tauri build`): one folder `Kit\` with `kit.exe`, `bin\` (the same files the installer lays out, taken from `bundle.resources`) and **`portable.txt`**. The release workflow builds it with the installer and attaches both to the GitHub release. The ZIP is deflate (Explorer opens it): 97.7 MiB, bigger than the LZMA installer.
+- **Portable mode** = `portable.txt` next to the exe (`src-tauri/src/paths.rs`). Then everything Kit writes is in **`data\`** next to the exe: what lived in `%APPDATA%\Kit` (encoder cache, models, clipboard history, currency/crypto caches, env/hosts backups), `data\engines` (engine updates, 5C), `data\webview` (WebView2's profile: settings, favourites, presentation state … live in the webview's localStorage), and `data\temp` (TEMP/TMP of the process are pointed there, so Kit and the programs it starts write temp files there). All path code goes through `paths::kit_data()` / `paths::kit_local()` (replaced five separate `dirs::data_dir()` calls); the default output folder is still `Downloads\Kit`.
+- **No traces:** no registry writes by Kit itself (the system tools you run to change Windows settings behave as before), no Start menu entry, no uninstaller. `scripts/portable-test.mjs` unpacks the ZIP, runs it, runs `release-smoke.mjs --portable` against it and checks that `%APPDATA%\Kit`, `%LOCALAPPDATA%\Kit`, `%LOCALAPPDATA%\app.kit.tools`, `%TEMP%\kit-tools`, other `kit*` entries in `%TEMP%` and four registry keys are byte-for-byte unchanged, and that `data\` holds the webview profile, `encoders.json` and temp files.
+- **API keys do not travel:** Credential Manager is per Windows user. Settings → **Data** says so in portable mode ("API keys are the exception … enter them again"). No key file was invented.
+- **WebView2:** on a Windows 10 PC without the runtime Kit shows a message box with the download page (yes/no) and exits, instead of a blank window (`native::ensure_webview2`, also for the installed version).
+- Settings → **Data**: shows "Portable mode" and the data folder, **Open data folder** (also in the installed version, where it opens `%APPDATA%\Kit`). Settings → Engine updates shows the real engine folder.
+
+### Tests
+- `scripts/ytdlp-ondemand-test.mjs` (14, `tauri dev` with `KIT_ENGINES_DIR` and `bin\yt-dlp.exe` moved away; a mock publisher serves a copy): table row, first-use dialog, nothing requested before the button, Cancel, bad checksum, success with updates Off, the waiting tool then runs, second use offline without a dialog.
+- `scripts/portable-test.mjs` (17, release build): see above. `release-smoke.mjs` runs against the installed layout (`target\release\kit.exe`) and the portable ZIP (`--portable`, which also checks `data_info`).
+- `cargo test --lib`: `paths::` (installed mode) and the existing suites (64).
+- **Checks run after the last edit:** svelte-check 0 errors; all 37 unit suites; `cargo test --lib` 64; engine-update-test 57; ytdlp-ondemand-test 14; oauth-test 31; setup-test 145; open-all-tools 160/160; e2e 137; ui-test 21; ai-test 21; changes-test 12; system-test 22; p2-tools-test 14; p2b-test 7; p2b-ui-test 13; reveal-test 6; bulk-metadata-test 8; phase4b-test 10 (GPU encoders still detected); keybinds-test 48; ui-audit 250 pages × 4 viewports: 0 centring/overflow findings (the same 20 "unstyled input"); `npx tauri build`, then `release-smoke.mjs` against the release exe (installed layout) and `portable-test.mjs` (portable ZIP incl. `release-smoke.mjs --portable`): PASS, version 0.20.0. Not run: song-id-test and download-test (internet; they need `fetch-engines.sh --with-yt-dlp`), p2c-test (real capture), no real download of yt-dlp (mock publisher only). Screenshots: `test/shots/phase6d/`.
 
 ## Release notes 6C: Browser sign-in for AI providers (round 19, version 0.19.0)
 **Tools:** no count change (**160**). Settings → AI (cloud providers and DeepL) and the first-run setup's cloud step now show, per provider, what the provider officially allows: **Sign in with browser** (OpenRouter only), or **Open API key page** with a short step list, plus the paste field with **Test**, and **Sign out**.
@@ -434,6 +492,11 @@ After round 8 the whole program was reviewed read-only — the Rust core (`lib.r
 39. **UI details**: guarded `localStorage` reads (Coordinate Picker, Color Picker); file-open errors are toasts (Word Counter, CSV⇄JSON, JSON, Base64, Diff); Settings guards engine detection; the command palette backdrop closes only outside the dialog; PDF page drag-down drops before the marker.
 
 **Checks after the fixes:** svelte-check 0 errors; unit tests batch-a 59, batch-b 127, batch-c 138, changes 151, metastrip 165, p2b-media 17, songid 122, system 83; `cargo test --lib` 8; open-all-tools 144/144; system-test 22; changes-test 12; bulk-metadata-test 8; song-id-test 25 (10 real Shazam recognitions); ui-test 21; p2-tools-test 14; p2b-test 7; p2b-ui-test 13; reveal-test 6; e2e 137. Installer rebuilt (`Kit_0.8.0_x64-setup.exe`) and `release-smoke.mjs` passed.
+
+## Release notes (Kit 0.20.0)
+- **Smaller installer:** 99 MB → 76 MB. yt-dlp (needed only by the link tools: Download Video, YouTube Subtitles/Thumbnail, Song Identifier links) is no longer inside; the first time you use one of them, Kit asks, downloads it once from its official release page, checks it and then works offline with it. Settings → Engine updates shows it as "not installed" with an Install button.
+- **Portable version:** `Kit_0.20.0_x64-portable.zip` runs from any folder without installing anything. Everything Kit saves stays in its `data` folder next to `kit.exe` (nothing in `%APPDATA%`, the registry or the Start menu). API keys stay in this PC's Windows Credential Manager and do not travel with the folder. Settings → Data shows where the data is and opens it.
+- If Windows has no WebView2 runtime, Kit now says so and offers the download page instead of showing an empty window.
 
 ## Release notes (Kit 0.19.0)
 - **Sign in with your browser to OpenRouter** (Settings → AI and the first-run setup): one click opens OpenRouter in your normal browser, you allow Kit there, and Kit stores the key in Windows Credential Manager. Kit never sees your password, and the key is never shown. **Sign out** removes it from this PC (OpenRouter keys can only be disabled on openrouter.ai/keys, which Settings links to).
