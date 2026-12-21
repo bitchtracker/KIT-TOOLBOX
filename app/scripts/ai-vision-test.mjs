@@ -233,7 +233,7 @@ try {
     const cur = await ev(`window.__kitBlurFaces.state()`);
     // the crew photo: boxes that were on (padded) differ, everything else is bit-identical
     const crewBoxes = cur.items[0].dets.filter((d) => d.score >= 0.6).map((d, i) => ({ d, i }));
-    const padded = (b, p = 20) => ({ x: b.x - (b.w * p) / 100, y: b.y - (b.h * p) / 100, w: b.w * (1 + (2 * p) / 100), h: b.h * (1 + (2 * p) / 100) });
+    const padded = (b, p = 30) => ({ x: b.x - (b.w * p) / 100, y: b.y - (b.h * p) / 100, w: b.w * (1 + (2 * p) / 100), h: b.h * (1 + (2 * p) / 100) });
     const onBoxes = crewBoxes.filter(({ i }) => !cur.items[0].off.includes(i)).map(({ d }) => padded(d));
     const offBoxes = crewBoxes.filter(({ i }) => cur.items[0].off.includes(i)).map(({ d }) => padded(d));
     const manualBox = cur.items[0].manual.map((m) => padded(m.box));

@@ -319,7 +319,7 @@ try {
   check("the heading gets the focus on a new step", (await ev(`document.activeElement?.id`)) === "setup-title");
 
   // ---------------------------------------------------------------- 11. 960×640 and 150 %
-  for (const [label, w, h, dpr] of [["960x640", 960, 640, 1], ["150pct", 853, 533, 1.5]]) {
+  for (const [label, w, h, dpr] of [["960x640", 960, 640, 1], ["125pct", 1024, 640, 1.25], ["150pct", 853, 533, 1.5]]) {
     await k.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: dpr, mobile: false });
     await sleep(300);
     for (const target of ["welcome", "engines", "deepl", "ai", "cloud", "done"]) {
@@ -332,6 +332,9 @@ try {
       const f = await fits();
       // 960×640 must need no scrolling; at 125/150 % the card stays on screen and its body scrolls
       check(`${label}: ${target} ${label === "960x640" ? "fits without scrolling" : "stays on screen"}`, f && (label !== "960x640" || f.scroll <= 0) && f.top >= 0 && f.bottom <= f.vh, J(f));
+      // every step label is readable in full: all six shown, body font size or more, at most two lines, nothing cut off or outside the card
+      const tabs = await ev(`JSON.stringify([...document.querySelectorAll("#setup .dots li")].map((li) => { const e = li.querySelector("em"), r = e.getBoundingClientRect(), h = document.querySelector("#setup header").getBoundingClientRect(), cs = getComputedStyle(e); return { t: e.textContent, shown: r.width > 0, fs: parseFloat(cs.fontSize), lines: Math.round(r.height / parseFloat(cs.lineHeight)), clipX: e.scrollWidth > e.clientWidth + 1, clipY: e.scrollHeight > e.clientHeight + 1, inside: r.left >= h.left - 1 && r.right <= h.right + 1 }; }))`).then(JSON.parse);
+      check(`${label}: ${target}: all 6 step labels fully readable (>= 14 px, <= 2 lines, not cut off)`, tabs.length === 6 && tabs.every((t) => t.shown && t.fs >= 14 && t.lines <= 2 && !t.clipX && !t.clipY && t.inside), J(tabs));
       if (target === "welcome" || target === "ai" || target === "cloud") await shot(`${label}-${target}`);
     }
   }

@@ -750,7 +750,9 @@ pub async fn ai_exec(app: AppHandle, state: State<'_, Arc<Ai>>, id: String, mode
 /// Help links the AI settings may open in the browser.
 const LINK_HOSTS: &[&str] = &["github.com", "exiftool.org", "ffmpeg.org", "ollama.com", "lmstudio.ai", "jan.ai", "huggingface.co", "www.deepl.com",
     // where the first-run setup sends the user to create an API key
-    "console.anthropic.com", "platform.openai.com", "console.x.ai", "aistudio.google.com"];
+    "console.anthropic.com", "platform.openai.com", "console.x.ai", "aistudio.google.com",
+    // the Crypto Converter's price-source attribution link
+    "www.coingecko.com"];
 
 #[tauri::command]
 pub fn ai_open(url: String) -> Result<(), String> {

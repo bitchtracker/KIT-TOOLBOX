@@ -72,9 +72,9 @@ const regHasValue = (key, value) => regQuery(key, value) !== null;
 const prev = await useTestSettings(k, OUT);
 
 // ---------- 1. registry + tool count ----------
-await check("159 tools, System has 20 in registry", async () => {
+await check("160 tools, System has 20 in registry", async () => {
   const r = await ev(`(() => { const T = window.__kit.TOOLS; const c = {}; for (const t of T) c[t.cat] = (c[t.cat] || 0) + 1; return { total: T.length, sys: c.System, all: c }; })()`);
-  return r.total === 159 && r.sys === 20;
+  return r.total === 160 && r.sys === 20;
 });
 
 await check("all 20 System tools open in the UI without console errors", async () => {

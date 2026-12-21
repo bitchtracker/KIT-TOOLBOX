@@ -335,29 +335,30 @@
   .dots li {
     display: flex;
     align-items: center;
-    gap: 6px;
-    flex: 1;
-    min-width: 0;
+    gap: 8px;
+    flex: 1 1 0;
+    min-width: 108px;
     color: var(--quiet);
-    font-size: var(--micro);
-    padding-bottom: 6px;
+    font-size: var(--body);
+    line-height: 1.2;
+    padding-bottom: 8px;
     border-bottom: 2px solid var(--line);
   }
   .dots li span {
     display: inline-grid;
     place-items: center;
-    width: 18px;
-    height: 18px;
+    width: 22px;
+    height: 22px;
     border-radius: 50%;
     border: 1px solid var(--edge);
+    font-size: var(--sm);
     font-weight: 600;
     flex: none;
   }
   .dots li em {
     font-style: normal;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .dots li.done {
     color: var(--muted);
@@ -367,11 +368,7 @@
     background: color-mix(in srgb, var(--accent) 30%, transparent);
     border-color: var(--accent);
   }
-  .dots li:not(.now) em {
-    display: none;
-  }
   .dots li.now {
-    flex: 4;
     color: var(--ink);
     border-bottom-color: var(--accent);
   }

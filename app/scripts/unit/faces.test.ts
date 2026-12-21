@@ -1,7 +1,7 @@
 // Unit tests for the Blur Faces maths (src/lib/faces.ts). Run: node scripts/unit/faces.test.ts
 import assert from "node:assert/strict";
 import {
-  bgrInput, buildFaceFilter, boxAt, clampBox, decodeYunet, faceBlock, faceSigma, intersection, iou, letterbox, nms, padBox, staticTrack, tileGrid, trackFaces, trackSegments, trackSpan,
+  bgrInput, buildFaceFilter, boxAt, clampBox, decodeYunet, detailEnergy, trackSize, faceBlock, faceSigma, intersection, iou, letterbox, nms, padBox, staticTrack, tileGrid, trackFaces, trackSegments, trackSpan,
   type Box, type Det, type FilterOpts, type Frame, type Track,
 } from "../../src/lib/faces.ts";
 
@@ -135,27 +135,51 @@ const mk = (keys: [number, Box][], lead = 0, tail = 0): Track => ({ id: 1, keys:
   const g = buildFaceFilter([tr], O);
   const boxes = [...g.matchAll(/drawbox=x=(\d+):y=(\d+):w=(\d+):h=(\d+):color=black:t=fill:enable='between\(t\\,([\d.]+)\\,([\d.]+)\)'/g)].map((m) => m.slice(1).map(Number));
   assert.equal(boxes.length, 10, "1 s of motion at 0.1 s steps");
-  assert.deepEqual(boxes[0], [105, 100, 50, 60, 1, 1.1], "first step: box at the middle of 1.0–1.1 s");
-  assert.deepEqual(boxes[9], [195, 100, 50, 60, 1.9, 2]);
+  assert.deepEqual(boxes[0], [100, 100, 60, 60, 1, 1.1], "first step: union of the box at 1.0 s and at 1.1 s");
+  assert.deepEqual(boxes[9], [190, 100, 60, 60, 1.9, 2]);
   assert.ok(boxes.every((b, i) => i === 0 || b[4] === boxes[i - 1][5]), "steps follow each other without gaps");
   assert.ok(g.startsWith("[0:v]drawbox=") && g.endsWith("[v]"));
   assert.equal(buildFaceFilter([], O), "[0:v]null[v]", "no faces: pass-through");
   const padded = buildFaceFilter([tr], { ...O, padding: 10 });
-  assert.match(padded, /drawbox=x=100:y=94:w=60:h=72:/, "10 % padding on each side: 50×60 → 60×72");
+  assert.match(padded, /drawbox=x=95:y=94:w=70:h=72:/, "10 % padding on each side: 50×60 → 60×72, plus the 10 px the box moves in the step");
   const still = buildFaceFilter([mk([[1, B(100, 100, 50, 60)], [2, B(100, 100, 50, 60)]])], O);
   assert.equal(still.match(/drawbox=/g)!.length, 1, "a box that does not move is a single drawbox");
 }
 
-{ // blur / pixelate: split + processed copy + quarter-size mask + maskedmerge; strength scales with the faces
+{ // blur / pixelate: split + processed copy + full-range gray mask + alphamerge/overlay; strength scales with the faces
   const tr = mk([[0, B(100, 100, 100, 200)], [1, B(100, 100, 100, 200)]]);
   const blur = buildFaceFilter([tr], { ...O, mode: "blur", strength: 5 });
-  assert.equal(blur, "[0:v]format=yuv420p,split=2[a][b];[b]gblur=sigma=40:steps=3[p];color=c=black:s=480x270:r=30:d=12,drawbox=x=25:y=25:w=25:h=50:color=white:t=fill:enable='between(t\\,0\\,1)',scale=1920:1080:flags=bilinear,format=yuv420p[m];[a][p][m]maskedmerge[v]");
+  assert.equal(blur, "[0:v]format=yuv420p,split=2[a][b0];[b0]gblur=sigma=20:steps=3[p0];color=c=black:s=480x270:r=30:d=12,drawbox=x=24:y=24:w=27:h=52:color=white:t=fill:enable='between(t\\,0\\,1)',scale=1920:1080:flags=bilinear,format=gray[m0];[p0][m0]alphamerge[q0];[a][q0]overlay=format=yuv420[v]");
+  assert.ok(!/maskedmerge|format=yuv420p\[m/.test(blur), "no limited-range yuv mask (it leaked ~8 % of the original through the blur)");
   const pix = buildFaceFilter([tr], { ...O, mode: "pixelate", strength: 5 });
   assert.match(pix, /scale=\d+:\d+:flags=area,scale=1920:1080:flags=neighbor/);
   const weaker = buildFaceFilter([tr], { ...O, mode: "blur", strength: 1 });
-  assert.match(weaker, /gblur=sigma=8:/);
+  assert.match(weaker, /gblur=sigma=4:/);
   const small = buildFaceFilter([tr], { ...O, W: 320, H: 240, mode: "blur" });
   assert.match(small, /s=320x240/, "small videos draw the mask at full size");
+  assert.match(small, /drawbox=x=100:y=100:w=100:h=140:/, "full-size mask: exact box, no growth");
+  assert.equal(buildFaceFilter([], { ...O, mode: "blur" }), "[0:v]null[v]", "no faces: pass-through");
+}
+
+{ // strength follows each face's own size: a big and a small face get different blur, similar sizes share one copy
+  const big = mk([[0, B(100, 100, 400, 400)], [1, B(100, 100, 400, 400)]]);
+  const small = { ...mk([[0, B(800, 100, 50, 50)], [1, B(800, 100, 50, 50)]]), id: 2 };
+  const twin = { ...mk([[0, B(1000, 100, 52, 52)], [1, B(1000, 100, 52, 52)]]), id: 3 };
+  const g = buildFaceFilter([big, small, twin], { ...O, mode: "blur", strength: 10 });
+  const sig = [...g.matchAll(/gblur=sigma=(\d+)/g)].map((m) => Number(m[1]));
+  assert.equal(sig.length, 2, "two size groups, the two similar faces share one");
+  assert.deepEqual(sig, [160, 21], "sigma = 0.4 × padded box size at strength 10 (the group takes its largest member)");
+  assert.equal(trackSize(big, 20), 560);
+  assert.match(g, /\[o0\]\[q1\]overlay=format=yuv420\[v\]/);
+}
+
+{ // detail energy: texture has plenty, a blurred or flat area almost none
+  const W = 64, H = 64, d = new Uint8ClampedArray(W * H * 4).fill(255);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = (x + y) % 2 ? 40 : 220; d.set([v, v, v, 255], (y * W + x) * 4); }
+  assert.ok(detailEnergy(d, W, H, B(8, 8, 48, 48)) > 300);
+  d.fill(120);
+  assert.equal(detailEnergy(d, W, H, B(8, 8, 48, 48)), 0);
+  assert.equal(detailEnergy(d, W, H, B(100, 100, 5, 5)), 0, "box outside the image: no NaN");
 }
 
 { // manual box = static track over the whole clip

@@ -32,7 +32,7 @@
   let mode = $state<FaceMode>("blur");
   let shape = $state<Shape>("ellipse");
   let strength = $state(6);
-  let padding = $state(20);
+  let padding = $state(30);
   let sens = $state(54);
   /** detections below this score are ignored (sensitivity 0..100 → 0.95..0.30) */
   const minScore = $derived(Math.round((0.95 - (sens / 100) * 0.65) * 100) / 100);

@@ -1,6 +1,6 @@
 # Kit: all tools
 
-Every tool in Kit, grouped by the sidebar categories. Generated from the tool registry in `app/src/lib/tools/` (version 0.13.0: 159 tools) by `app/scripts/gen-tools-md.mjs`.
+Every tool in Kit, grouped by the sidebar categories. Generated from the tool registry in `app/src/lib/tools/` (version 0.17.0: 160 tools) by `app/scripts/gen-tools-md.mjs`.
 
 **Uses Internet** = needs the internet; **Internet optional** = works offline, with online features. Everything else runs fully offline.
 
@@ -13,10 +13,10 @@ Every tool in Kit, grouped by the sidebar categories. Generated from the tool re
 | [Documents](#documents) | 7 |
 | [Files](#files) | 12 |
 | [AI Tools](#ai-tools) | 8 |
-| [Converters](#converters) | 3 |
+| [Converters](#converters) | 4 |
 | [Developer](#developer) | 24 |
 | [System](#system) | 20 |
-| **Total** | **159** |
+| **Total** | **160** |
 
 ## Video
 
@@ -171,6 +171,7 @@ Every tool in Kit, grouped by the sidebar categories. Generated from the tool re
 |---|---|---|
 | **Time & Date** | Convert time zones, plan meetings, count days and business days between dates |  |
 | **Currency Converter** | Convert currencies with ECB reference rates, calculate with prices and see rate history | Internet optional |
+| **Crypto Converter** | Convert Bitcoin, Ethereum and the top coins to currencies and back, with sats, gwei and a price chart | Internet optional |
 | **Unit Converter** | Length, weight, temperature, data size, speed, cooking and many more units |  |
 
 ## Developer

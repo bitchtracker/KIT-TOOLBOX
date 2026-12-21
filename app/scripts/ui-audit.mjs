@@ -272,6 +272,9 @@ for (const t of tools) {
   const fx = LOADED ? fixtureFor(t) : null;
   if (fx) pages.push({ id: t.id + "--loaded", group: t.cat, label: t.name + " (file loaded)", tool: t, fixture: fx, open: `(() => { const s = window.__kit.state; s.ui.palette = false; s.ui.jobs = false; s.nav.view = "home"; return true; })()`, then: `(() => { window.__kit.state.openTool(${J(t.id)}); return true; })()` });
 }
+// the first-run setup: one page per step (the dialog is reopened and walked to the step with its own Next button)
+for (const [i, name] of ["Welcome", "Updates", "DeepL", "AI models", "Cloud AI", "Done"].entries())
+  pages.push({ id: `setup-${i + 1}`, group: "Setup", label: `First-run setup: ${name}`, root: "#setup", open: `(() => { const s = window.__kit.state; s.ui.palette = false; s.ui.jobs = false; s.ui.setup = false; return true; })()`, then: `(async () => { const s = window.__kit.state, w = (ms) => new Promise((r) => setTimeout(r, ms)); s.ui.setup = true; await w(250); for (let n = 0; n < ${i}; n++) { document.querySelector("#setup-next")?.click(); await w(160); } return true; })()` });
 const selected = only ? pages.filter((p) => only.some((o) => p.id === o || p.id === o + "--loaded" || p.group.toLowerCase() === o.toLowerCase() || p.id.startsWith(o))) : pages;
 
 // ---------------------------------------------------------------- run
@@ -317,7 +320,7 @@ for (const p of selected) {
   if (n % 20 === 0) console.log(`  ${n}/${selected.length}`);
 }
 await k.send("Emulation.clearDeviceMetricsOverride");
-await ev(`(() => { const s = window.__kit.state; s.ui.palette = false; s.ui.jobs = false; s.nav.view = "home"; s.nav.cat = "All"; return true; })()`);
+await ev(`(() => { const s = window.__kit.state; s.ui.setup = false; s.ui.palette = false; s.ui.jobs = false; s.nav.view = "home"; s.nav.cat = "All"; return true; })()`);
 k.close();
 
 // ---------------------------------------------------------------- report

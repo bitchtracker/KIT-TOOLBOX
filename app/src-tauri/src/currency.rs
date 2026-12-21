@@ -92,7 +92,7 @@ fn url_for(src: &Source, test: &TestHook) -> String {
     }
 }
 
-fn host_of(url: &str) -> Option<&str> {
+pub(crate) fn host_of(url: &str) -> Option<&str> {
     let rest = url.strip_prefix("https://")?;
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let host = &rest[..end];
@@ -122,7 +122,7 @@ pub struct CacheEntry {
 }
 
 /// Write `data` to a temp file next to `path` and swap it in, so a crash never leaves half a file.
-fn atomic_write(path: &Path, data: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic_write(path: &Path, data: &[u8]) -> Result<(), String> {
     let tmp = path.with_extension(format!("{}.tmp", path.extension().and_then(|e| e.to_str()).unwrap_or("")));
     std::fs::write(&tmp, data).map_err(|e| format!("cache: Could not save the rates ({e})."))?;
     #[cfg(windows)]
@@ -177,17 +177,17 @@ fn has_internet() -> bool {
 
 /// Map a WinHTTP/WinINet HRESULT to `code: message` for the UI.
 #[cfg(windows)]
-fn map_http_error(e: &windows::core::Error) -> String {
+pub(crate) fn map_http_error(e: &windows::core::Error, who: &str) -> String {
     let hr = e.code().0 as u32;
     let online = has_internet();
     match hr {
         0x800704C7 | 0x80004004 => "cancelled: Cancelled.".into(),
-        0x80072EE2 => "timeout: The ECB server did not answer in time.".into(),
+        0x80072EE2 => format!("timeout: {who} did not answer in time."),
         0x80072EE7 | 0x80072EFD | 0x80072EFE | 0x80072EFF | 0x80072F78 | 0x80072EE4 | 0x80070102 if !online => {
             "offline: No internet connection.".into()
         }
-        0x80072EE7 => "unreachable: The ECB server's address could not be found.".into(),
-        0x80072EFD => "unreachable: Could not connect to the ECB server.".into(),
+        0x80072EE7 => format!("unreachable: {who}'s address could not be found."),
+        0x80072EFD => format!("unreachable: Could not connect to {}{}.", who[..1].to_lowercase(), &who[1..]),
         0x80072F8F | 0x80072F7D | 0x80072F06 | 0x80072F0D | 0x80072F05 | 0x80072F17 => {
             format!("tls: A secure connection could not be established (0x{hr:08X}).")
         }
@@ -196,9 +196,17 @@ fn map_http_error(e: &windows::core::Error) -> String {
     }
 }
 
-/// GET `url` and return (status, body text), unless cancelled or timed out.
+/// A finished GET: status, body text and the `Retry-After` seconds when the server sent them.
+pub(crate) struct Reply {
+    pub status: u16,
+    pub body: String,
+    pub retry_after: Option<u64>,
+}
+
+/// GET `url` and return the reply, unless cancelled or timed out. `who` names the server in error messages
+/// ("The ECB server"), `accept` is the Accept header.
 #[cfg(windows)]
-async fn http_get(cancel: Arc<Notify>, url: &str, timeout: Duration) -> Result<(u16, String), String> {
+pub(crate) async fn http_get(cancel: Arc<Notify>, url: &str, timeout: Duration, accept: &str, who: &str, agent: &str) -> Result<Reply, String> {
     use windows::core::HSTRING;
     use windows::Foundation::Uri;
     use windows::Web::Http::Filters::{HttpBaseProtocolFilter, HttpCacheReadBehavior, HttpCacheWriteBehavior, HttpCookieUsageBehavior};
@@ -213,34 +221,35 @@ async fn http_get(cancel: Arc<Notify>, url: &str, timeout: Duration) -> Result<(
         filter.SetCookieUsageBehavior(HttpCookieUsageBehavior::NoCookies)?;
         let client = HttpClient::Create(&filter)?;
         let headers = client.DefaultRequestHeaders()?;
-        headers.UserAgent()?.TryParseAdd(&HSTRING::from(USER_AGENT))?;
-        headers.Accept()?.TryParseAdd(&HSTRING::from("text/xml, application/xml"))?;
+        headers.UserAgent()?.TryParseAdd(&HSTRING::from(agent))?;
+        headers.Accept()?.TryParseAdd(&HSTRING::from(accept))?;
         client.GetAsync(&Uri::CreateUri(&HSTRING::from(url))?)
     })()
-    .map_err(|e| map_http_error(&e))?;
+    .map_err(|e| map_http_error(&e, who))?;
     // WinRT async operations are awaited on a blocking thread; Cancel() makes `get()` return at once.
     let handle = op.clone();
     let mut task = tokio::task::spawn_blocking(move || op.get());
     let resp = tokio::select! {
-        r = &mut task => r.map_err(|e| format!("network: {e}"))?.map_err(|e| map_http_error(&e))?,
+        r = &mut task => r.map_err(|e| format!("network: {e}"))?.map_err(|e| map_http_error(&e, who))?,
         _ = cancel.notified() => { let _ = handle.Cancel(); return Err("cancelled: Cancelled.".into()); }
-        _ = tokio::time::sleep(timeout) => { let _ = handle.Cancel(); return Err("timeout: The ECB server did not answer in time.".into()); }
+        _ = tokio::time::sleep(timeout) => { let _ = handle.Cancel(); return Err(format!("timeout: {who} did not answer in time.")); }
     };
-    let status = resp.StatusCode().map_err(|e| map_http_error(&e))?.0 as u16;
-    let read = resp.Content().and_then(|c| c.ReadAsStringAsync()).map_err(|e| map_http_error(&e))?;
+    let status = resp.StatusCode().map_err(|e| map_http_error(&e, who))?.0 as u16;
+    let retry_after = resp.Headers().ok().and_then(|h| h.Lookup(&HSTRING::from("Retry-After")).ok()).and_then(|v| v.to_string().trim().parse::<u64>().ok());
+    let read = resp.Content().and_then(|c| c.ReadAsStringAsync()).map_err(|e| map_http_error(&e, who))?;
     let rhandle = read.clone();
     let left = timeout.saturating_sub(started.elapsed()).max(Duration::from_secs(1));
     let mut rtask = tokio::task::spawn_blocking(move || read.get().map(|h| h.to_string()));
     let body = tokio::select! {
-        r = &mut rtask => r.map_err(|e| format!("network: {e}"))?.map_err(|e| map_http_error(&e))?,
+        r = &mut rtask => r.map_err(|e| format!("network: {e}"))?.map_err(|e| map_http_error(&e, who))?,
         _ = cancel.notified() => { let _ = rhandle.Cancel(); return Err("cancelled: Cancelled.".into()); }
-        _ = tokio::time::sleep(left) => { let _ = rhandle.Cancel(); return Err("timeout: The ECB server did not answer in time.".into()); }
+        _ = tokio::time::sleep(left) => { let _ = rhandle.Cancel(); return Err(format!("timeout: {who} did not answer in time.")); }
     };
-    Ok((status, body))
+    Ok(Reply { status, body, retry_after })
 }
 
 #[cfg(not(windows))]
-async fn http_get(_: Arc<Notify>, _: &str, _: Duration) -> Result<(u16, String), String> {
+pub(crate) async fn http_get(_: Arc<Notify>, _: &str, _: Duration, _: &str, _: &str, _: &str) -> Result<Reply, String> {
     Err("network: Downloading rates is only available on Windows.".into())
 }
 
@@ -271,9 +280,9 @@ pub async fn currency_refresh(id: String, kind: String) -> Result<CacheEntry, St
     let timeout = Duration::from_millis(test.timeout_ms.unwrap_or(src.timeout_ms));
     let cancel = Arc::new(Notify::new());
     CANCELS.lock().unwrap().insert(id.clone(), cancel.clone());
-    let r = http_get(cancel, &url, timeout).await;
+    let r = http_get(cancel, &url, timeout, "text/xml, application/xml", "The ECB server", USER_AGENT).await;
     CANCELS.lock().unwrap().remove(&id);
-    let (status, body) = r?;
+    let Reply { status, body, .. } = r?;
     validate(src, status, &body)?;
     let fetched_ms = crate::system::now_ms();
     let dir = cache_dir(&test);

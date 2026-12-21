@@ -227,67 +227,100 @@ export function trackSegments(tr: Track, o: Pick<FilterOpts, "W" | "H" | "offset
 export interface Step { t0: number; t1: number; box: Box }
 
 /**
- * A moving box as a sequence of short static boxes: every keyframe interval is cut into steps of about `step` seconds,
- * each with the box interpolated at its middle. (drawbox only reads its x/y/w/h once, with the timestamp unknown, so a
- * moving box cannot be written as an expression.)
+ * A moving box as a sequence of short static boxes: every keyframe interval is cut into steps of about `step` seconds.
+ * Each step's box is the union of the interpolated box at its start and at its end, so a moving face never slips out
+ * of the box between two steps. (drawbox only reads its x/y/w/h once, with the timestamp unknown, so a moving box
+ * cannot be written as an expression.)
  */
 export function trackSteps(tr: Track, o: Pick<FilterOpts, "W" | "H" | "offset" | "duration" | "padding">, step: number): Step[] {
   const out: Step[] = [];
   for (const s of trackSegments(tr, o)) {
     const still = s.a.x === s.b.x && s.a.y === s.b.y && s.a.w === s.b.w && s.a.h === s.b.h;
     const n = still ? 1 : Math.max(1, Math.round((s.t1 - s.t0) / step));
+    const at = (f: number): Box => {
+      const m = (u: number, v: number) => u + (v - u) * f;
+      return { x: m(s.a.x, s.b.x), y: m(s.a.y, s.b.y), w: m(s.a.w, s.b.w), h: m(s.a.h, s.b.h) };
+    };
     for (let i = 0; i < n; i++) {
-      const f = (i + 0.5) / n, m = (u: number, v: number) => u + (v - u) * f;
+      const p = at(i / n), q = at((i + 1) / n);
+      const x0 = Math.min(p.x, q.x), y0 = Math.min(p.y, q.y);
       out.push({
         t0: s.t0 + ((s.t1 - s.t0) * i) / n,
         t1: s.t0 + ((s.t1 - s.t0) * (i + 1)) / n,
-        box: { x: m(s.a.x, s.b.x), y: m(s.a.y, s.b.y), w: m(s.a.w, s.b.w), h: m(s.a.h, s.b.h) },
+        box: { x: x0, y: y0, w: Math.max(p.x + p.w, q.x + q.w) - x0, h: Math.max(p.y + p.h, q.y + q.h) - y0 },
       });
     }
   }
   return out;
 }
 
-function drawboxes(tracks: Track[], o: FilterOpts, q: number, color: string): string[] {
+/**
+ * Static drawboxes for `tracks`, each enabled only during its time step. `grow` extra mask cells on every side keep the
+ * soft edge of a downscaled mask outside the box (the box itself stays fully covered).
+ */
+function drawboxes(tracks: Track[], o: FilterOpts, q: number, color: string, grow = 0): string[] {
   const step = Math.max(2 / o.fps, 0.1);
   return tracks.flatMap((tr) =>
     trackSteps(tr, o, step).map((s) => {
-      const x = Math.floor(s.box.x / q), y = Math.floor(s.box.y / q);
-      const w = Math.max(1, Math.ceil((s.box.x + s.box.w) / q) - x), h = Math.max(1, Math.ceil((s.box.y + s.box.h) / q) - y);
+      const x = Math.max(0, Math.floor(s.box.x / q) - grow), y = Math.max(0, Math.floor(s.box.y / q) - grow);
+      const w = Math.max(1, Math.ceil((s.box.x + s.box.w) / q) + grow - x), h = Math.max(1, Math.ceil((s.box.y + s.box.h) / q) + grow - y);
       return `drawbox=x=${x}:y=${y}:w=${w}:h=${h}:color=${color}:t=fill:enable='between(t\\,${num(s.t0, 3)}\\,${num(s.t1, 3)})'`;
     }),
   );
 }
 
+/** Size (px) a track's padded boxes have on the frame: the smaller side, median over its keyframes. This sets how strong its blur is. */
+export function trackSize(tr: Track, padding: number): number {
+  const s = tr.keys.map((k) => Math.min(k.box.w, k.box.h) * (1 + (2 * padding) / 100)).sort((a, b) => a - b);
+  return s.length ? s[Math.floor(s.length / 2)] : 100;
+}
+
 /**
- * The `-filter_complex` graph that blurs / pixelates / blacks out the boxes of `tracks` (a chain of static drawboxes, each enabled only
- * during its short time step). Input `[0:v]`, output `[v]`. Blur and pixelate blend a processed copy of the
- * whole frame through a mask drawn at quarter size (so edges come out soft and the filter stays cheap on 4K). The mask source is 2 s longer than the clip: the caller cuts the output at `duration` with `-t`;
- * black boxes are drawn straight on the frame.
+ * The `-filter_complex` graph that blurs / pixelates / blacks out the boxes of `tracks`. Input `[0:v]`, output `[v]`.
+ * Boxes are a chain of static drawboxes, each enabled only during its short time step. Blur and pixelate need a
+ * processed copy of the frame: tracks of similar size share one copy whose strength comes from the largest of them
+ * (blur radius = share of the face size, so a big face is as unreadable as a small one), and that copy is laid over
+ * the frame through a mask (`alphamerge` + `overlay`). The mask is a full-range gray picture drawn at quarter size and
+ * grown by one cell, so its soft edge lies outside the box and inside the box the copy is fully opaque.
+ * (A limited-range yuv mask would let ~8 % of the original through, and its 128 chroma planes another 50 % of the colour.)
+ * The mask source is 2 s longer than the clip: the caller cuts the output at `duration` with `-t`. Black boxes are drawn straight on the frame.
  */
 export function buildFaceFilter(tracks: Track[], o: FilterOpts): string {
   if (o.mode === "black") {
     const d = drawboxes(tracks, o, 1, "black");
     return `[0:v]${d.length ? d.join(",") : "null"}[v]`;
   }
-  const faceH = medianFaceHeight(tracks);
-  const process =
-    o.mode === "blur"
-      ? `gblur=sigma=${num(Math.max(6, o.strength * faceH * 0.04), 1)}:steps=3`
-      : (() => {
-          const block = even(Math.max(6, faceH / Math.max(3, 14 - o.strength)));
-          return `scale=${even(o.W / block)}:${even(o.H / block)}:flags=area,scale=${o.W}:${o.H}:flags=neighbor`;
-        })();
+  if (!tracks.length) return "[0:v]null[v]";
+  const groups = new Map<number, { size: number; tracks: Track[] }>();
+  for (const t of tracks) {
+    const size = trackSize(t, o.padding);
+    const key = Math.round(Math.log2(Math.max(size, 1)) * 3);
+    const g = groups.get(key);
+    if (g) { g.size = Math.max(g.size, size); g.tracks.push(t); } else groups.set(key, { size, tracks: [t] });
+  }
+  const list = [...groups.values()];
   const q = Math.min(o.W, o.H) >= 480 ? 4 : 1;
-  const d = drawboxes(tracks, { ...o, W: o.W, H: o.H }, q, "white");
   const mw = even(o.W / q), mh = even(o.H / q);
-  const mask = `color=c=black:s=${mw}x${mh}:r=${num(o.fps, 3)}:d=${num(o.duration + 2, 3)}${d.length ? "," + d.join(",") : ""},scale=${o.W}:${o.H}:flags=bilinear,format=yuv420p[m]`;
-  return `[0:v]format=yuv420p,split=2[a][b];[b]${process}[p];${mask};[a][p][m]maskedmerge[v]`;
-}
-
-export function medianFaceHeight(tracks: Track[]): number {
-  const hs = tracks.flatMap((t) => t.keys.map((k) => k.box.h)).sort((a, b) => a - b);
-  return hs.length ? hs[Math.floor(hs.length / 2)] : 100;
+  const parts = [`[0:v]format=yuv420p,split=${list.length + 1}[a]${list.map((_, i) => `[b${i}]`).join("")}`];
+  let base = "a";
+  list.forEach((g, i) => {
+    const box = { x: 0, y: 0, w: g.size, h: g.size };
+    const process =
+      o.mode === "blur"
+        ? `gblur=sigma=${faceSigma(box, o.strength)}:steps=3`
+        : (() => {
+            const block = even(faceBlock(box, o.strength));
+            return `scale=${even(o.W / block)}:${even(o.H / block)}:flags=area,scale=${o.W}:${o.H}:flags=neighbor`;
+          })();
+    const d = drawboxes(g.tracks, o, q, "white", q > 1 ? 1 : 0);
+    parts.push(`[b${i}]${process}[p${i}]`);
+    parts.push(`color=c=black:s=${mw}x${mh}:r=${num(o.fps, 3)}:d=${num(o.duration + 2, 3)}${d.length ? "," + d.join(",") : ""},scale=${o.W}:${o.H}:flags=bilinear,format=gray[m${i}]`);
+    parts.push(`[p${i}][m${i}]alphamerge[q${i}]`);
+    const last = i === list.length - 1;
+    parts.push(`[${base}][q${i}]overlay=format=yuv420[${last ? "v" : "o" + i}]`);
+    base = "o" + i;
+  });
+  return parts.join(";");
 }
 
 // ------------------------------------------------------------------------------------------ images
@@ -297,3 +330,20 @@ export const faceSigma = (b: Box, strength: number) => Math.max(4, Math.round(Ma
 
 /** Pixelation block size (px) for one face: `strength` 1..10 → ~13..4 blocks across. */
 export const faceBlock = (b: Box, strength: number) => Math.max(3, Math.round(Math.min(b.w, b.h) / Math.max(3, 14 - strength)));
+
+/**
+ * Fine detail inside `box`: the mean absolute Laplacian of the luma (0 for a flat or smooth-gradient area). Used to
+ * check that a blurred / pixelated box no longer holds recognisable structure.
+ */
+export function detailEnergy(rgba: Uint8ClampedArray, W: number, H: number, box: Box): number {
+  const x0 = Math.max(1, Math.ceil(box.x)), y0 = Math.max(1, Math.ceil(box.y));
+  const x1 = Math.min(W - 1, Math.floor(box.x + box.w)), y1 = Math.min(H - 1, Math.floor(box.y + box.h));
+  const l = (x: number, y: number) => { const i = (y * W + x) * 4; return 0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2]; };
+  let sum = 0, n = 0;
+  for (let y = y0; y < y1; y++)
+    for (let x = x0; x < x1; x++) {
+      sum += Math.abs(4 * l(x, y) - l(x - 1, y) - l(x + 1, y) - l(x, y - 1) - l(x, y + 1));
+      n++;
+    }
+  return n ? sum / n : 0;
+}

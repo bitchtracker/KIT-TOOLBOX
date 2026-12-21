@@ -16,6 +16,7 @@ mod system;
 mod hotkey;
 mod encoders;
 // Phase 4C
+mod crypto;
 mod currency;
 mod audioviz;
 mod ports;
@@ -769,6 +770,11 @@ pub fn run() {
             currency::currency_refresh,
             currency::currency_cancel,
             currency::currency_test_hook,
+            // 6A-crypto
+            crypto::crypto_cached,
+            crypto::crypto_refresh,
+            crypto::crypto_cancel,
+            crypto::crypto_test_hook,
             // 4C-audioviz
             audioviz::audioviz_open,
             audioviz::audioviz_close,
