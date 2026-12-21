@@ -4,6 +4,8 @@ Free, offline file tools for Windows: 160 tools for video, audio, images, PDFs, 
 
 Kit is a Tauri 2 app (Rust backend, Svelte 5 + TypeScript + Vite frontend). Details for developers are in [app/README.md](app/README.md).
 
+**Platform:** Windows 10/11 only (several tools use Windows-specific features).
+
 ## Install
 
 Requirements (Windows 10/11): [Node.js](https://nodejs.org) 22 or newer, the [Rust toolchain](https://rustup.rs) with the MSVC build tools, and the WebView2 runtime (included in current Windows).
