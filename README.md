@@ -1,4 +1,4 @@
-# Kit
+# Kit-Toolbox - The Free Vibecoded Multi-Toolbox
 
 Free, offline file tools for Windows: 160 tools for video, audio, images, PDFs, documents, files, AI (transcribe, summarize, remove background, auto blur, text to speech), converters, developer helpers and system utilities. Files stay on your PC; tools that need the internet are clearly marked **Uses Internet**. The full list is in [TOOLS.md](TOOLS.md).
 
