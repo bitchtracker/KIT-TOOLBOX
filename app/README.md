@@ -1,13 +1,13 @@
 # Kit
 
 Free, offline file tools for Windows. It's a clean-room rebuild of the *functionality* of
-"Toolbox for Windows": none of its code, assets or branding are used. See `../PLAN.md` for the roadmap.
+"Toolbox for Windows": none of its code, assets or branding are used.
 
-## Status: Phase 1, 2, 2b, the Changes round, the improvements round, Phase 3, Phase 4 (4A–4D) Phase 5A–5D, Phase 6A and Phase 6B done (160 tools) — version 0.18.0
+## Status: 160 tools, version 0.18.0
 
-Version 0.18.0 = round 18 (Phase 6B: Blur Faces became **Auto Blur** with faces, license plates, people, text and screens); 0.17.0 = round 17 (Phase 6A: wider setup step tabs, Blur Faces is no longer see-through, new Crypto Converter; Phase 6 has seven parts, 6A–6G, see `../PHASE6.md`); 0.16.0 = round 16 (Phase 5D: first-run setup; **Phase 5 is complete**); 0.15.0 = round 15 (Phase 5C: engine updates and the notification box); 0.14.0 = round 14 (Phase 5B: Keybinds page and one keybinding registry); 0.13.0 = round 13 (Phase 5A: UI audit + polish, all AI tools in the AI Tools category). Phase 5 has four parts (5A–5D, see `../PHASE5.md`); the app's version counts finished rounds: one minor version per round (see `../PLAN.md`). **Count notes:** the 5A brief expected 160 tools after Phase 4; the real state after 4D is 159 (see the 4C/4D count notes), and 5A–5D add or remove no tool. The 6A brief therefore says "160 → 161", but the real state before it was 159, so 6A takes the app to **160** (Converters 3 → 4); the brief's numbers are off by one for the same reason.
+Version 0.18.0 = round 18 (Release notes 6B: Blur Faces became **Auto Blur** with faces, license plates, people, text and screens); 0.17.0 = round 17 (Release notes 6A: wider setup step tabs, Blur Faces is no longer see-through, new Crypto Converter); 0.16.0 = round 16 (Release notes 5D: first-run setup); 0.15.0 = round 15 (Release notes 5C: engine updates and the notification box); 0.14.0 = round 14 (Release notes 5B: Keybinds page and one keybinding registry); 0.13.0 = round 13 (Release notes 5A: UI audit + polish, all AI tools in the AI Tools category). The app's version counts finished rounds: one minor version per round. **Count notes:** the real state after 4D is 159 tools (see the 4C/4D count notes), 5A–5D add or remove no tool, and 6A takes the app to **160** (Converters 3 → 4).
 
-Counts as shown in the app's sidebar (160 in total). Phase 2 tools are **bold**, Phase 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Phase 3 tools are marked ◆, 4A merges are noted in place, Phase 4C tools are marked ◇, Phase 4D tools are marked ✦ (all carry the **AI** pill), and Phase 6A tools are marked ❖. (Phase 6B adds no tool: Blur Faces became Auto Blur, same id `blur-faces`.)
+Counts as shown in the app's sidebar (160 in total). Release notes 2 tools are **bold**, Release notes 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Release notes 3 tools are marked ◆, 4A merges are noted in place, Release notes 4C tools are marked ◇, Release notes 4D tools are marked ✦ (all carry the **AI** pill), and Release notes 6A tools are marked ❖. (Release notes 6B adds no tool: Blur Faces became Auto Blur, same id `blur-faces`.)
 
 | Category | Tools |
 |---|---|
@@ -33,7 +33,7 @@ Rules every tool follows:
 - **Bulk Remove Metadata** (images) removes metadata with ExifTool, never re-encoding pixels. Cleaned copies go to the output folder; "Overwrite original files" is opt-in and keeps ExifTool's `NAME.ext_original` backup. Every result is re-read and verified (see below).
 - Jobs keep running when you switch tools (Jobs panel), and the PC is kept awake while they run.
 
-## Phase 4A: Foundations (round 9, version 0.9.0)
+## Release notes 4A: Foundations (round 9, version 0.9.0)
 - **Network and aliases in the registry.** Every tool definition (all 141, in `src/lib/tools/*.ts`) has a required `network: "none" | "optional" | "required"` and `aliases: string[]`, plus optional `networkNote` (type-checked in `src/lib/types.ts`). Online tools: `download-video`, `youtube-subtitles`, `youtube-thumbnail`, `song-identifier`, `network-speed-test`, `coordinate-picker` are `required`; `webpage-to-pdf` is `optional`. Everything else is `none`.
 - **"Uses Internet" badge.** `src/components/NetworkBadge.svelte` renders the pill ("Uses Internet" / "Internet optional", globe icon, tooltip = `networkNote`). Shown on Home tool cards, the tool header, sidebar favorites and palette results (globe icon); Network Speed Test's own ONLINE badge was removed and Settings' "Update yt-dlp" button has the pill. When offline (`navigator.onLine` + online/offline events) `ToolHeader` shows a clear inline message for `required` tools ("You're offline. This tool needs the internet.") and an optional-features note for `optional` tools. No globe emoji is left in the UI; `TOOLS.md` is regenerated with a **Uses Internet** column by `scripts/gen-tools-md.mjs`.
 - **Command palette, search, favorites, recents.** Search moved to `src/lib/search.ts`: matching covers name, description, category, `keywords` and `aliases`, ranks exact name > alias exact > name prefix > contains > fuzzy, and tolerates typos/transpositions ("comprss vidoe" → Compress Video, "jsn" → JSON Formatter). Old merged tool names (`annotate screenshot`, `color picker`, `compress to size`) and nicknames (`ocr`, `shrink`, `eyedropper`) are aliases. The palette (still Ctrl+K) has a **Favorites** section at the top of the empty state, the last 8 **Recents**, star buttons on every row, Ctrl+D toggles the selected tool's favorite, and the sidebar has a Favorites section at the top. `settings.recent` keeps 8 entries and can be cleared in Settings.
@@ -45,7 +45,7 @@ Rules every tool follows:
   - `src/lib/migrate.ts` remaps favorites, recents and saved `toolOptions` from the old tool IDs on load (`kit.settings.v1`), including Compress to Size options → Compress Video `mode: "size"`.
 - **Tests:** `scripts/unit/search.test.ts` covers aliases, typos, ranking and migration; `scripts/unit/system.test.ts` unchanged; Rust tests now 11 (hotkey accelerator parsing). CDP checks run against `tauri dev` (see below); release smoke checks 141 tools, counts (Video 28, Images 20), Screenshot and the merged tools.
 
-## Phase 6B: Auto Blur, more than faces (round 18, version 0.18.0)
+## Release notes 6B: Auto Blur, more than faces (round 18, version 0.18.0)
 **Tools:** no count change (**160**). The 6B brief says "161", which assumed the 6A count of 161; the real count after 6A is 160 (see the count note at the top), so it stays 160. Blur Faces is now **Auto Blur**: same tool id `blur-faces` (so favourites, recents, saved options and links keep working), name "Auto Blur", aliases `blur faces`, `blur license plates`, `blur plates`, `blur text`, `blur people`, `blur screens`, `face blur`, … and the old ones.
 
 ### 2.1 Categories
@@ -81,7 +81,7 @@ All run locally through the 4D model manager (first-use dialog with size, licenc
 - **Checks run after the last edit:** svelte-check 0 errors; all 36 unit suites; `cargo test --lib` 55 of 56 (`envvars::write_backup_restore_on_selftest_key` fails only when the whole suite runs in parallel, passes alone, unrelated); autoblur-test 54/54; blur-faces-test, crypto-test all pass; setup-test 141; open-all-tools 160/160; e2e 137; ui-test 21; system-test 22; ai-vision-test faces 16/16 and video 13/13; ui-audit 250 pages × 4 viewports: 0 new findings (4 `btn-center-x` on Storage Explorer's "D:" drive button and 20 "unstyled input" in Number Base / Hosts File Editor are outside this round); `npx tauri build` and `release-smoke.mjs` against the release exe: PASS (version 0.18.0). A bug found by open-all-tools on the way: the tool's options-saving effect looped (`effect_update_depth_exceeded`) until `saveSettings()` was wrapped in `untrack`.
 - **Not tested / limits:** plates from outside the US (only the California fixture was available), a second language for the OCR beyond the user's profile languages, and phones/TVs as screens (only a laptop and a phone on the laptop photo).
 
-## Phase 6A: Quick fixes and Crypto Converter (round 17, version 0.17.0)
+## Release notes 6A: Quick fixes and Crypto Converter (round 17, version 0.17.0)
 **Tools:** 159 → **160** (Converters 3 → 4; see the count note at the top). Three things: the setup wizard's step tabs, the Blur Faces leak, and the Crypto Converter.
 
 ### 1.1 Setup wizard: readable step tabs
@@ -115,7 +115,7 @@ All run locally through the 4D model manager (first-use dialog with size, licenc
 - **Checks run after the last edit:** svelte-check 0 errors; all 35 unit suites; `cargo test --lib` 56 (`envvars::write_backup_restore_on_selftest_key` fails when the whole suite runs in parallel and passes alone; it only touches its own registry key and is unrelated); crypto-test 54/54; blur-faces-test all pass; setup-test 141; ui-audit 250 pages × 4 viewports: 0 severe issues (20 "unstyled input" findings in Number Base and Hosts File Editor, not part of this round); open-all-tools 160/160; e2e 137/137; ui-test 21; system-test 22; ai-vision-test faces 16/16 and video 13/13; then `npx tauri build` and `release-smoke.mjs` (see the release notes).
 - **Not tested:** the real CoinGecko host was not contacted by the tests (mock only; the release smoke opens the tool once, which does go online); the 5-calls-per-minute limit of the real service was not exercised.
 
-## Phase 5D: First-run setup (round 16, version 0.16.0)
+## Release notes 5D: First-run setup (round 16, version 0.16.0)
 **Tools:** no count change (159). A short intro for new users that sets up what Kit can't guess. Code: `src/components/Setup.svelte` (the dialog), `src/lib/setup.ts` (the rules, pure, unit-tested), `src/lib/aisetup.svelte.ts` (the AI actions Settings and the setup share).
 
 ### 4.1 When it shows
@@ -147,7 +147,7 @@ All run locally through the 4D model manager (first-use dialog with size, licenc
 - **Checks run after the last edit:** svelte-check 0 errors; all unit suites; `cargo test --lib` 52; setup-test 117 (both with and without `KIT_NO_SETUP`); open-all-tools 159/159; e2e 137; ui-test 21; keybinds-test 48; engine-update-test 57; ai-test 21; ai-text-test 34; ai-translator-test 44; ai-vision-test 45; ai-ocrpdf-test; ai-transcribe-test 32; ai-tts-test 23; then `npx tauri build` and `release-smoke.mjs` against the release exe (started with `KIT_NO_SETUP=1`).
 - **Not done / limits:** no browser sign-in or OAuth of any kind (by design); the real provider hosts could not be contacted with real keys (mocks only); the model download failure path (offline) is not exercised; the notification box moves to the top-right corner while the setup is open so it never covers Back / Next.
 
-## Phase 5C: Engine updates (round 15, version 0.15.0)
+## Release notes 5C: Engine updates (round 15, version 0.15.0)
 **Tools:** no count change (159). Kit's own app update is out of scope.
 
 ### 3.1 Engines
@@ -179,10 +179,10 @@ One stack in the **bottom-right corner** (above the file tools' footer, clear of
 `scripts/unit/engineupdate.test.ts` (32), `cargo test --lib` (50, 3 new: host policy, version parsing, listing names) and `scripts/engine-update-test.mjs` (57 checks against `scripts/mock-engines.mjs`, a fake publisher that serves repackaged copies of the bundled programs in the real archive layouts; the dev app must be started with `KIT_ENGINES_DIR=<repo>\app\test\out\engines-test`, the test refuses to run otherwise): Off makes **no request** (server log empty), Notify finds all five (grouped box), ETag/304, once-a-day rule, progress + Cancel (nothing left behind), wrong checksum (also enforced in Rust), a build that cannot start, a download that reports another version, blocked hosts, qpdf/ExifTool/7-Zip/FFmpeg updates through the real extract-and-test path, the updated copies really run (a real `ffmpeg` process' path is inside the engine cache), no switch or rollback while ffmpeg runs, the queued switch while a job runs, double rollback to the bundle, encoder cache rewritten after the FFmpeg switch, failing and offline publisher, Install automatically, Presentation Mode hold, the Settings table (Update / Roll back buttons), bundled files' SHA-256 unchanged, no console errors. Screenshots: `test/shots/phase5c/`.
 - **Real updates (manual, 2026-12-20, against the real publishers):** a real check found nothing newer (every engine is current: yt-dlp 2026.12.12, qpdf 12.4.3, 7-Zip 26.06, ExifTool 13.69, FFmpeg n9.1), and checksums were found for all five (yt-dlp `SHA2-256SUMS`, FFmpeg `checksums.sha256`, ExifTool `checksums.txt`, qpdf and 7-Zip through GitHub's asset digest). To exercise the real install path anyway, each engine's current release was installed through the normal flow (real download from GitHub/SourceForge, real SHA-256 verification, extraction, smoke test, switch) and rolled back: yt-dlp 5.6 s, qpdf 4.7 s, 7-Zip 2.4 s, ExifTool 11.7 s, FFmpeg 11.5 s (the real BtbN build passed the 26-encoder / 19-filter check); every one ended "updated to …" and every rollback returned to the bundled copy. No update newer than the bundled versions existed to install.
 - **Checks run after the last edit:** svelte-check 0 errors; all unit suites (engineupdate 32); `cargo test --lib` 50; open-all-tools 159/159; e2e 137; ui-test 21; changes-test 12; system-test 22; p2-tools-test 14; p2b-test 7; p2b-ui-test 13; reveal-test 6; bulk-metadata-test 8; phase4b-test 10; ai-test 21; ai-text-test 34; ai-translator-test 44; ai-transcribe-test 32; ai-tts-test 23; ai-ocrpdf-test (all); ai-vision-test 45; keybinds-test 48; engine-update-test 57; the UI audit of Settings and Home (0 findings); `Kit_0.15.0_x64-setup.exe` + `release-smoke.mjs` (version 0.15.0, five engines listed and resolving from the bundle). Not run: song-id-test (internet), p2c-test (real capture).
-- **Known flake (Phase 4C, not touched):** `envvars::tests::write_backup_restore_on_selftest_key` uses a shared registry key and failed in 4 of 5 `cargo test --lib` runs during one window while other Kit processes were running, then passed every time; run alone or with `--test-threads=1` it always passes.
+- **Known flake (Release notes 4C, not touched):** `envvars::tests::write_backup_restore_on_selftest_key` uses a shared registry key and failed in 4 of 5 `cargo test --lib` runs during one window while other Kit processes were running, then passed every time; run alone or with `--test-threads=1` it always passes.
 - **Not done / limits:** the AI runtimes (whisper.cpp, Piper) are not part of the updater (see 3.1); FFmpeg is compared by release branch, not by every daily build; QSV encoders can't be exercised on this PC (the check only needs them to exist in the build); an update is not installed while Kit is closed (checks run only while it is open).
 
-## Phase 5B: Keybinds page (round 14, version 0.14.0)
+## Release notes 5B: Keybinds page (round 14, version 0.14.0)
 **Tools:** no count change (159); Keybinds is an app page (sidebar button directly above Settings), not a tool.
 
 ### 2.2 The registry (`src/lib/keybinds.ts`)
@@ -223,7 +223,7 @@ Every shortcut is declared once: id, scope (Global / App / Tools & editors), gro
 - **Checks run after the last edit:** svelte-check 0 errors; all unit suites; `cargo test --lib` 47; open-all-tools 159/159; e2e 137; ui-test 21; changes-test 12; system-test 22; p2-tools-test 14; p2b-test 7; p2b-ui-test 13; reveal-test 6; bulk-metadata-test 8; phase4b-test 10; ai-test 21; ai-text-test 34; ai-translator-test 44; ai-transcribe-test 32; ai-tts-test 23; ai-ocrpdf-test (all); ai-vision-test 45; keybinds-test 48; `Kit_0.15.0_x64-setup.exe` + `release-smoke.mjs` (version 0.14.0, Keybinds page opens without console errors). Not run: song-id-test (internet), p2c-test (real capture).
 - **Not tested here:** a real physical German keyboard (the key events are synthetic QWERTZ events: `key` "z" with `code` "KeyY"); the Windows-reserved combos are refused in the UI before Windows is asked.
 
-## Phase 5A: UI polish and AI Tools category (round 13, version 0.13.0)
+## Release notes 5A: UI polish and AI Tools category (round 13, version 0.13.0)
 **Tools:** no count change (159). Categories: AI Tools 5 → 8, Images 22 → 20, PDF 22 → 21.
 
 ### 1.1 The UI audit (`scripts/ui-audit.mjs`)
@@ -268,7 +268,7 @@ Worst tools before: Case Converter (8 tab labels spilling at 960×640), Summariz
 Every registry entry with `ai: true` is in **AI Tools** now: Remove Background and Blur Faces (from Images) and Make PDF Searchable (from PDF) joined Transcribe, Summarize, Ask a Document, Translator and Text to Speech. No other `ai: true` tool existed outside the category. Tool ids, aliases and remembered options are unchanged (favorites, recents and saved options keep working); Text from Images (Windows OCR, not `ai`) stays in Images. Counts: Video 28, Audio 16, Images 20, PDF 21, Documents 7, Files 12, AI Tools 8, Converters 3, Developer 24, System 20. `release-smoke.mjs` expects these counts and version 0.13.0; `TOOLS.md` is regenerated (the generator now reads `src/lib/tools/ai/*.tool.ts`, which it had skipped since 4D, and the category anchors work).
 - **Tests:** unit `tooltips` (fitMiddle: extension kept, always fits, Unicode); `ai-vision-test` and `ai-ocrpdf-test` now expect the AI Tools category. Run after the last edit: svelte-check 0 errors, all unit suites, `cargo test --lib` 47, open-all-tools 159/159, e2e 137, ui-test 21, changes-test 12, system-test 22, p2-tools-test 14, p2b-test 7, p2b-ui-test 13, reveal-test 6, bulk-metadata-test 8, phase4b-test 10, ai-test 21, ai-text-test 34, ai-translator-test 44, ai-transcribe-test 32, ai-tts-test 23, ai-ocrpdf-test (all), ai-vision-test 45, then the UI audit (0 severe findings) and `npx tauri build` → `Kit_0.15.0_x64-setup.exe` (99 MiB) + `release-smoke.mjs` PASS. Not run: song-id-test (internet), p2c-test (real capture), same as before.
 
-## Phase 4D: AI tools (round 12, version 0.12.0)
+## Release notes 4D: AI tools (round 12, version 0.12.0)
 **Count note:** the brief said 152 → 160 tools; the code had 151 after 4C (see 4C's count note), so 4D goes 151 → **159**.
 
 ### 4.0 Shared AI infrastructure
@@ -289,7 +289,7 @@ Every registry entry with `ai: true` is in **AI Tools** now: Remove Background a
 - **Tests:** unit `ai` + `transcribe`, `summarize`, `askdoc`, `deepl`, `tts`, `ocrpdf`, `removebg`, `faces`; CDP `ai-test` (real Rust HTTP/Credential Manager/download path against mock servers), `ai-text-test`, `ai-translator-test` (mock DeepL), `ai-transcribe-test`, `ai-tts-test`, `ai-ocrpdf-test`, `ai-vision-test`. Real end-to-end runs: whisper-tiny on a speech clip, Piper voice, Windows voices, Windows OCR on skewed/rotated scans, IS-Net/U²-Netp/YuNet on photos and a 60 s clip.
 - **Not done / open:** the manual run of Summarize/Ask a Document against a **real KoboldCpp or Ollama** (none installed on this PC; the tools were tested against the mock server only), the real DeepL and cloud-provider calls (need your keys), and a CUDA Whisper test.
 
-## Phase 4C: New tools (round 11, version 0.11.0)
+## Release notes 4C: New tools (round 11, version 0.11.0)
 - **Converters (new category):** Time & Date (convert, world clock, meeting planner, calculate incl. business days and bundled holidays, info), Currency Converter (ECB daily + history rates, disk cache with date, works offline, "Internet optional"), Unit Converter (17 categories, natural input, KB vs KiB).
 - **Audio:** Spectrogram & Waveform (peaks/tiles computed in the background, PNG + stats export) and BPM & Key Finder (Kit's own onset/autocorrelation tempo and chroma/Krumhansl–Kessler key detection, Camelot, batch CSV, write to tags, tap tempo). aubio (GPL) and Essentia (AGPL) were checked and not used; this is listed in Settings → Licenses and data sources.
 - **System:** Ports & Processes (`GetExtendedTcpTable`/`UdpTable`, graceful close then terminate, critical-process guard), Hosts File Editor (validation, backup on every save with the last 10 kept, restore, DNS flush), Environment Variables (User/System, PATH list editor, snapshot before each save, restore, JSON export/import, `WM_SETTINGCHANGE`), System Info Report (WMI/Win32, privacy toggle on by default, Markdown/TXT/JSON/HTML exports). Rust: `ports.rs`, `hostsfile.rs`, `envvars.rs`, `sysinfo.rs`, `currency.rs`, `audioviz.rs`; none of them needs admin at launch.
@@ -297,7 +297,7 @@ Every registry entry with `ai: true` is in **AI Tools** now: Remove Background a
 - **Count note:** the brief says 11 tools / 152, but its tables list 10 (3+2+4+1), so the registry has **151**.
 - **Tests:** unit suites units 3047, timedate 1131, currency 153, bpmkey 70, spectro 97, mockdata 300, hosts 62, envvars 30, ports 29, sysinfo 108; `cargo test --lib` 44.
 
-## Phase 4B: Video engine and Song Identifier links (round 10, version 0.10.0)
+## Release notes 4B: Video engine and Song Identifier links (round 10, version 0.10.0)
 - **GPU encoding (NVENC / QSV / AMF).** `src-tauri/src/encoders.rs` runs a 256×256 test encode for all 9 candidates (h264/hevc/av1 × nvenc/qsv/amf), caches the working list in `%APPDATA%\Kit\encoders.json`, and re-tests when the display-adapter driver signature changes or when Settings → Video → **Re-detect** is pressed. Settings → Video → **Encoder** offers Auto (default), CPU only and each detected encoder; every video re-encode tool (Compress, Convert, Trim, Split, Resize, Crop, Rotate, Merge, Reverse, Change Speed, Burn In Subtitles, Watermark Video, Stabilize, Loop, GIF to MP4, Add Text, Photos to Slideshow) has a per-tool **Encoder** dropdown (hidden on CPU-only machines), and jobs show `Encoder: …` in the job view. `src/lib/encodermap.ts` maps Kit's CRF-style quality to each family (`-crf`, `-cq`, `-global_quality`, `-qp_i/-qp_p`) and builds bitrate-VBR args for Target size; single-input GPU encodes add `-hwaccel auto`. A failed GPU encode retries the same command on CPU (without hardware decoding) and adds a note. GPU Target-size encodes verify the final size, retry once at an adjusted bitrate, and fall back to the CPU two-pass path when still more than 5 % off. Tested on this PC: NVIDIA NVENC H.264/H.265/AV1 (RTX 4070 SUPER) and AMD AMF H.264/H.265 (Radeon integrated graphics); QSV has no Intel adapter here, so its mapping is unit-tested only and not run on Intel hardware (AV1 AMF is also unsupported on this driver). CPU-only machines produce exactly the old commands. Record Screen uses the setting and shows `Encoding with …`; `p2c-test.mjs` was not run, so real screen-recording GPU use is unexercised. Compress Video's Quality option says "For the smallest file, use CPU."
 - **Before/after previews.** `src/components/CompareImages.svelte` (drag split slider, side-by-side, 100 % toggle) and `VideoCompare.svelte` (split slider, synced playback, ±1 frame stepping, scrub) are used by five tools; every preview runs in the background and cancels its running ffmpeg/qpdf process (and removes temp files) when a setting changes or the tool closes:
   - **Compress Video** (`CompressVideoPreview.svelte`, registered as the tool's preview): encodes a 5 s sample (default: from 40 % into the clip; start and length are adjustable) with the same encoder, filters, codec, audio and target-size plan; shows the estimated full size (±15 % range) from sample bitrate × length, or the predicted quality in Target size mode. Debounced 400 ms; changing any option cancels the running sample.
@@ -330,7 +330,7 @@ Audio category, tool id `song-identifier`. Drop or choose an audio file (MP3, WA
 - **Risks / limits:** the endpoint is not an official, documented API; Shazam may change or block it at any time (then the tool shows "service unavailable"/"refused" and needs an update). Shazam rate-limits bursts (a 429 page appeared after roughly 20–25 requests within a couple of minutes during testing; the exact limit is not published). Its catalogue sometimes returns a re-upload or cover instead of the original (heavily reused production music is the typical case); trying another section helps.
 - **Alternatives evaluated:** AudD (works without a token for a few requests/day, then needs a paid token; returned re-uploads for both CC test songs where Shazam was right), ACRCloud (needs an account + access key/secret, i.e. credentials in the app; free trial, then paid), AcoustID/Chromaprint (free per-app key, but matches whole-file fingerprints from `fpcalc`, unsuited to short or partial clips), RapidAPI Shazam wrappers (per-user key, paid tiers). None meets "free, no per-user account/key" as well as the direct Shazam endpoint.
 
-## Phase 3: System utilities (round 8, version 0.8.0)
+## Release notes 3: System utilities (round 8, version 0.8.0)
 A new **System** category with 16 Windows tools. Everything is implemented natively in Rust (`src-tauri/src/system.rs`, `storage.rs`, `netspeed.rs`, `clipboard.rs`) with the `windows` crate — no extra engines, no npm packages for this phase.
 - **Keep Awake** (`keep-awake`): keeps the PC (and optionally the screen) awake for 15/30/60/120 minutes, a custom time or until you switch it off. A ticker thread calls `SetThreadExecutionState` every second; a countdown shows what's left; stopping restores Windows' normal power settings. Presentation Mode shows as active too.
 - **Presentation Mode** (`presentation-mode`): keeps PC + screen awake, hides desktop icons (`HideIcons`) and mutes notifications (`NOC_GLOBAL_SETTING_TOASTS_ENABLED = 0`). The original values are written to `%APPDATA%\Kit\presentation.json` *before* changing anything; the icons/view are hidden/shown live and the values are restored when you turn it off, when Kit exits, or on the next start after a crash.
@@ -480,10 +480,10 @@ node scripts/p2b-test.mjs               # 7 PDF/image editors: organize, crop, s
 node scripts/p2c-test.mjs [name]        # 6 checks: screenshot, screen/audio recording, web page→PDF, coordinates
                                         #   (captures your real screen/mic; the files are deleted right after checking)
 node scripts/reveal-test.mjs            # 6 Show in folder / Open folder checks with awkward file names
-node scripts/e2e-p2b.mjs                # Phase 2b engine tools only (subset of e2e.mjs)
-node scripts/p2b-ui-test.mjs            # 13 Phase 2b interactive tools through the UI (YouTube checks need internet)
+node scripts/e2e-p2b.mjs                # Release notes 2b engine tools only (subset of e2e.mjs)
+node scripts/p2b-ui-test.mjs            # 13 Release notes 2b interactive tools through the UI (YouTube checks need internet)
 node scripts/open-all-tools.mjs         # opens all 159 tools; fails on any console error (catches broken mounts)
-node scripts/system-test.mjs            # 22 Phase 3 system checks (layout overflow, change → verify → restore; needs internet for the Cloudflare part)
+node scripts/system-test.mjs            # 22 Release notes 3 system checks (layout overflow, change → verify → restore; needs internet for the Cloudflare part)
 node scripts/changes-test.mjs           # 12 Changes-round checks: Base64/URL, Organize Folder, watermark preview, annotate/redact, ExifTool
 node scripts/bulk-metadata-test.mjs     # 8 Bulk Remove Metadata checks: presets All/Standard/AI Only on JPEG/PNG/WebP/TIFF/HEIC + corrupt file,
                                         #   overwrite + backup, cancel, leftovers; verified with the ExifTool CLI and PIL
@@ -491,23 +491,23 @@ node scripts/song-id-test.mjs           # 31 Song Identifier checks: file mode (
                                         #   identification, no match, 429 backoff/retry, scan merging/skipping, real YouTube link) —
                                         #   10 real recognitions (9 files + 1 YouTube link; needs internet) + local test server for
                                         #   429/503/403/garbage/timeout/unreachable/cancel and the exact request payload
-node scripts/phase4b-test.mjs           # 10 Phase 4B checks: encoder detection/Settings, GPU + CPU-only jobs and notes, per-tool override,
+node scripts/phase4b-test.mjs           # 10 Release notes 4B checks: encoder detection/Settings, GPU + CPU-only jobs and notes, per-tool override,
                                         #   all five live previews, video size estimate within ±15 %
-node scripts/engine-update-test.mjs       # 57 Phase 5C checks against a fake publisher (start the dev app with KIT_ENGINES_DIR=<repo>\app\test\out\engines-test)
-node scripts/setup-test.mjs            # 117 Phase 5D checks: first-run setup with mock servers and fake keys (dev app started with KIT_ENGINES_DIR=<repo>\app\test\out\engines-test; with KIT_NO_SETUP=1 it checks the intro stays closed, without it that it opens)
-node scripts/keybinds-test.mjs         # 48 Phase 5B checks: Keybinds page with real key events (record, use, reset, conflicts, global hotkey, German layout)
-node scripts/ui-audit.mjs [--tag=after]   # Phase 5A UI audit: every page and tool at 4 viewports, report + contact sheets in test/out/ui-audit/
+node scripts/engine-update-test.mjs       # 57 Release notes 5C checks against a fake publisher (start the dev app with KIT_ENGINES_DIR=<repo>\app\test\out\engines-test)
+node scripts/setup-test.mjs            # 117 Release notes 5D checks: first-run setup with mock servers and fake keys (dev app started with KIT_ENGINES_DIR=<repo>\app\test\out\engines-test; with KIT_NO_SETUP=1 it checks the intro stays closed, without it that it opens)
+node scripts/keybinds-test.mjs         # 48 Release notes 5B checks: Keybinds page with real key events (record, use, reset, conflicts, global hotkey, German layout)
+node scripts/ui-audit.mjs [--tag=after]   # Release notes 5A UI audit: every page and tool at 4 viewports, report + contact sheets in test/out/ui-audit/
 node scripts/changes-shots.mjs          # review screenshots → test/shots/changes/ (no screen capture)
-node scripts/phase4a-shots.mjs          # Phase 4A review screenshots → test/shots/phase4a/
-node scripts/phase4b-shots.mjs          # Phase 4B review screenshots → test/shots/phase4b/
+node scripts/phase4a-shots.mjs          # Release notes 4A review screenshots → test/shots/phase4a/
+node scripts/phase4b-shots.mjs          # Release notes 4B review screenshots → test/shots/phase4b/
 for t in scripts/unit/*.test.ts; do node $t; done   # pure-logic unit tests: batch-a 59, batch-b 127, batch-c 138, changes 151,
                                         #   metastrip 165, p2b-media 17, songid 123, system 83, search/migration, encoder/videoplan,
                                         #   songidlink
 (cd src-tauri && cargo test --lib)      # Rust unit tests (11: songid hosts, storage tree/pattern, clipboard DIB checks, netspeed base,
                                         #   registry round-trip, hotkey accelerator parsing)
 node scripts/gen-tools-md.mjs           # regenerate ../TOOLS.md from the registry
-python scripts/make-fixtures-p2b-media.py   # Phase 2b fixtures
-python scripts/make-fixtures-p2.py && python scripts/make-fixtures-p2b.py   # Phase 2 fixtures
+python scripts/make-fixtures-p2b-media.py   # Release notes 2b fixtures
+python scripts/make-fixtures-p2.py && python scripts/make-fixtures-p2b.py   # Release notes 2 fixtures
 ```
 The CDP tests need `python` on PATH with Pillow, PyMuPDF and openpyxl, and internet for the YouTube/Download and Song Identifier checks.
 Test output goes to `test/out` (git-ignored); your real output-folder setting is restored afterwards.
