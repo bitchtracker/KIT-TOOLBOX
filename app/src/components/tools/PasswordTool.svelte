@@ -115,5 +115,5 @@
       <div class="line"><span class="grow mono cut" data-pw style="font-size: 15px">{pw}</span><button class="icon" aria-label="Copy password" onclick={() => copyText(pw, "Password copied")}><Icon name="copy" /></button></div>
     {/each}
   </div>
-  <small>Generated on this PC with the system's secure random generator. Passphrases use the EFF long word list (7,776 words).</small>
+  <small>Generated on this PC with the system's secure random generator. Passphrases use the EFF long word list (7,776 words, © Electronic Frontier Foundation, CC BY 3.0 US).</small>
 </div>
