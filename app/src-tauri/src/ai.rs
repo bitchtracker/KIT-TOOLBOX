@@ -108,7 +108,7 @@ fn cred_target(name: &str) -> Result<String, String> {
 }
 
 #[cfg(windows)]
-fn cred_read(name: &str) -> Result<Option<String>, String> {
+pub(crate) fn cred_read(name: &str) -> Result<Option<String>, String> {
     use windows::core::HSTRING;
     use windows::Win32::Foundation::ERROR_NOT_FOUND;
     use windows::Win32::Security::Credentials::{CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC};
@@ -129,7 +129,7 @@ fn cred_read(name: &str) -> Result<Option<String>, String> {
 }
 
 #[cfg(not(windows))]
-fn cred_read(_: &str) -> Result<Option<String>, String> {
+pub(crate) fn cred_read(_: &str) -> Result<Option<String>, String> {
     Err("Credential Manager is only available on Windows.".into())
 }
 

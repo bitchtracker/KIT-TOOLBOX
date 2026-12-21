@@ -13,6 +13,8 @@
   import JobsDrawer from "./components/JobsDrawer.svelte";
   import ModelDialog from "./components/ModelDialog.svelte";
   import EngineDialog from "./components/EngineDialog.svelte";
+  import McpPrompt from "./components/McpPrompt.svelte";
+  import { initMcp } from "./lib/mcp/runtime.svelte";
   import Notifications from "./components/Notifications.svelte";
   import { expandPaths } from "./lib/backend";
   import { applyServers } from "./lib/aiclient.svelte";
@@ -27,6 +29,7 @@
   $effect(() => {
     void applyServers();
     startRenewal();
+    void initMcp();
   });
 
   $effect(() => installAutoTitles());
@@ -111,6 +114,7 @@
 {#if ui.setup}<Setup />{/if}
 <ModelDialog />
 <EngineDialog />
+<McpPrompt />
 <Notifications />
 {#if ui.dragging}
   <div id="drag">{tool?.kind === "file" || tool?.acceptsDrop ? `Drop to add to ${tool.name}` : "Drop files to find matching tools"}</div>

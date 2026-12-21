@@ -43,6 +43,7 @@ execFileSync(seven, ["x", "-y", `-o${RUN}`, zip], { stdio: "ignore" });
 const exe = join(RUN, "Kit", "kit.exe");
 check("the zip holds Kit\\kit.exe, bin\\ and portable.txt", existsSync(exe) && existsSync(join(RUN, "Kit", "bin", "ffmpeg.exe")) && existsSync(join(RUN, "Kit", "portable.txt")));
 check("no yt-dlp.exe in the package (downloaded on first use)", !existsSync(join(RUN, "Kit", "bin", "yt-dlp.exe")));
+check("kit-mcp.exe (the MCP bridge) is in the package", existsSync(join(RUN, "Kit", "bin", "kit-mcp.exe")));
 const child = spawn(exe, [], { env: { ...process.env, KIT_NO_SETUP: "1", WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` }, stdio: "ignore", detached: true });
 child.unref();
 let up = false;

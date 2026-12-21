@@ -25,6 +25,7 @@ mod envvars;
 mod sysinfo;
 // Phase 4D
 mod ai;
+mod mcp;
 mod oauth;
 mod paths;
 mod tts;
@@ -612,6 +613,7 @@ fn setup_suppressed() -> bool {
 pub fn run() {
     paths::init();
     native::ensure_webview2();
+    native::announce_running();
     let awake = Arc::new(AtomicBool::new(false));
     {
         // Keep-awake ticker: while a job runs, tell Windows the system is in use.
@@ -632,6 +634,12 @@ pub fn run() {
         .setup(|app| {
             let hk = hotkey::spawn(app.handle().clone());
             app.manage(hk);
+            // `kit-mcp.exe` starts Kit with --background when an AI agent calls and Kit is not running: out of the way, not in the face
+            if std::env::args().any(|a| a == "--background") {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.minimize();
+                }
+            }
             Ok(())
         })
         .manage(Arc::new(Procs::default()))
@@ -640,6 +648,7 @@ pub fn run() {
         .manage(Arc::new(netspeed::NetSpeed::default()))
         .manage(Arc::new(ai::Ai::default()))
         .manage(Arc::new(oauth::Oauth::default()))
+        .manage(Arc::new(mcp::Mcp::default()))
         .manage(Arc::new(engines::Engines::default()))
         .invoke_handler(tauri::generate_handler![
             run_process,
@@ -704,6 +713,14 @@ pub fn run() {
             ai::ai_set_servers,
             ai::ai_http,
             paths::data_info,
+            mcp::mcp_start,
+            mcp::mcp_stop,
+            mcp::mcp_send,
+            mcp::mcp_token,
+            mcp::mcp_canonical,
+            mcp::mcp_list_files,
+            mcp::mcp_exe_path,
+            mcp::mcp_focus,
             ai::ai_oauth_post,
             oauth::oauth_bind,
             oauth::oauth_wait,

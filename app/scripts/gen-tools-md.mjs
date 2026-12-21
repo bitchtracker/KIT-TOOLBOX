@@ -106,7 +106,7 @@ if (TOOLS.every((t) => !t.network)) throw new Error("no network values found");
 const esc = (s) => String(s ?? "").replace(/\|/g, "\\|");
 const counts = CATEGORIES.map((c) => [c, TOOLS.filter((t) => t.cat === c).length]);
 const marker = (n) => (n === "required" ? "**Uses Internet**" : n === "optional" ? "Internet optional" : "");
-let md = `# Kit: all tools\n\nEvery tool in Kit, grouped by the sidebar categories. Generated from the tool registry in \`app/src/lib/tools/\` (version 0.20.0: ${TOOLS.length} tools) by \`app/scripts/gen-tools-md.mjs\`.\n\n**Uses Internet** = needs the internet; **Internet optional** = works offline, with online features. Everything else runs fully offline.\n\n| Category | Tools |\n|---|---|\n`;
+let md = `# Kit: all tools\n\nEvery tool in Kit, grouped by the sidebar categories. Generated from the tool registry in \`app/src/lib/tools/\` (version 0.21.0: ${TOOLS.length} tools) by \`app/scripts/gen-tools-md.mjs\`.\n\n**Uses Internet** = needs the internet; **Internet optional** = works offline, with online features. Everything else runs fully offline.\n\n| Category | Tools |\n|---|---|\n`;
 for (const [c, n] of counts) md += `| [${c}](#${c.toLowerCase().replace(/ /g, "-")}) | ${n} |\n`;
 md += `| **Total** | **${TOOLS.length}** |\n`;
 for (const c of CATEGORIES) {

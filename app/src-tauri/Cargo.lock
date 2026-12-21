@@ -1836,11 +1836,12 @@ dependencies = [
 
 [[package]]
 name = "kit"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "chrono",
  "crc32fast",
  "dirs 6.0.0",
+ "getrandom 0.3.4",
  "hex",
  "image",
  "img-parts",

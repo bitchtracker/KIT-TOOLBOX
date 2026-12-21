@@ -39,7 +39,8 @@ export function clearFinished() {
   for (let i = jobs.length - 1; i >= 0; i--) if (jobs[i].status !== "running") jobs.splice(i, 1);
 }
 
-export function startJob(tool: ToolDef, files: InFile[], opts: Record<string, any>): Job {
+/** `extra.outRoot`: put the results below this folder instead of the output folder of the settings; `extra.origin`: who started the job (an MCP client), shown in the job notes. */
+export function startJob(tool: ToolDef, files: InFile[], opts: Record<string, any>, extra: { outRoot?: string; origin?: string } = {}): Job {
   const id = newProcId("job");
   jobs.push({
     id,
@@ -52,23 +53,23 @@ export function startJob(tool: ToolDef, files: InFile[], opts: Record<string, an
     outDir: "",
     outputs: [],
     texts: [],
-    notes: [],
+    notes: extra.origin ? [`Started by ${extra.origin} over MCP`] : [],
     inBytes: files.reduce((a, f) => a + (f.size || 0), 0),
     outBytes: 0,
     startedAt: Date.now(),
   });
   // Use the reactive proxy, not the plain object.
   const job = jobs[jobs.length - 1];
-  run(job, tool, files, { ...opts });
+  run(job, tool, files, { ...opts }, extra.outRoot);
   return job;
 }
 
-async function run(job: Job, tool: ToolDef, files: InFile[], opts: Record<string, any>) {
+async function run(job: Job, tool: ToolDef, files: InFile[], opts: Record<string, any>, outRoot?: string) {
   syncKeepAwake();
   const temps: string[] = [];
   let tmpRoot = "";
   try {
-    job.outDir = tool.inPlace?.(opts) ? "" : await makeOutputDir(settings.outputRoot);
+    job.outDir = tool.inPlace?.(opts) ? "" : await makeOutputDir(outRoot ?? settings.outputRoot);
     tmpRoot = await tempDir();
   } catch (e) {
     job.status = "failed";

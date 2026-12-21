@@ -1,4 +1,5 @@
 // Persistent user settings + UI state shared across components.
+import { mcpDefaults, normalizeMcp, type McpSettings } from "./mcp/settings";
 import { defaultOutputRoot } from "./backend";
 import { migrateSettings } from "./migrate";
 import { migrateHotkey, type Overrides } from "./keybinds";
@@ -35,6 +36,8 @@ interface Settings {
   videoEncoder: string;
   /** Settings → AI (engines, server address, model names; never an API key: those live in Credential Manager) */
   ai: AiSettings;
+  /** Settings → MCP server: off by default; allowed folders, tool switches, limits (Phase 6E). */
+  mcp: McpSettings;
   /** The first-run setup was finished or skipped at this version (setup.ts: SETUP_VERSION); 0 = never. */
   setupVersion: number;
 }
@@ -54,6 +57,7 @@ const defaults: Settings = {
   engineUpdates: cleanPrefs(undefined),
   videoEncoder: "auto",
   ai: normalizeAi(undefined),
+  mcp: mcpDefaults(),
   setupVersion: 0,
 };
 
@@ -63,7 +67,7 @@ function load(): Settings {
     const keybinds = migrateHotkey(saved); // before 5B the global hotkey had its own `hotkey` setting
     delete (saved as { hotkey?: string }).hotkey;
     const setupVersion = Number.isFinite(saved.setupVersion) && saved.setupVersion > 0 ? Math.floor(saved.setupVersion) : 0;
-    return migrateSettings({ ...saved, keybinds, engineUpdates: cleanPrefs(saved.engineUpdates), ai: normalizeAi(saved.ai), setupVersion });
+    return migrateSettings({ ...saved, keybinds, engineUpdates: cleanPrefs(saved.engineUpdates), ai: normalizeAi(saved.ai), mcp: normalizeMcp(saved.mcp), setupVersion });
   } catch {
     return { ...defaults };
   }

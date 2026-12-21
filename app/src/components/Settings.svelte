@@ -4,6 +4,7 @@
   import ToolHeader from "./ToolHeader.svelte";
   import SettingsAi from "./SettingsAi.svelte";
   import SettingsEngines from "./SettingsEngines.svelte";
+  import SettingsMcp from "./SettingsMcp.svelte";
   import { LICENSES } from "../lib/aimodels";
   import { getVersion } from "@tauri-apps/api/app";
   import { engines, defaultOutputRoot, openPath, reveal } from "../lib/backend";
@@ -183,6 +184,7 @@
       {/each}
     </section>
 
+    <SettingsMcp />
     <SettingsEngines />
 
     <section class="panel stack">

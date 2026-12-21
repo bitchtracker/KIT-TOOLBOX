@@ -1,6 +1,7 @@
 // Smoke test for a RELEASE build (no dev hooks): checks the bundled engines resolve and one real
 // conversion works through the Rust backend. Start the release exe with
 // WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 first.
+import { spawn } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { connect } from "./cdp.mjs";
@@ -185,7 +186,35 @@ const r2 = await ev(`(async () => {
   return { sidebar, allTools, opened, keybinds, engineCheck, setupCheck, dataInfo, ytMissing: !ytRow?.installed, binDir: bin, exiftoolExe, exiftoolPl, errors, uiVersion };
 })()`);
 console.log(JSON.stringify(r2, null, 2));
-const EXPECT_VERSION = "0.20.0";
+// MCP server (Phase 6E): the bundled kit-mcp.exe must exist and, once the server is switched on, answer initialize and tools/list.
+const mcpExe = join(String(r2.binDir), "kit-mcp.exe");
+const mcpCheck = { exe: existsSync(mcpExe), tools: 0, system: 0, server: "", off: "" };
+if (mcpCheck.exe) {
+  const ask = (msgs, wait = 25000) => new Promise((res) => {
+    const p = spawn(mcpExe, [], { stdio: ["pipe", "pipe", "ignore"] });
+    const got = [];
+    let buf = "";
+    const done = () => { try { p.kill(); } catch {} res(got); };
+    const t = setTimeout(done, wait);
+    p.stdout.on("data", (d) => { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { got.push(JSON.parse(buf.slice(0, i))); buf = buf.slice(i + 1); } if (got.length >= msgs.length) { clearTimeout(t); done(); } });
+    for (const m of msgs) p.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+  });
+  const offAnswer = (await ask([{ id: 1, method: "initialize", params: { protocolVersion: "2025-11-25" } }]))[0];
+  mcpCheck.off = offAnswer?.error?.message ?? "no answer";
+  // switch the server on in the stored settings and restart the page; the original settings are put back right after
+  await ev(`(() => { const s = JSON.parse(localStorage.getItem(${JSON.stringify(SETTINGS_KEY)}) ?? "{}"); s.mcp = { ...(s.mcp ?? {}), enabled: true }; localStorage.setItem(${JSON.stringify(SETTINGS_KEY)}, JSON.stringify(s)); setTimeout(() => location.reload(), 50); return true; })()`);
+  await new Promise((r) => setTimeout(r, 4000));
+  const ans = await ask([{ id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", clientInfo: { name: "release-smoke", version: "1" }, capabilities: {} } }, { id: 2, method: "tools/list", params: {} }]);
+  mcpCheck.server = ans.find((a) => a.id === 1)?.result?.serverInfo?.name ?? "";
+  const names = (ans.find((a) => a.id === 2)?.result?.tools ?? []).map((t) => t.name);
+  mcpCheck.tools = names.length;
+  mcpCheck.system = names.filter((n) => /^(keep_awake|wifi_passwords|hosts_editor|env_vars|ports_processes|clipboard_history|windows_tweaks)$/.test(n)).length;
+  await ev(`(() => { const v = ${JSON.stringify(savedSettings)}; if (v === null) localStorage.removeItem(${JSON.stringify(SETTINGS_KEY)}); else localStorage.setItem(${JSON.stringify(SETTINGS_KEY)}, v); setTimeout(() => location.reload(), 50); return true; })()`);
+  await new Promise((r) => setTimeout(r, 3000));
+}
+const mcpOk = mcpCheck.exe && /Settings → MCP server/.test(mcpCheck.off) && mcpCheck.server === "kit" && mcpCheck.tools >= 80 && mcpCheck.system === 0;
+console.log(`MCP: kit-mcp.exe ${mcpCheck.exe ? "bundled" : "MISSING"}; server off → "${mcpCheck.off.slice(0, 60)}"; on → ${mcpCheck.server}, ${mcpCheck.tools} tools, ${mcpCheck.system} System tools`);
+const EXPECT_VERSION = "0.21.0";
 const installer = portable ? join(ROOT, "src-tauri", "target", "release", "bundle", "portable", `Kit_${EXPECT_VERSION}_x64-portable.zip`) : join(ROOT, "src-tauri", "target", "release", "bundle", "nsis", `Kit_${EXPECT_VERSION}_x64-setup.exe`);
 const openOk = Object.entries(r2.opened).every(([n, o]) => o.found && o.heading === n && o.errors.length === 0);
 const expectCats = { All: 160, Video: 28, Audio: 16, Images: 20, PDF: 21, Documents: 7, Files: 12, "AI Tools": 8, Converters: 4, Developer: 24, System: 20 };
@@ -194,7 +223,7 @@ const norm = (p) => String(p).replace(/^[\\][\\][?][\\]/, "").toLowerCase();
 const dataOk = portable ? r2.dataInfo.portable && norm(r2.dataInfo.dir) === norm(r2.binDir.replace(/[\\]bin$/i, "") + "\\data") : !r2.dataInfo.portable;
 console.log(`data folder: ${r2.dataInfo.dir} (portable=${r2.dataInfo.portable}, expected portable=${portable}); yt-dlp not bundled: ${r2.ytMissing}`);
 const versionOk = r2.uiVersion === EXPECT_VERSION && existsSync(installer);
-const ok2 = dataOk && r2.allTools === 160 && catsOk && versionOk && openOk && r2.exiftoolExe > 0 && r2.exiftoolPl > 0 && r2.errors.length === 0 && r2.keybinds.found && r2.keybinds.heading === "Keybinds" && r2.keybinds.rows >= 40 && r2.keybinds.errors.length === 0 && r2.engineCheck.rows === 5 && r2.engineCheck.allBundled && r2.engineCheck.ffmpegFromBundle && r2.setupCheck.suppressed && !r2.setupCheck.overlay;
+const ok2 = dataOk && mcpOk && r2.allTools === 160 && catsOk && versionOk && openOk && r2.exiftoolExe > 0 && r2.exiftoolPl > 0 && r2.errors.length === 0 && r2.keybinds.found && r2.keybinds.heading === "Keybinds" && r2.keybinds.rows >= 40 && r2.keybinds.errors.length === 0 && r2.engineCheck.rows === 5 && r2.engineCheck.allBundled && r2.engineCheck.ffmpegFromBundle && r2.setupCheck.suppressed && !r2.setupCheck.overlay;
 console.log(`version UI=${r2.uiVersion} (want ${EXPECT_VERSION}), installer ${existsSync(installer) ? "present" : "MISSING"}: ${installer}`);
 console.log(ok2 ? "RELEASE ROUND-3 CHECKS: PASS" : "RELEASE ROUND-3 CHECKS: FAIL");
 

@@ -1,6 +1,7 @@
 node_modules/
 dist/
 src-tauri/target/
+kit-mcp/target/
 src-tauri/gen/
 test/out/
 test/shots/

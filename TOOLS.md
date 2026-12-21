@@ -1,6 +1,6 @@
 # Kit: all tools
 
-Every tool in Kit, grouped by the sidebar categories. Generated from the tool registry in `app/src/lib/tools/` (version 0.20.0: 160 tools) by `app/scripts/gen-tools-md.mjs`.
+Every tool in Kit, grouped by the sidebar categories. Generated from the tool registry in `app/src/lib/tools/` (version 0.21.0: 160 tools) by `app/scripts/gen-tools-md.mjs`.
 
 **Uses Internet** = needs the internet; **Internet optional** = works offline, with online features. Everything else runs fully offline.
 

@@ -360,3 +360,16 @@ pub fn ensure_webview2() {
 
 #[cfg(not(windows))]
 pub fn ensure_webview2() {}
+
+/// A named mutex that exists while Kit runs: `kit-mcp.exe` looks for it to know whether to start Kit (and not start a second one).
+#[cfg(windows)]
+pub fn announce_running() {
+    use windows::core::w;
+    use windows::Win32::System::Threading::CreateMutexW;
+    if let Ok(h) = unsafe { CreateMutexW(None, false, w!("Local\\Kit.Running")) } {
+        let _ = h; // never closed: the mutex lives as long as the process
+    }
+}
+
+#[cfg(not(windows))]
+pub fn announce_running() {}
