@@ -44,6 +44,7 @@ export function textProvider(engine: "llm" | "cloud"): { provider: Provider; mod
   const { cfg, model } = providerFor(engine, ai, !!keys[keyName.llm]);
   if (engine === "llm" && !ai.llm.baseUrl) throw new AiError("noserver", "No LLM server is set up. Open Settings → AI and press “Find local servers”.");
   if (engine === "cloud" && !keys[keyName.cloud(ai.cloud.provider)]) throw new AiError("nokey", `No ${cfg.who} API key yet. Add it in Settings → AI.`);
+  if (engine === "cloud" && ai.signedIn[ai.cloud.provider]?.reauth) throw new AiError("auth", `Your sign-in to ${cfg.who} ended. Open Settings → AI and press “Sign in again”.`);
   if (!model) throw new AiError("nomodel", "No model is chosen. Pick one in Settings → AI.");
   return { provider: new Provider(cfg, tauriTransport), model, who: cfg.who };
 }

@@ -1,4 +1,5 @@
 // First-run setup (Phase 5D): the rules, with no UI and no Tauri, so they can be unit-tested.
+import { PROVIDER_AUTH } from "./oauth.ts";
 
 /** Bumped when the setup has something new to ask. 1 = Phase 5D (Kit 0.16.0). */
 export const SETUP_VERSION = 1;
@@ -70,13 +71,7 @@ export function licenseLine(licenses: string[]): string {
 }
 
 /** Which of the cloud providers the setup asks about, in this order. */
-export const SETUP_CLOUD = ["anthropic", "openai", "xai", "google", "custom"] as const;
+export const SETUP_CLOUD = ["anthropic", "openai", "xai", "google", "openrouter", "custom"] as const;
 
-/** Pages where the user creates an API key (opened in the browser by a button). */
-export const KEY_LINKS: Record<string, string> = {
-  anthropic: "https://console.anthropic.com/settings/keys",
-  openai: "https://platform.openai.com/api-keys",
-  xai: "https://console.x.ai",
-  google: "https://aistudio.google.com/apikey",
-  deepl: "https://www.deepl.com/en/pro-api",
-};
+/** Pages where the user creates an API key (opened in the browser by a button); one list, in `oauth.ts`. */
+export const KEY_LINKS: Record<string, string> = Object.fromEntries(Object.entries(PROVIDER_AUTH).flatMap(([id, a]) => (a.keyPage ? [[id, a.keyPage]] : [])));

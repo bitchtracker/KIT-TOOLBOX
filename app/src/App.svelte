@@ -15,6 +15,7 @@
   import Notifications from "./components/Notifications.svelte";
   import { expandPaths } from "./lib/backend";
   import { applyServers } from "./lib/aiclient.svelte";
+  import { startRenewal } from "./lib/oauthrun.svelte";
   import { addFiles, nav, settings, ui } from "./lib/state.svelte";
   import { toolById } from "./lib/tools";
   import { installAutoTitles } from "./lib/tooltips";
@@ -24,6 +25,7 @@
 
   $effect(() => {
     void applyServers();
+    startRenewal();
   });
 
   $effect(() => installAutoTitles());

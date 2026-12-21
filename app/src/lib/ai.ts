@@ -2,6 +2,8 @@
 // providers, SSE streaming, local-server discovery, context length, chunking, and the per-tool network state.
 // Pure logic only: the HTTP transport is injected (Tauri in the app, plain fetch in the unit tests).
 
+import type { SignInMark } from "./oauth.ts";
+
 // ------------------------------------------------------------------ JSON access (server answers are untrusted)
 
 type Obj = Record<string, unknown>;
@@ -39,20 +41,19 @@ export interface CloudProviderInfo {
   baseUrl: string;
   host: string;
   model: string;
-  keyHelp: string;
 }
 
 export const CLOUD_PROVIDERS: CloudProviderInfo[] = [
-  { id: "openai", name: "OpenAI", api: "openai", baseUrl: "https://api.openai.com/v1", host: "api.openai.com", model: "gpt-4o-mini", keyHelp: "platform.openai.com/api-keys" },
-  { id: "anthropic", name: "Anthropic", api: "anthropic", baseUrl: "https://api.anthropic.com/v1", host: "api.anthropic.com", model: "claude-haiku-4-5", keyHelp: "console.anthropic.com/settings/keys" },
-  { id: "google", name: "Google (Gemini)", api: "openai", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", host: "generativelanguage.googleapis.com", model: "gemini-2.0-flash", keyHelp: "aistudio.google.com/apikey" },
-  { id: "mistral", name: "Mistral", api: "openai", baseUrl: "https://api.mistral.ai/v1", host: "api.mistral.ai", model: "mistral-small-latest", keyHelp: "console.mistral.ai/api-keys" },
-  { id: "groq", name: "Groq", api: "openai", baseUrl: "https://api.groq.com/openai/v1", host: "api.groq.com", model: "llama-3.1-8b-instant", keyHelp: "console.groq.com/keys" },
-  { id: "openrouter", name: "OpenRouter", api: "openai", baseUrl: "https://openrouter.ai/api/v1", host: "openrouter.ai", model: "openai/gpt-4o-mini", keyHelp: "openrouter.ai/keys" },
+  { id: "openai", name: "OpenAI", api: "openai", baseUrl: "https://api.openai.com/v1", host: "api.openai.com", model: "gpt-4o-mini" },
+  { id: "anthropic", name: "Anthropic", api: "anthropic", baseUrl: "https://api.anthropic.com/v1", host: "api.anthropic.com", model: "claude-haiku-4-5" },
+  { id: "google", name: "Google (Gemini)", api: "openai", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", host: "generativelanguage.googleapis.com", model: "gemini-2.0-flash" },
+  { id: "mistral", name: "Mistral", api: "openai", baseUrl: "https://api.mistral.ai/v1", host: "api.mistral.ai", model: "mistral-small-latest" },
+  { id: "groq", name: "Groq", api: "openai", baseUrl: "https://api.groq.com/openai/v1", host: "api.groq.com", model: "llama-3.1-8b-instant" },
+  { id: "openrouter", name: "OpenRouter", api: "openai", baseUrl: "https://openrouter.ai/api/v1", host: "openrouter.ai", model: "openai/gpt-4o-mini" },
   // xAI's API is OpenAI-compatible, so it needs no code of its own.
-  { id: "xai", name: "xAI (Grok)", api: "openai", baseUrl: "https://api.x.ai/v1", host: "api.x.ai", model: "grok-3-mini", keyHelp: "console.x.ai" },
+  { id: "xai", name: "xAI (Grok)", api: "openai", baseUrl: "https://api.x.ai/v1", host: "api.x.ai", model: "grok-3-mini" },
   // Any other OpenAI-compatible service: the address is `settings.ai.cloud.customUrl` (see resolveCloud).
-  { id: "custom", name: "Custom (OpenAI-compatible)", api: "openai", baseUrl: "", host: "", model: "", keyHelp: "your provider's website" },
+  { id: "custom", name: "Custom (OpenAI-compatible)", api: "openai", baseUrl: "", host: "", model: "" },
 ];
 
 export interface AiSettings {
@@ -64,6 +65,8 @@ export interface AiSettings {
   engines: Record<AiTask, AiEngine>;
   /** built-in local models: "auto" uses a GPU where the model runtime supports one, "cpu" never does */
   gpu: "auto" | "cpu";
+  /** providers the user signed in to with the browser (Phase 6C); the key itself is only in Credential Manager */
+  signedIn: Record<string, SignInMark>;
 }
 
 export const DEFAULT_CTX = 4096;
@@ -74,6 +77,7 @@ export const aiDefaults = (): AiSettings => ({
   deeplPlan: "free",
   engines: { transcribe: "local", summarize: "llm", ask: "llm", translate: "deepl", tts: "piper", removebg: "local", blurfaces: "local", ocrpdf: "local" },
   gpu: "auto",
+  signedIn: {},
 });
 
 /** Which engines each task can use (Blur Faces and the other image/PDF tasks never offer a cloud engine). */
@@ -93,6 +97,17 @@ export const TASK_NAMES: Record<AiTask, string> = {
   tts: "Text to Speech", removebg: "Remove Background", blurfaces: "Auto Blur", ocrpdf: "Make PDF Searchable",
 };
 
+function normalizeSignedIn(raw: unknown): Record<string, SignInMark> {
+  const out: Record<string, SignInMark> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
+    const m = v as Partial<SignInMark> | null;
+    if (!m || typeof m.at !== "number" || !Number.isFinite(m.at)) continue;
+    out[id] = { at: m.at, ...(typeof m.expiresAt === "number" && Number.isFinite(m.expiresAt) ? { expiresAt: m.expiresAt } : {}), ...(m.reauth === true ? { reauth: true } : {}) };
+  }
+  return out;
+}
+
 /** Merge saved settings over the defaults (older settings files have no `ai`, or only some fields). */
 export function normalizeAi(raw: unknown): AiSettings {
   const d = aiDefaults();
@@ -109,6 +124,7 @@ export function normalizeAi(raw: unknown): AiSettings {
     deeplPlan: r.deeplPlan === "pro" ? "pro" : "free",
     engines,
     gpu: r.gpu === "cpu" ? "cpu" : "auto",
+    signedIn: normalizeSignedIn(r.signedIn),
   };
 }
 

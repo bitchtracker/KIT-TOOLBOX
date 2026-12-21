@@ -25,6 +25,7 @@ mod envvars;
 mod sysinfo;
 // Phase 4D
 mod ai;
+mod oauth;
 mod tts;
 mod ocrwords;
 // Phase 5C
@@ -635,6 +636,7 @@ pub fn run() {
         .manage(Arc::new(songid::SongId::default()))
         .manage(Arc::new(netspeed::NetSpeed::default()))
         .manage(Arc::new(ai::Ai::default()))
+        .manage(Arc::new(oauth::Oauth::default()))
         .manage(Arc::new(engines::Engines::default()))
         .invoke_handler(tauri::generate_handler![
             run_process,
@@ -698,6 +700,10 @@ pub fn run() {
             ai::ai_exec,
             ai::ai_set_servers,
             ai::ai_http,
+            ai::ai_oauth_post,
+            oauth::oauth_bind,
+            oauth::oauth_wait,
+            oauth::oauth_cancel,
             ai::ai_key_set,
             ai::ai_key_has,
             ai::ai_key_hint,

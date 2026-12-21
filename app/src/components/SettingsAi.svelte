@@ -2,6 +2,7 @@
   import { openUrl } from "../lib/backend";
   import NetworkBadge from "./NetworkBadge.svelte";
   import KeyField from "./KeyField.svelte";
+  import ProviderKey from "./ProviderKey.svelte";
   import { CLOUD_PROVIDERS, LOCAL_SERVERS, TASK_ENGINES, TASK_NAMES, aiNetState, hostOf, isLocalUrl, keyName, resolveCloud, type AiTask } from "../lib/ai";
   import { LlmSetup, setCloudModel, setCloudProvider, setCustomModel, setCustomUrl, setDeeplPlan, testCloudKey, testDeeplKey } from "../lib/aisetup.svelte";
   import { MODELS, formatBytes } from "../lib/aimodels";
@@ -119,9 +120,9 @@
     </div>
   </div>
   {#key ai.cloud.provider}
-    <KeyField name={keyName.cloud(ai.cloud.provider)} label="{provider.name} API key" onTest={testCloud} />
+    <ProviderKey provider={ai.cloud.provider} name={keyName.cloud(ai.cloud.provider)} label="{provider.name} API key" title={provider.name} onTest={testCloud} />
   {/key}
-  <small>Get a key at {provider.keyHelp}. Choosing the cloud engine for a tool sends that tool's text to {provider.name}, and the tool's badge changes to “Uses Internet”.</small>
+  <small>Choosing the cloud engine for a tool sends that tool's text to {provider.name}, and the tool's badge changes to “Uses Internet”.</small>
 
   <h3>DeepL <small>for the Translator</small></h3>
   <div class="between">
@@ -131,7 +132,7 @@
       <button class:on={ai.deeplPlan === "pro"} onclick={() => setDeeplPlan("pro")}>Pro</button>
     </div>
   </div>
-  <KeyField name={keyName.deepl} label="DeepL API key" onTest={testDeepl} />
+  <ProviderKey provider="deepl" name={keyName.deepl} label="DeepL API key" title="DeepL" onTest={testDeepl} />
   {#if usage}<small id="deepl-usage">{usage}</small>{/if}
 
   <h3>Engine per tool</h3>

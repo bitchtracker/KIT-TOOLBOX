@@ -3,7 +3,7 @@
   import { toast } from "../lib/state.svelte";
 
   /** `scope` keeps element ids unique when the same key is edited in two places at once (Settings behind the first-run setup). */
-  let { name, label, onTest, testLabel = "Test key", onSaved, scope = "" }: { name: string; label: string; onTest?: () => Promise<string>; testLabel?: string; onSaved?: () => void; scope?: string } = $props();
+  let { name, label, onTest, testLabel = "Test key", onSaved, onRemoved, scope = "" }: { name: string; label: string; onTest?: () => Promise<string>; testLabel?: string; onSaved?: () => void; onRemoved?: () => void; scope?: string } = $props();
   let draft = $state("");
   let busy = $state(false);
   let result = $state<{ ok: boolean; text: string } | null>(null);
@@ -26,6 +26,7 @@
   async function remove() {
     await removeKey(name);
     result = null;
+    onRemoved?.();
   }
   async function test() {
     busy = true;

@@ -33,7 +33,7 @@ assert.deepEqual(networkGroups([]), { required: [], optional: [] });
 
 // ---- steps
 assert.deepEqual(STEPS.map((s) => s.id), ["welcome", "engines", "deepl", "ai", "cloud", "done"]);
-assert.deepEqual([...SETUP_CLOUD], ["anthropic", "openai", "xai", "google", "custom"]);
+assert.deepEqual([...SETUP_CLOUD], ["anthropic", "openai", "xai", "google", "openrouter", "custom"]);
 
 // ---- licence one-liners
 assert.equal(shortLicense("MIT (OpenAI Whisper weights, ggml conversion by whisper.cpp)"), "MIT");

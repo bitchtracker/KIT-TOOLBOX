@@ -411,6 +411,70 @@ pub async fn ai_http(app: AppHandle, state: State<'_, Arc<Ai>>, id: String, meth
     }
 }
 
+// ---------------------------------------------------------------- Browser sign-in (Phase 6C)
+
+fn pct_encode(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// POST of a sign-in step (code → key exchange, device-code polling, token refresh) to an allow-listed auth endpoint.
+/// On a 2xx answer the field `field` of the JSON reply is stored in Credential Manager as `store` (and `refresh_token` as
+/// `refresh_store`), and the reply body that goes back to the webview holds only `{"expires_in": n}`: the token itself
+/// never reaches it. Other answers (errors, "authorization_pending", …) are returned whole. `{secret}` in `body` is
+/// replaced by the stored credential `secret_from` (percent-encoded), for refreshing with a stored refresh token.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn ai_oauth_post(state: State<'_, Arc<Ai>>, id: String, url: String, body: String, content_type: String, store: Option<String>, field: String, refresh_store: Option<String>, secret_from: Option<String>, timeout_ms: u64) -> Result<AiReply, String> {
+    if !allowed(&url, &[]) {
+        return Err("blocked: This address is not on Kit's list of sign-in servers.".into());
+    }
+    #[cfg(windows)]
+    {
+        let who = split_url(&url).map(|(_, h, _)| h).unwrap_or_default();
+        let body = match &secret_from {
+            Some(name) => {
+                let secret = cred_read(name)?.ok_or_else(|| "nokey: You are not signed in.".to_string())?;
+                body.replace("{secret}", &pct_encode(&secret))
+            }
+            None => body,
+        };
+        let cancel = state.token(&id);
+        let started = std::time::Instant::now();
+        let timeout = Duration::from_millis(timeout_ms.clamp(500, 120_000));
+        let res = async {
+            let json = content_type.starts_with("application/json");
+            let rq = Request { method: "POST", url: &url, headers: vec![("Accept".into(), "application/json".into())], body: json.then(|| body.clone()), form: (!json).then(|| (body.clone().into_bytes(), content_type.clone())), streaming: false };
+            let resp = send(&cancel, rq, timeout, &who).await?;
+            let status = resp.StatusCode().map_err(|e| map_err(&e, &who))?.0 as u16;
+            let mut text = String::new();
+            read_body(&cancel, &resp, timeout, &who, |b| {
+                text.push_str(&String::from_utf8_lossy(b));
+                Ok(())
+            })
+            .await?;
+            let ms = started.elapsed().as_millis() as u64;
+            if !(200..300).contains(&status) || store.is_none() {
+                return Ok(AiReply { status, body: text, ms });
+            }
+            let j: serde_json::Value = serde_json::from_str(&text).map_err(|_| format!("protocol: {who} answered with something that is not JSON."))?;
+            let token = j.get(field.as_str()).and_then(|v| v.as_str()).filter(|t| !t.is_empty()).ok_or_else(|| format!("protocol: The answer of {who} had no \"{field}\"."))?;
+            ai_key_set(store.clone().unwrap_or_default(), token.to_string())?;
+            if let (Some(name), Some(r)) = (&refresh_store, j.get("refresh_token").and_then(|v| v.as_str()).filter(|t| !t.is_empty())) {
+                ai_key_set(name.clone(), r.to_string())?;
+            }
+            Ok::<_, String>(AiReply { status, body: serde_json::json!({ "expires_in": j.get("expires_in").and_then(|v| v.as_u64()) }).to_string(), ms })
+        }
+        .await;
+        state.done(&id);
+        res
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (state, id, body, content_type, store, field, refresh_store, secret_from, timeout_ms);
+        Err("network: AI features need Windows.".into())
+    }
+}
+
 // ---------------------------------------------------------------- Model manager
 
 fn models_dir() -> PathBuf {
@@ -751,6 +815,8 @@ pub async fn ai_exec(app: AppHandle, state: State<'_, Arc<Ai>>, id: String, mode
 const LINK_HOSTS: &[&str] = &["github.com", "exiftool.org", "ffmpeg.org", "ollama.com", "lmstudio.ai", "jan.ai", "huggingface.co", "www.deepl.com",
     // where the first-run setup sends the user to create an API key
     "console.anthropic.com", "platform.openai.com", "console.x.ai", "aistudio.google.com",
+    // the OpenRouter sign-in page and the key pages of the other providers
+    "openrouter.ai", "console.mistral.ai", "console.groq.com",
     // the Crypto Converter's price-source attribution link
     "www.coingecko.com"];
 
@@ -786,6 +852,15 @@ mod tests {
         assert!(!allowed("file:///C:/x", &extra));
         assert!(!allowed("https://example.org/", &extra));
         assert!(!allowed("http://127.0.0.1.evil.com/", &extra));
+    }
+
+    #[test]
+    fn sign_in_posts_stay_on_auth_hosts() {
+        assert!(allowed("https://openrouter.ai/api/v1/auth/keys", &[]));
+        assert!(allowed("http://127.0.0.1:4555/token", &[]), "the test mock");
+        assert!(!allowed("https://evil.example.com/token", &[]));
+        assert!(!allowed("http://openrouter.ai/api/v1/auth/keys", &[]), "https only");
+        assert_eq!(pct_encode("a b/c~"), "a%20b%2Fc~");
     }
 
     #[test]

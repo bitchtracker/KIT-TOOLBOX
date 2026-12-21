@@ -4,6 +4,7 @@
   import { tick } from "svelte";
   import NetworkBadge from "./NetworkBadge.svelte";
   import KeyField from "./KeyField.svelte";
+  import ProviderKey from "./ProviderKey.svelte";
   import Icon from "./Icon.svelte";
   import { CLOUD_PROVIDERS, hostOf, isLocalUrl, keyName, resolveCloud } from "../lib/ai";
   import { LlmSetup, setCloudProvider, setCustomModel, setCustomUrl, setDeeplPlan, testCloudKey, testDeeplKey } from "../lib/aisetup.svelte";
@@ -173,7 +174,7 @@
             <button class:on={ai.deeplPlan === "pro"} onclick={() => setDeeplPlan("pro")}>Pro</button>
           </div>
         </div>
-        <KeyField scope="setup-" name={keyName.deepl} label="DeepL API key" onTest={testDeepl} />
+        <ProviderKey compact scope="setup-" provider="deepl" name={keyName.deepl} label="DeepL API key" title="DeepL" onTest={testDeepl} />
         {#if usage}<small id="setup-deepl-usage">{usage}</small>{/if}
         <div class="flex">
           <button class="outline" id="setup-deepl-link" data-href={KEY_LINKS.deepl} onclick={() => open(KEY_LINKS.deepl)}><Icon name="globe" size={14} />Get a free DeepL API key</button>
@@ -236,7 +237,7 @@
         </div>
 
       {:else if cur === "cloud"}
-        <p>Only needed if you want Summarize, Ask a Document or Transcribe to use an online AI service. Kit never signs in to an account: it only uses <b>API keys</b>.</p>
+        <p>Only needed if you want Summarize, Ask a Document or Transcribe to use an online AI service. Kit signs you in through your browser where the provider allows it (OpenRouter). For every other provider it only uses an <b>API key</b>: Kit never signs in with a ChatGPT, Claude or Grok account.</p>
         <div class="callout" role="note"><Icon name="info" size={14} /><span><b>A ChatGPT Plus, Claude Pro or SuperGrok subscription is not an API key.</b> API use is billed separately by the provider.</span></div>
         <div class="seg" role="tablist" aria-label="Provider">
           {#each SETUP_CLOUD as id (id)}
@@ -256,7 +257,7 @@
             </div>
           {/if}
           {#key tab}
-            <KeyField scope="setup-" name={keyName.cloud(tab)} label="{tabInfo.name} API key" onTest={() => testCloudKey(tab)} onSaved={() => cloudKeySaved(tab)} />
+            <ProviderKey compact scope="setup-" provider={tab} name={keyName.cloud(tab)} label="{tabInfo.name} API key" title={tabInfo.name} onTest={() => testCloudKey(tab)} onSaved={() => cloudKeySaved(tab)} />
           {/key}
           <div class="flex">
             {#if KEY_LINKS[tab]}

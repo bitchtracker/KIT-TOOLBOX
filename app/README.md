@@ -3,9 +3,9 @@
 Free, offline file tools for Windows. It's a clean-room rebuild of the *functionality* of
 "Toolbox for Windows": none of its code, assets or branding are used.
 
-## Status: 160 tools, version 0.18.0
+## Status: 160 tools, version 0.19.0
 
-Version 0.18.0 = round 18 (Release notes 6B: Blur Faces became **Auto Blur** with faces, license plates, people, text and screens); 0.17.0 = round 17 (Release notes 6A: wider setup step tabs, Blur Faces is no longer see-through, new Crypto Converter); 0.16.0 = round 16 (Release notes 5D: first-run setup); 0.15.0 = round 15 (Release notes 5C: engine updates and the notification box); 0.14.0 = round 14 (Release notes 5B: Keybinds page and one keybinding registry); 0.13.0 = round 13 (Release notes 5A: UI audit + polish, all AI tools in the AI Tools category). The app's version counts finished rounds: one minor version per round. **Count notes:** the real state after 4D is 159 tools (see the 4C/4D count notes), 5A–5D add or remove no tool, and 6A takes the app to **160** (Converters 3 → 4).
+Version 0.19.0 = round 19 (Release notes 6C: **Sign in with browser** for OpenRouter, API key page flow for the other providers); 0.18.0 = round 18 (Release notes 6B: Blur Faces became **Auto Blur** with faces, license plates, people, text and screens); 0.17.0 = round 17 (Release notes 6A: wider setup step tabs, Blur Faces is no longer see-through, new Crypto Converter); 0.16.0 = round 16 (Release notes 5D: first-run setup); 0.15.0 = round 15 (Release notes 5C: engine updates and the notification box); 0.14.0 = round 14 (Release notes 5B: Keybinds page and one keybinding registry); 0.13.0 = round 13 (Release notes 5A: UI audit + polish, all AI tools in the AI Tools category). The app's version counts finished rounds: one minor version per round. **Count notes:** the real state after 4D is 159 tools (see the 4C/4D count notes), 5A–5D add or remove no tool, and 6A takes the app to **160** (Converters 3 → 4).
 
 Counts as shown in the app's sidebar (160 in total). Release notes 2 tools are **bold**, Release notes 2b tools *italic*, tools added in the 2026-12-19 improvements round are marked ★, Release notes 3 tools are marked ◆, 4A merges are noted in place, Release notes 4C tools are marked ◇, Release notes 4D tools are marked ✦ (all carry the **AI** pill), and Release notes 6A tools are marked ❖. (Release notes 6B adds no tool: Blur Faces became Auto Blur, same id `blur-faces`.)
 
@@ -44,6 +44,40 @@ Rules every tool follows:
   - **Compress to Size → Compress Video** (`compress-to-size` removed; alias `compress to size`). New **Mode** switch: **Quality** (the previous behavior) and **Target size** (10/25/50/100 MB presets, custom MB, two-pass bitrate, automatic resolution cap and audio choice from Compress to Size).
   - `src/lib/migrate.ts` remaps favorites, recents and saved `toolOptions` from the old tool IDs on load (`kit.settings.v1`), including Compress to Size options → Compress Video `mode: "size"`.
 - **Tests:** `scripts/unit/search.test.ts` covers aliases, typos, ranking and migration; `scripts/unit/system.test.ts` unchanged; Rust tests now 11 (hotkey accelerator parsing). CDP checks run against `tauri dev` (see below); release smoke checks 141 tools, counts (Video 28, Images 20), Screenshot and the merged tools.
+
+## Release notes 6C: Browser sign-in for AI providers (round 19, version 0.19.0)
+**Tools:** no count change (**160**). Settings → AI (cloud providers and DeepL) and the first-run setup's cloud step now show, per provider, what the provider officially allows: **Sign in with browser** (OpenRouter only), or **Open API key page** with a short step list, plus the paste field with **Test**, and **Sign out**.
+
+### 3.1 What each provider allows (checked 2026-12-21)
+| Provider | In Kit | Source |
+|---|---|---|
+| **OpenRouter** | **Sign in with browser** (OAuth authorization code + PKCE, no client registration or secret; localhost callbacks on any port are supported). Keys are tied to the user's account and give access to models of many providers. | [OAuth PKCE guide](https://openrouter.ai/docs/guides/overview/auth/oauth) |
+| **OpenAI** | **API key page only.** "Sign in with ChatGPT" is "currently available to selected commercial partners through a limited trial", so Kit cannot take part. | [Sign in with ChatGPT, developer docs](https://developers.openai.com/siwc/website), [help article](https://help.openai.com/en/articles/20001410-sign-in-with-chatgpt) |
+| **Anthropic (Claude)** | **API key page only; no subscription sign-in exists in Kit and none must be added.** Claude needs an API key from the Anthropic Console (billed separately); the UI says so. | [Claude Code legal and compliance](https://code.claude.com/docs/en/legal-and-compliance), [Claude Help Center: log in to your Claude account](https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account) |
+| **xAI (Grok)** | API key page. No official sign-in flow for third-party desktop apps found in xAI's documentation (a flow used by another open-source tool is not documented by xAI, so Kit does not use it). | [console.x.ai](https://console.x.ai) |
+| **Google (Gemini)** | API key page. Google's OAuth for the Gemini API needs a registered Google Cloud client for every app, which Kit does not have. | [Gemini API: OAuth quickstart](https://ai.google.dev/gemini-api/docs/oauth), [API keys](https://ai.google.dev/gemini-api/docs/api-key) |
+| Mistral, Groq, DeepL, custom | API key page (custom: the user's own service, no page). | provider websites |
+
+The rule is encoded in `PROVIDER_AUTH` (`src/lib/oauth.ts`), and `scripts/unit/oauth.test.ts` fails if any provider other than OpenRouter gets a browser sign-in.
+
+### 3.2 The flows
+- **OAuth PKCE with a loopback redirect** (`src/lib/oauth.ts`, `src-tauri/src/oauth.rs`): Kit opens `https://openrouter.ai/auth?callback_url=http://127.0.0.1:<port>/callback&code_challenge=…&code_challenge_method=S256&state=…` in the **default browser** (never an embedded webview). A one-shot listener on **127.0.0.1 only** (free port chosen by the OS) waits at most **5 minutes**, ignores other paths (404), refuses an answer whose `state` differs, answers the browser with a plain "You can close this tab and return to Kit" page and **closes right after the callback** (also on denial, timeout and Cancel). The code is exchanged at `https://openrouter.ai/api/v1/auth/keys` with the PKCE verifier by the Rust command `ai_oauth_post`, which writes the returned key straight into **Windows Credential Manager** (`Kit/ai/cloud-openrouter`): the key never reaches the webview, settings or logs. Settings only keep a "signed in since" mark (`settings.ai.signedIn`).
+- **Device code** (`startDevice` / `pollDevice`): shows no UI yet because none of the providers above offers a device-code flow for third-party apps. The logic (interval, `slow_down` +5 s, `authorization_pending`, denied, expired by server and by clock, Cancel) is implemented and unit-tested against a mock, ready for a provider that documents one.
+- **API key page** (everything else): **Open API key page** opens the provider's official key page (allow-listed hosts only), three steps ("Create a key → copy it → paste it below and press Test"), then the paste field. Kit never reads the clipboard.
+- **Sign out** (OpenRouter sign-ins): deletes the key from Credential Manager and clears the mark. **OpenRouter cannot revoke a key from outside** (that needs a management key), so the UI says so and links to the key list (`openrouter.ai/keys`). Pasting or removing a key by hand also clears the "signed in with browser" mark.
+- **Renewal:** `renewDue` renews a token five minutes before it ends with the stored refresh token (Rust substitutes it into the request; nothing secret passes the webview); a refused refresh token marks the provider `reauth`, and Settings then shows **Sign in again** while a tool that uses that provider says "Your sign-in … ended. Open Settings → AI and press Sign in again" instead of failing silently. A server error or no connection keeps the sign-in and tries again in an hour. **OpenRouter keys do not expire and have no refresh token, so renewal is idle today** (`REFRESHABLE` is empty); it is tested against a mock and ready for providers that need it.
+
+### 3.3 Where it appears
+- Settings → AI → Cloud provider and DeepL: new `ProviderKey.svelte` (sign-in or key-page steps, then the existing `KeyField`).
+- First-run setup, cloud step: OpenRouter is a new tab (after Google) with the sign-in button; the intro now says Kit signs in through the browser only where the provider allows it and never with a ChatGPT, Claude or Grok account.
+- **Allow-list:** no new API host (`openrouter.ai` was already a cloud host); `openrouter.ai`, `console.mistral.ai` and `console.groq.com` were added to the links the browser may open. The loopback listener binds `127.0.0.1` only.
+
+### 3.4 Tests
+- `scripts/unit/oauth.test.ts` (19, against `scripts/mock-oauth.mjs`): RFC 7636 PKCE vector, authorization URL, good flow (verifier proven at the exchange), wrong `state`, denied, timeout, port in use, forged/replayed code, Cancel and browser-open failure, device code (pending, `slow_down`, approved, denied, expired, cancelled), renewal (refused, 5xx, offline, only due marks), provider policy, settings normalisation.
+- `cargo test --lib` `oauth::` (6): the real loopback listener: good flow incl. listener closed afterwards, wrong/missing state, denied, timeout and Cancel, port in use, query decoding; `ai::` (allow-list for the sign-in POST).
+- `scripts/oauth-test.mjs` (31, needs `tauri dev`): the real app against the mock; the script plays the browser and hits the real listener: waiting state, callback address, S256, 400 page for a wrong state, closing of the listener, the key never in settings/page/storage, Sign out, denied, Cancel, timeout, port in use, "Sign in again", key-page providers (Anthropic text, no sign-in control), DeepL. Screenshots in `test/shots/phase6c/`. `setup-test.mjs` (145) now covers the OpenRouter tab.
+- **Real OpenRouter sign-in: not done yet.** It needs the user's account. To do it: Settings → AI → Provider OpenRouter → Sign in with browser → authorize → "Signed in to OpenRouter ✓" → Test key. Open point to confirm in that run: the callback uses `127.0.0.1` (as the brief and RFC 8252 say); OpenRouter's examples show `localhost`. If it rejects `127.0.0.1`, change `callbackUrl()` in `src/lib/oauth.ts` to `localhost` (the listener already accepts both because browsers fall back to IPv4).
+- **Checks run after the last edit:** svelte-check 0 errors; all 37 unit suites; `cargo test --lib` 63; oauth-test 31/31; setup-test 145; open-all-tools 160/160; e2e 137; ui-test 21; ai-test 21; changes-test 12; system-test 22; p2-tools-test 14; p2b-test 7; p2b-ui-test 13; reveal-test 6; bulk-metadata-test 8; phase4b-test 10; keybinds-test 48; ui-audit 250 pages × 4 viewports: 0 centring/overflow findings (the same 20 "unstyled input" in Number Base / Hosts File Editor as before); `npx tauri build` and `release-smoke.mjs` against the release exe: PASS (version 0.19.0, `Kit_0.19.0_x64-setup.exe`, 99.3 MiB). Not run: song-id-test (internet), p2c-test (real capture), the real OpenRouter sign-in.
 
 ## Release notes 6B: Auto Blur, more than faces (round 18, version 0.18.0)
 **Tools:** no count change (**160**). The 6B brief says "161", which assumed the 6A count of 161; the real count after 6A is 160 (see the count note at the top), so it stays 160. Blur Faces is now **Auto Blur**: same tool id `blur-faces` (so favourites, recents, saved options and links keep working), name "Auto Blur", aliases `blur faces`, `blur license plates`, `blur plates`, `blur text`, `blur people`, `blur screens`, `face blur`, … and the old ones.
@@ -401,6 +435,10 @@ After round 8 the whole program was reviewed read-only — the Rust core (`lib.r
 
 **Checks after the fixes:** svelte-check 0 errors; unit tests batch-a 59, batch-b 127, batch-c 138, changes 151, metastrip 165, p2b-media 17, songid 122, system 83; `cargo test --lib` 8; open-all-tools 144/144; system-test 22; changes-test 12; bulk-metadata-test 8; song-id-test 25 (10 real Shazam recognitions); ui-test 21; p2-tools-test 14; p2b-test 7; p2b-ui-test 13; reveal-test 6; e2e 137. Installer rebuilt (`Kit_0.8.0_x64-setup.exe`) and `release-smoke.mjs` passed.
 
+## Release notes (Kit 0.19.0)
+- **Sign in with your browser to OpenRouter** (Settings → AI and the first-run setup): one click opens OpenRouter in your normal browser, you allow Kit there, and Kit stores the key in Windows Credential Manager. Kit never sees your password, and the key is never shown. **Sign out** removes it from this PC (OpenRouter keys can only be disabled on openrouter.ai/keys, which Settings links to).
+- OpenAI, Claude, Grok, Gemini, Mistral, Groq and DeepL have no browser sign-in for apps like Kit: each now shows **Open API key page** with three steps and the paste field. A ChatGPT, Claude or Grok subscription is not an API key; Claude needs an API key from the Anthropic Console, billed separately.
+
 ## Release notes (Kit 0.18.0)
 - **Blur Faces is now Auto Blur:** besides faces it can hide **license plates, people, text and screens** in photos and videos. Switch on what to look for; each box shows its kind and can be unticked; your own boxes still work. Text can be limited to e-mail addresses, phone numbers, web addresses, card numbers or plain numbers. Videos follow every kind of box and can check every frame, every 2nd or every 3rd frame.
 - New detectors download once when you switch a category on (about 34 MB each for plates and for people/screens; you see the size and licence first). Everything stays on your PC. The plate detector is trained on US plates.
@@ -494,7 +532,8 @@ node scripts/song-id-test.mjs           # 31 Song Identifier checks: file mode (
 node scripts/phase4b-test.mjs           # 10 Release notes 4B checks: encoder detection/Settings, GPU + CPU-only jobs and notes, per-tool override,
                                         #   all five live previews, video size estimate within ±15 %
 node scripts/engine-update-test.mjs       # 57 Release notes 5C checks against a fake publisher (start the dev app with KIT_ENGINES_DIR=<repo>\app\test\out\engines-test)
-node scripts/setup-test.mjs            # 117 Release notes 5D checks: first-run setup with mock servers and fake keys (dev app started with KIT_ENGINES_DIR=<repo>\app\test\out\engines-test; with KIT_NO_SETUP=1 it checks the intro stays closed, without it that it opens)
+node scripts/oauth-test.mjs            # 31 Release notes 6C checks: browser sign-in against a local mock (start the dev app with KIT_NO_SETUP=1)
+node scripts/setup-test.mjs            # 145 Release notes 5D/6C checks: first-run setup with mock servers and fake keys (dev app started with KIT_ENGINES_DIR=<repo>\app\test\out\engines-test; with KIT_NO_SETUP=1 it checks the intro stays closed, without it that it opens)
 node scripts/keybinds-test.mjs         # 48 Release notes 5B checks: Keybinds page with real key events (record, use, reset, conflicts, global hotkey, German layout)
 node scripts/ui-audit.mjs [--tag=after]   # Release notes 5A UI audit: every page and tool at 4 viewports, report + contact sheets in test/out/ui-audit/
 node scripts/changes-shots.mjs          # review screenshots → test/shots/changes/ (no screen capture)
@@ -514,7 +553,7 @@ Test output goes to `test/out` (git-ignored); your real output-folder setting is
 
 ## Build the installer
 ```bash
-npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.18.0_x64-setup.exe
+npx tauri build      # → src-tauri/target/release/bundle/nsis/Kit_0.19.0_x64-setup.exe
 # smoke-test the release exe (no dev hooks): start it with CDP, then
 KIT_NO_SETUP=1 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9334 src-tauri/target/release/kit.exe &   # KIT_NO_SETUP: no first-run intro over the smoke run
 node scripts/release-smoke.mjs       # engines, a real conversion, print-to-PDF, ExifTool 13.69 read/write + Metadata Viewer UI,

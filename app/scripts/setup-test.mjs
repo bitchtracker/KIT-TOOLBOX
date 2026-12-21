@@ -49,7 +49,7 @@ const suppressed = await ev(`window.__TAURI_INTERNALS__.invoke("setup_suppressed
 const urlAtStart = await ev(`window.__kit.state.settings.ai.llm.baseUrl`);
 const modelsBefore = await ev(`window.__TAURI_INTERNALS__.invoke("ai_models_list")`);
 const yunetBefore = modelsBefore.some((m) => m.id === "yunet");
-const KEYS = ["deepl", "llm-server", ...["anthropic", "openai", "xai", "google", "custom"].map((p) => `cloud-${p}`)].map((n) => `selftest-${n}`);
+const KEYS = ["deepl", "llm-server", ...["anthropic", "openai", "xai", "google", "openrouter", "custom"].map((p) => `cloud-${p}`)].map((n) => `selftest-${n}`);
 
 // ---- mocks. Provider hosts are fixed in Rust, so the dev build lets tests point each provider at a loopback address.
 const deepl = await startDeepl({});
@@ -60,7 +60,7 @@ await ev(`(() => {
   const h = window.__kit.ai.lib.testHooks;
   h.keyPrefix = "selftest-";
   h.deeplBase = ${J(deepl.url)};
-  for (const p of ["anthropic", "openai", "xai", "google"]) h.cloudBase[p] = ${J(cloud.base)};
+  for (const p of ["anthropic", "openai", "xai", "google", "openrouter"]) h.cloudBase[p] = ${J(cloud.base)};
   return true;
 })()`);
 
@@ -200,12 +200,12 @@ try {
   check("step 5 = cloud AI", (await step()) === "cloud");
   const cloudText = await text("#setup");
   check("says a ChatGPT Plus / Claude Pro / SuperGrok subscription is not an API key", /ChatGPT Plus, Claude Pro or SuperGrok subscription is not an API key/.test(cloudText) && /billed separately/.test(cloudText));
-  check("says logins are API keys only", /never signs in/i.test(cloudText) && /only uses API keys/i.test(cloudText));
+  check("says logins are API keys only", /never signs in with a ChatGPT, Claude or Grok account/i.test(cloudText) && /only uses an API key/i.test(cloudText));
   const tabs = await ev(`JSON.stringify([...document.querySelectorAll('#setup [role="tab"]')].map((t) => t.id))`).then(JSON.parse);
-  check("tabs: Anthropic, OpenAI, xAI, Google, custom", J(tabs) === J(["anthropic", "openai", "xai", "google", "custom"].map((p) => `setup-tab-${p}`)), J(tabs));
-  const fake = { anthropic: "sk-ant-fake-0000000001", openai: "sk-fake-openai-000002", xai: "xai-fake-0000000003", google: "AIza-fake-00000000004", custom: "custom-fake-0000000005" };
+  check("tabs: Anthropic, OpenAI, xAI, Google, OpenRouter, custom", J(tabs) === J(["anthropic", "openai", "xai", "google", "openrouter", "custom"].map((p) => `setup-tab-${p}`)), J(tabs));
+  const fake = { anthropic: "sk-ant-fake-0000000001", openai: "sk-fake-openai-000002", xai: "xai-fake-0000000003", google: "AIza-fake-00000000004", openrouter: "sk-or-fake-000000000006", custom: "custom-fake-0000000005" };
   await ev(`(() => { window.__kit.state.settings.ai.cloud.provider = "openai"; window.__kit.state.saveSettings(); return true; })()`);
-  for (const p of ["anthropic", "openai", "xai", "google", "custom"]) {
+  for (const p of ["anthropic", "openai", "xai", "google", "openrouter", "custom"]) {
     await click(`#setup-tab-${p}`);
     await sleep(200);
     if (p === "custom") {
@@ -229,7 +229,7 @@ try {
   await click("#setup-tab-xai");
   await click("#setup-use-xai");
   check("'Use for the tools' stores the provider", (await S("ai.cloud.provider")) === "xai");
-  check("tabs show a dot for providers with a key", (await ev(`document.querySelectorAll('#setup [role="tab"] .dot').length`)) === 5);
+  check("tabs show a dot for providers with a key", (await ev(`document.querySelectorAll('#setup [role="tab"] .dot').length`)) === 6);
   await shot("5-cloud");
   const cfit = await fits();
   check("cloud step fits at the default size", cfit && cfit.scroll <= 0, J(cfit));
