@@ -64,6 +64,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: S
 - also reported as: LS-01, RN-01, TS-01, PA-01
 - reviewer id: TL-01
+- **Status: fixed in `045d812`**, test: mcp-fixes.test.ts (colour/time validation), audit-regress.test.ts
 
 ### AUD-002 | High | Heavy synchronous commands run on the UI main thread and freeze the whole window
 
@@ -74,6 +75,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: S
 - also reported as: RM-03, RS-07
 - reviewer id: RC-01
+- **Status: fixed in `045d812`**, test: `#[tauri::command(async)]`/spawn_blocking in all Rust modules (not unit-testable; attribute change)
 
 ### AUD-003 | High | `recycle` can delete permanently without any prompt (too-large items, long paths, relative paths)
 
@@ -84,6 +86,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: M
 - also reported as: UB-01
 - reviewer id: RC-02
+- **Status: fixed in `045d812`**, test: fsops tests `recycle_rejects_unsafe_paths`, `recycle_refuses_relative_and_long_paths_and_leaves_the_file`
 
 ### AUD-004 | High | Clipboard history writes secrets to disk in plain text (password-manager flags ignored; MCP token copy gets captured)
 
@@ -94,6 +97,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: M
 - also reported as: RN-08, UA-02, UB-11
 - reviewer id: RC-03
+- **Status: fixed in `045d812`**, test: clipboard tests `opt_out_markers_are_honoured`, `private_write_sets_opt_out_formats_and_plain_write_does_not`
 
 ### AUD-005 | High | Env Vars: newline in a variable name injects arbitrary lines into the elevated .reg import
 
@@ -103,6 +107,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: In `validate` (and parseImport/validName) reject control characters (`\r`, `\n`, any char < 0x20) in names, and cap name length (16,383). Better: build the .reg with names as hex data, or apply changes without .reg text.
 - effort: S
 - reviewer id: RS-01
+- **Status: fixed in `045d812`**, test: `envvars` tests + fix-system.test.ts
 
 ### AUD-006 | High | uninstall_launch: quoted UninstallStrings never run (cmd /C quoting broken)
 
@@ -112,6 +117,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Use `CommandExt::raw_arg` for the whole `/C "..."` string, or avoid cmd and call ShellExecuteExW (`open`) on the parsed command. Also hide the console (CREATE_NO_WINDOW) and wait briefly for an immediate failure.
 - effort: S
 - reviewer id: RS-02
+- **Status: fixed in `045d812`**, test: system test `quoted_uninstall_string_runs`
 
 ### AUD-007 | High | eject_drive: forced dismount even when the volume lock fails, and any non-system letter is accepted
 
@@ -121,6 +127,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: If LOCK fails return an "in use" error and do not dismount. Reject letters that are not in `list_external_drives()` and are not `A-Z`. Add a confirm to Eject all.
 - effort: S
 - reviewer id: RS-03
+- **Status: fixed in `045d812`**, test: system test `eject_accepts_only_listed_drives`
 
 ### AUD-008 | High | Elevated helpers consume a predictable temp file in user-writable %TEMP% (TOCTOU across UAC)
 
@@ -130,6 +137,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Create the file with an exclusive random name (create_new) and an ACL granting only the current user and SYSTEM/Administrators. Better, have the elevated step receive the payload itself (e.g. Kit re-launched elevated with the data over a pipe, or `reg add` per value with args). At minimum verify the content hash inside the elevated command.
 - effort: M
 - reviewer id: RS-04
+- **Status: fixed in `045d812`**, test: system test `staged_file_is_random_locked_and_cleaned_up` (real UAC flow not run)
 
 ### AUD-009 | High | Engine install runs and activates a downloaded executable with no verification when no checksum is published; URL is not pinned to the engine's repo
 
@@ -140,6 +148,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: M
 - also reported as: LS-07
 - reviewer id: RM-01
+- **Status: fixed in `045d812`**, test: engines tests `install_policy_fails_closed`, `redirect_targets_use_the_host_policy`, fix-engines.test.ts
 
 ### AUD-010 | High | Storage Explorer silently drops most of the tree (depth-first node budget); treemap sizes don't add up and nothing says so
 
@@ -149,6 +158,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Build the tree breadth-first (or per-level budget). Always emit every child of an expanded directory, and collapse the deepest/smallest subtrees (children empty, size kept). Add `truncated`/`omitted_nodes` to `StorageResult` and show it. Alternative: lazy per-folder drill-down from the cached `NodeRec`s.
 - effort: M
 - reviewer id: RM-02
+- **Status: fixed in `045d812`**, test: storage tests `small_budget_keeps_all_siblings_and_sizes_add_up`, `overflow_is_folded_into_a_more_items_node`
 
 ### AUD-011 | High | Bundled engines (ffmpeg, qpdf, 7-Zip, RNNoise model) are fetched from "latest"/master URLs with no checksum or pin, then shipped in the installer
 
@@ -163,6 +173,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: M
 - also reported as: TS-06
 - reviewer id: RN-02
+- **Status: fixed in `045d812`**, test: fix-engines.test.ts (stubbed curl, tampered download fails closed)
 
 ### AUD-012 | High | Recorder deletes the only copy of a recording before checking whether the remux worked
 
@@ -172,6 +183,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Delete `tmp` only when `r.code === 0 && fileSize(out) > 0`. Otherwise keep it and tell the user the path (or move it to the output folder).
 - effort: S
 - reviewer id: LS-02
+- **Status: fixed in `045d812`**, test: fix-parsers.test.ts (`remuxSucceeded`)
 
 ### AUD-013 | High | MCP "Always allow" is keyed on the client's self-reported name; the HTTP transport also inherits the previous client's name
 
@@ -182,6 +194,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: M
 - also reported as: TS-02, RN-13, UA-03, LS-05
 - reviewer id: LS-04
+- **Status: fixed in `045d812`**, test: mcp-fixes.test.ts. Design: 'Always' only for a named stdio client; HTTP/anonymous clients are prompted every time. A same-user process can still claim a named client's name on the pipe (the pipe is limited to the current Windows user); not changed
 
 ### AUD-014 | High | Data Converter silently changes numbers (JSON/YAML integers above 2^53, `1e400`, `-0`)
 
@@ -197,6 +210,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: M
 - also reported as: TS-04, UB-10
 - reviewer id: PA-02
+- **Status: fixed in `045d812`**, test: fix-parsers.test.ts, audit-regress.test.ts
 
 ### AUD-015 | High | SQL minifier treats a backslash as an escape in every dialect, which corrupts string literals
 
@@ -211,6 +225,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: pass the dialect and treat backslash as an escape only for MySQL/MariaDB (and for Postgres `E'…'` strings). Keep `/*!` and `/*+` comments. Add a test with `'C:\'`.
 - effort: S
 - reviewer id: PA-03
+- **Status: fixed in `045d812`**, test: fix-parsers.test.ts, audit-regress.test.ts
 
 ### AUD-016 | High | Transcribe: "Record from the microphone" loses the recording state and never adds the file
 
@@ -222,6 +237,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Set `recording = true` only after `startAudioRecording` has set `rec.status` (for example `rec.status !== "idle"` as a second condition, or a local `started` flag set once status leaves idle). Better: have the recorder store expose a promise or event `onFinished(path)` and use that instead of watching `idle`.
 - effort: S
 - reviewer id: UB-02
+- **Status: fixed in `045d812`**, test: fix-parsers.test.ts (`watchRecording`); microphone flow itself not exercised in the app
 
 ### AUD-017 | High | Generated passwords (text tool results) are written to the persisted MCP call log
 
@@ -232,6 +248,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: S
 - also reported as: LS-06, RN-07, UA-14
 - reviewer id: TS-03
+- **Status: fixed in `045d812`**, test: mcp-fixes.test.ts
 
 ### AUD-018 | High | e2e "originals are never modified" check is vacuous
 
@@ -241,6 +258,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: hash (or size+mtime) all input fixtures before the run and compare after every case; fail with the tool id.
 - effort: S
 - reviewer id: TS-05
+- **Status: fixed in `045d812`**, test: e2e.mjs now hashes inputs (script not run)
 
 ### AUD-019 | Medium | `open_path` rejects URLs, so the "OpenStreetMap" buttons never work; it also launches any existing file type
 
