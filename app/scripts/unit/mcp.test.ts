@@ -45,7 +45,6 @@ interface Fake {
   s: McpSettings;
   answer: { v: "once" | "always" | "deny" };
   job: { resolve: (o?: Partial<JobOutcome>) => void; progress: number; cancelled: boolean; instant: boolean };
-  remembered: string[];
   clients: any[];
 }
 const FILES: Record<string, Canon> = {
@@ -61,7 +60,7 @@ const FILES: Record<string, Canon> = {
 };
 function fake(over: Partial<McpSettings> = {}): Fake {
   const s = { ...mcpDefaults(), allowedFolders: ["C:\\media"], confirm: false, ...over };
-  const f = { sent: [], started: [], logs: [], prompts: [], s, answer: { v: "once" as const }, remembered: [], clients: [], job: { progress: 0, cancelled: false, instant: true, resolve: (_o?: Partial<JobOutcome>) => {} } } as unknown as Fake;
+  const f = { sent: [], started: [], logs: [], prompts: [], s, answer: { v: "once" as const }, clients: [], job: { progress: 0, cancelled: false, instant: true, resolve: (_o?: Partial<JobOutcome>) => {} } } as unknown as Fake;
   const host: McpHost = {
     tools: TOOLS, headless: HEADLESS, netOf, version: "9.9.9",
     settings: () => f.s,
@@ -83,7 +82,6 @@ function fake(over: Partial<McpSettings> = {}): Fake {
       return { done, cancel: () => { f.job.cancelled = true; res(outcome({ status: "cancelled", outputs: [] })); }, progress: () => f.job.progress, statusText: () => "Working" };
     },
     confirm: async (req) => { f.prompts.push(req); return f.answer.v; },
-    remember: (c) => { f.remembered.push(c); f.s.clients[c] = { always: true }; },
     log: (e) => f.logs.push(e),
     clients: (l) => (f.clients = l),
     now: () => Date.now(),
@@ -179,9 +177,9 @@ t("redact hides passwords and secret-looking keys in the log", () => {
 t("settings: defaults are off and empty; junk is dropped", () => {
   const d = mcpDefaults();
   assert.deepEqual([d.enabled, d.http.enabled, d.allowOnline, d.allowedFolders, d.confirm], [false, false, false, [], true]);
-  const n = normalizeMcp({ enabled: "yes", allowedFolders: ["C:\\a", 5, "C:\\a", ""], http: { port: 80, enabled: true }, maxJobs: 99, batchConfirm: -3, clients: { x: { always: true }, y: 5 } });
+  const n = normalizeMcp({ enabled: "yes", allowedFolders: ["C:\\a", 5, "C:\\a", ""], http: { port: 80, enabled: true }, maxJobs: 99, batchConfirm: -3, clients: { x: { always: true } } });
   assert.deepEqual([n.enabled, n.allowedFolders, n.http.port, n.http.enabled, n.maxJobs, n.batchConfirm], [false, ["C:\\a"], 1024, true, 8, 1]);
-  assert.deepEqual(n.clients, { x: { always: true } });
+  assert.equal("clients" in n, false, "saved name-only approvals are dropped");
 });
 
 // ---------------------------------------------------------------- protocol
@@ -410,7 +408,7 @@ t("disabled tool and online tool: refused with the reason; allowed once the user
   assert.equal(f.logs.filter((l) => l.outcome === "refused").length, 2, "both refusals are logged");
 });
 
-t("confirmation: first call of a client asks; deny stops it; always is remembered; big batches ask again", async () => {
+t("confirmation: first call of a client asks; deny stops it; always lasts for the connection; big batches ask again", async () => {
   const f = fake({ confirm: true, batchConfirm: 1 });
   f.server.open("pipe-1", "stdio");
   await ask(f, rpc(1, "initialize", { protocolVersion: "2025-11-25", clientInfo: { name: "Hermes Agent" } }));
@@ -423,7 +421,6 @@ t("confirmation: first call of a client asks; deny stops it; always is remembere
   f.answer.v = "always";
   r = await call(f, "compress_video", { files: ["C:\\media\\a.mp4"] }, 3);
   assert.equal(r.result.isError, undefined);
-  assert.deepEqual(f.remembered, ["Hermes Agent"]);
   const n = f.prompts.length;
   await call(f, "compress_video", { files: ["C:\\media\\a.mp4"] }, 4);
   assert.equal(f.prompts.length, n, "always: no prompt for a small call");

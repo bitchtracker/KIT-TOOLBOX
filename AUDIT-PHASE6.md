@@ -194,7 +194,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: M
 - also reported as: TS-02, RN-13, UA-03, LS-05
 - reviewer id: LS-04
-- **Status: fixed in `045d812`**, test: mcp-fixes.test.ts. Design: 'Always' only for a named stdio client; HTTP/anonymous clients are prompted every time. A same-user process can still claim a named client's name on the pipe (the pipe is limited to the current Windows user); not changed
+- **Status: fixed** (first attempt in `045d812` kept a saved name-only approval and was wrong; corrected in the commit after it). "Always" is now scoped to the live connection (`ClientInfo.trusted`): never saved, never inherited by name, offered only to named pipe clients; saved name-only approvals are dropped on load. Test: `mcp-fixes.test.ts` "'always' lasts for the live connection only; a second connection with the same name is asked again" and "saved name-only approvals are ignored"
 
 ### AUD-014 | High | Data Converter silently changes numbers (JSON/YAML integers above 2^53, `1e400`, `-0`)
 

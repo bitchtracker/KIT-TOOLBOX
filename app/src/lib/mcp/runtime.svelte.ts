@@ -93,10 +93,6 @@ const host: McpHost = {
       mcp.prompts.push({ id: promptSeq++, client: req.client, tool: req.tool, files: req.files, reason: req.reason, canAlways: req.canAlways, resolve });
       void invoke("mcp_focus").catch(() => {});
     }),
-  remember: (client) => {
-    settings.mcp.clients[client] = { always: true };
-    saveSettings();
-  },
   log: (e) => {
     mcp.log.push(e);
     if (mcp.log.length > LOG_MAX) mcp.log.splice(0, mcp.log.length - LOG_MAX);

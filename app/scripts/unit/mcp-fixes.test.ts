@@ -56,7 +56,6 @@ function make(over: Partial<ReturnType<typeof mcpDefaults>> = {}) {
     tools, headless: HEADLESS, netOf: (x) => ({ network: x.network as "none", note: "" }), version: "t", settings: () => s,
     canonical: async () => { throw new Error("no"); }, listFiles: async () => [], startJob: () => { throw new Error("no"); },
     confirm: async (r) => { prompts.push(r); if (answer.hold) await answer.hold; return answer.v; },
-    remember: (c) => { s.clients[c] = { always: true }; },
     log: (e) => logs.push(e), clients: () => {}, now: () => Date.now(),
   };
   const srv = new McpServer(host, (_c, m) => sent.push(m));
@@ -80,45 +79,59 @@ t("AUD-013: tools/call without a handshake is refused on a pipe", async () => {
   assert.equal(r.error.code, -32002);
   assert.equal(x.logs.length, 0);
 });
-t("AUD-013: anonymous clients are never remembered and never inherit 'always'", async () => {
+t("AUD-013: anonymous clients never get 'always'", async () => {
   const x = make();
   x.srv.open("pipe-1", "stdio");
   await hello(x, "pipe-1"); // no clientInfo
   await call(x, "pipe-1", 1);
   assert.equal(x.prompts.length, 1);
   assert.equal(x.prompts[0].canAlways, false);
-  assert.deepEqual(x.s.clients, {}, "answer 'always' for an unnamed client must not be stored");
+  await call(x, "pipe-1", 2);
+  assert.equal(x.prompts.length, 2, "asked again on the same connection");
   x.srv.open("pipe-2", "stdio");
   await hello(x, "pipe-2");
   await call(x, "pipe-2", 1);
-  assert.equal(x.prompts.length, 2);
+  assert.equal(x.prompts.length, 3);
 });
-t("AUD-013: a named pipe client can be remembered, and a previously stored 'Unknown client' entry is dropped on load", async () => {
+t("AUD-013: 'always' lasts for the live connection only; a second connection with the same name is asked again", async () => {
   const x = make();
   x.srv.open("pipe-1", "stdio");
   await hello(x, "pipe-1", "Claude Desktop");
   await call(x, "pipe-1", 1);
   assert.equal(x.prompts[0].canAlways, true);
-  assert.deepEqual(x.s.clients, { "Claude Desktop": { always: true } });
   await call(x, "pipe-1", 2);
-  assert.equal(x.prompts.length, 1, "remembered");
-  const n = normalizeMcp({ clients: { "Unknown client": { always: true }, "HTTP client": { always: true }, Cursor: { always: true } } });
-  assert.deepEqual(Object.keys(n.clients), ["Cursor"]);
+  assert.equal(x.prompts.length, 1, "same connection: trusted");
+  x.srv.open("pipe-2", "stdio"); // another process claiming the same name
+  await hello(x, "pipe-2", "Claude Desktop");
+  await call(x, "pipe-2", 1);
+  assert.equal(x.prompts.length, 2, "same name on a new connection must not inherit the approval");
+  x.srv.close("pipe-1");
+  x.srv.open("pipe-3", "stdio"); // reconnect after the first one is gone
+  await hello(x, "pipe-3", "Claude Desktop");
+  await call(x, "pipe-3", 1);
+  assert.equal(x.prompts.length, 3, "approval does not survive the connection");
+});
+t("AUD-013: saved name-only approvals are ignored and dropped on load", async () => {
+  const x = make();
+  (x.s as any).clients = { "Claude Desktop": { always: true } }; // an old settings file
+  x.srv.open("pipe-1", "stdio");
+  await hello(x, "pipe-1", "Claude Desktop");
+  await call(x, "pipe-1", 1);
+  assert.equal(x.prompts.length, 1, "a stored approval does not skip the prompt");
+  assert.equal("clients" in normalizeMcp({ clients: { Cursor: { always: true } } }), false);
 });
 t("AUD-013: an HTTP client never gets 'always', not even under an approved name, and does not inherit the previous HTTP client's name", async () => {
   const x = make();
-  x.s.clients["Claude Desktop"] = { always: true };
   x.srv.open("http-1", "http");
   await x.srv.onMessage("http-1", msg(1, "initialize", { protocolVersion: "2025-11-25", clientInfo: { name: "Claude Desktop" } }));
   await call(x, "http-1", 2);
-  assert.equal(x.prompts.length, 1, "HTTP is asked even when it claims an approved name");
+  await call(x, "http-1", 3);
+  assert.equal(x.prompts.length, 2, "HTTP is asked every time");
   assert.equal(x.prompts[0].canAlways, false);
   x.srv.open("http-2", "http"); // another HTTP client that never introduced itself
   await call(x, "http-2", 1);
-  assert.equal(x.prompts.length, 2);
-  assert.equal(x.prompts[1].client, "HTTP client", "not the previous client's name");
+  assert.equal(x.prompts.at(-1)!.client, "HTTP client", "not the previous client's name");
   assert.equal(x.logs.at(-1)!.client, "HTTP client");
-  assert.deepEqual(x.s.clients, { "Claude Desktop": { always: true } }, "nothing new stored");
 });
 t("AUD-013: client names are one line and bounded (they are shown in the prompt)", async () => {
   const x = make();

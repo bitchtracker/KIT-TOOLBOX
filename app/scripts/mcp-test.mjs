@@ -192,7 +192,7 @@ try {
   await waitFor(`${q("#mcp-prompt")}?.open`);
   await ev(`${q("#mcp-always")}.click()`);
   const allowed = await second.p;
-  check("Always for this client: runs, and is remembered in settings", allowed.result?.isError !== true && (await ev(`${S}.mcp.clients["Test Agent"]?.always === true`)));
+  check("Always for this connection: runs", allowed.result?.isError !== true);
   const quiet = await stdio.rpc("tools/call", { name: "rotate_images", arguments: { files: [photo] } });
   check("afterwards no prompt for a small call", quiet.result?.isError !== true && !(await ev(`!!${q("#mcp-prompt")}?.open`)));
   await ev(`${S}.mcp.batchConfirm = 1`);

@@ -56,6 +56,8 @@ export interface ClientInfo {
   since: number;
   calls: number;
   era: "legacy" | "modern" | "";
+  /** the user answered "always" on THIS connection; lives and dies with it, never saved, never shared by name */
+  trusted?: boolean;
 }
 
 export interface McpHost {
@@ -68,9 +70,8 @@ export interface McpHost {
   canonical(path: string): Promise<Canon>;
   listFiles(dir: string, limit: number): Promise<Canon[]>;
   startJob(tool: ToolDef, files: InFile[], opts: Record<string, unknown>, o: { outRoot?: string; client: string }): JobHandle;
-  /** `canAlways`: the client can be told apart safely, so "always" may be offered and remembered (see `trustKey`). */
+  /** `canAlways`: the client can be told apart safely, so "always" may be offered for this connection (see `canTrust`). */
   confirm(req: { client: string; tool: string; title: string; files: number; reason: "first" | "batch"; canAlways: boolean }): Promise<"once" | "always" | "deny">;
-  remember(client: string): void;
   log(e: LogEntry): void;
   clients(list: ClientInfo[]): void;
   now(): number;
@@ -277,29 +278,28 @@ export class McpServer {
     this.reply(conn, id, result, modern);
   }
 
-  /** What "always allow" is stored under, or null when this client may not have it. The name is chosen by the client, so it is
-   *  only trusted where the connection itself identifies one client: a pipe connection that introduced itself with a real name.
-   *  (The pipe opens for the current Windows user only, so a process that can claim a name there could also edit Kit's settings.)
-   *  HTTP clients share one token and each request is its own connection, and anonymous clients are all called the same: no
-   *  name can stand for one of them, so they are asked every time. */
-  private trustKey(c: ClientInfo): string | null {
-    return c.transport === "stdio" && c.era !== "" && isTrustableClient(c.name) ? c.name : null;
+  /** Whether "always" may be offered on this connection. It only ever lasts as long as the connection (`ClientInfo.trusted`):
+   *  the name is chosen by the client, so it is never a key that another connection or a saved setting could inherit. Only a
+   *  pipe connection that introduced itself gets it; HTTP requests are separate connections and anonymous clients cannot be
+   *  told apart, so they are asked every time. */
+  private canTrust(c: ClientInfo): boolean {
+    return c.transport === "stdio" && c.era !== "" && isTrustableClient(c.name);
   }
 
   private async confirm(c: ClientInfo, entry: Entry, files: number): Promise<void> {
     const s = this.host.settings();
     if (!s.confirm) return;
     const client = c.name;
-    const key = this.trustKey(c);
+    const can = this.canTrust(c);
     const big = files > s.batchConfirm;
-    if (key !== null && s.clients[key]?.always === true && !big) return;
+    if (can && c.trusted === true && !big) return;
     const mine = this.waiting.get(c.conn) ?? 0;
     if (mine >= 3 || this.waitingTotal >= 10) throw new Refused("Too many requests are already waiting for the user's answer in Kit. Wait until they are answered.");
     this.waiting.set(c.conn, mine + 1);
     this.waitingTotal++;
     let a: "once" | "always" | "deny";
     try {
-      a = await this.host.confirm({ client, tool: entry.name, title: entry.name, files, reason: big ? "batch" : "first", canAlways: key !== null && !big });
+      a = await this.host.confirm({ client, tool: entry.name, title: entry.name, files, reason: big ? "batch" : "first", canAlways: can && !big });
     } finally {
       this.waitingTotal--;
       const left = (this.waiting.get(c.conn) ?? 1) - 1;
@@ -307,7 +307,7 @@ export class McpServer {
       else this.waiting.delete(c.conn);
     }
     if (a === "deny") throw new Refused(`The user denied this in Kit: ${client} wants to run ${entry.name}${files ? ` on ${files} file${files === 1 ? "" : "s"}` : ""}.`, true);
-    if (a === "always" && key !== null && !big) this.host.remember(key);
+    if (a === "always" && can && !big) c.trusted = true;
   }
 
   private async runHeadless(entry: Entry, args: Obj, client: ClientInfo, signal: AbortSignal) {

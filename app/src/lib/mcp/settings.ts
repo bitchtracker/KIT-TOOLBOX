@@ -19,8 +19,6 @@ export interface McpSettings {
   maxJobs: number;
   /** a single input file may be at most this large (MB) */
   maxFileMb: number;
-  /** clients the user chose "Always" for (by the name they report) */
-  clients: Record<string, { always: boolean }>;
 }
 
 /** Names a client has when it never said who it is: they stand for many different programs, so "always" never applies to them. */
@@ -39,7 +37,6 @@ export const mcpDefaults = (): McpSettings => ({
   batchConfirm: 10,
   maxJobs: 2,
   maxFileMb: 4096,
-  clients: {},
 });
 
 const int = (v: unknown, d: number, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d);
@@ -49,10 +46,6 @@ const strs = (v: unknown) => (Array.isArray(v) ? [...new Set(v.filter((x): x is 
 export function normalizeMcp(raw: unknown): McpSettings {
   const d = mcpDefaults();
   const r = (raw && typeof raw === "object" ? raw : {}) as Partial<McpSettings> & { http?: Partial<McpSettings["http"]> };
-  const clients: McpSettings["clients"] = {};
-  if (r.clients && typeof r.clients === "object") {
-    for (const [k, v] of Object.entries(r.clients)) if (k.length < 200 && isTrustableClient(k) && v && typeof v === "object") clients[k] = { always: (v as { always?: unknown }).always === true };
-  }
   return {
     enabled: r.enabled === true,
     http: { enabled: r.http?.enabled === true, port: int(r.http?.port, d.http.port, 1024, 65535) },
@@ -63,6 +56,5 @@ export function normalizeMcp(raw: unknown): McpSettings {
     batchConfirm: int(r.batchConfirm, d.batchConfirm, 1, 1000),
     maxJobs: int(r.maxJobs, d.maxJobs, 1, 8),
     maxFileMb: int(r.maxFileMb, d.maxFileMb, 1, 1_000_000),
-    clients,
   };
 }

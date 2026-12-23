@@ -89,19 +89,12 @@
         <thead><tr><th>Client</th><th>Via</th><th>Since</th><th>Calls</th></tr></thead>
         <tbody>
           {#each mcp.clients as c (c.conn)}
-            <tr><td><b>{c.name}</b>{" "}{#if c.version} <small>{c.version}</small>{/if}{#if s.clients[c.name]?.always} <small>always allowed</small>{/if}</td><td>{c.transport === "stdio" ? "kit-mcp.exe" : "HTTP"}</td><td>{time(c.since)}</td><td>{c.calls}</td></tr>
+            <tr><td><b>{c.name}</b>{" "}{#if c.version} <small>{c.version}</small>{/if}{#if c.trusted} <small>always allowed while connected</small>{/if}</td><td>{c.transport === "stdio" ? "kit-mcp.exe" : "HTTP"}</td><td>{time(c.since)}</td><td>{c.calls}</td></tr>
           {/each}
         </tbody>
       </table>
     {:else}
       <small>No client is connected right now.</small>
-    {/if}
-    {#if Object.entries(s.clients).some(([, v]) => v.always)}
-      <div class="stack-s" id="mcp-always-list">
-        {#each Object.entries(s.clients).filter(([, v]) => v.always) as [name] (name)}
-          <div class="between"><small>“{name}” is allowed without asking (big batches still ask)</small><button class="outline" onclick={() => { delete s.clients[name]; persist(); }}>Ask again</button></div>
-        {/each}
-      </div>
     {/if}
   {/if}
 
