@@ -215,11 +215,11 @@ fn direct_write(path: &Path, bytes: &[u8], elevated: bool) -> Result<bool, Strin
 /// `copy /y` overwrites the existing file's contents, so the hosts file keeps its ACL, owner and attributes
 /// (unlike move/replace); the UAC prompt covers only this copy.
 fn elevated_write(path: &Path, bytes: &[u8]) -> Result<bool, String> {
-    let tmp = std::env::temp_dir().join(format!("kit-hosts-{}.tmp", crate::system::now_ms()));
-    std::fs::write(&tmp, bytes).map_err(|e| format!("Could not prepare the new hosts file: {e}"))?;
-    let params = format!("/c copy /y /b \"{}\" \"{}\"", tmp.display(), path.display());
+    // Random name, locked against other writers until the copy is done (deleted when `staged` drops).
+    let staged = crate::system::StagedFile::new("hosts", "tmp", bytes).map_err(|e| format!("Could not prepare the new hosts file: {e}"))?;
+    let params = format!("/c copy /y /b \"{}\" \"{}\"", staged.path().display(), path.display());
     let res = crate::system::run_elevated("cmd.exe", &params);
-    let _ = std::fs::remove_file(&tmp);
+    drop(staged);
     match res {
         Ok(0) => Ok(true),
         Ok(code) => Err(format!("The administrator copy failed (exit code {code}). {AV_HELP}")),

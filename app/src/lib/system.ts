@@ -23,8 +23,8 @@ export interface ExtDrive { letter: string; label: string; fs: string; total: nu
 export interface InstalledApp { id: string; name: string; version: string; publisher: string; install_location: string; uninstall_string: string; size_kb: number; hive: string; key: string }
 export interface LeftoverFolder { root: string; name: string; path: string }
 export interface StartupItem { id: string; name: string; command: string; location: string; kind: "registry" | "folder" | "task"; scope: "user" | "machine"; enabled: boolean }
-export interface StorageNode { name: string; path: string; size: number; dir: boolean; children: StorageNode[] }
-export interface StorageResult { root: StorageNode; total_bytes: number; file_count: number; dir_count: number; elapsed_ms: number; cancelled: boolean; errors: number }
+export interface StorageNode { name: string; path: string; size: number; dir: boolean; other: boolean; collapsed: boolean; children: StorageNode[] }
+export interface StorageResult { root: StorageNode; total_bytes: number; file_count: number; dir_count: number; elapsed_ms: number; cancelled: boolean; errors: number; truncated: boolean; omitted_nodes: number }
 export interface DiskInfo { letter: string; root: string; label: string; fs: string; total: number; free: number; kind: string }
 export interface DiskSpeedResult { dir: string; write_mb_s: number; read_mb_s: number; rand_write_iops: number; rand_read_iops: number; size_mb: number; block_kb: number; rand_kb: number; cancelled: boolean }
 export interface PingResult { samples_ms: number[]; min_ms: number; avg_ms: number; jitter_ms: number }
@@ -99,6 +99,7 @@ export const clipboardStatus = () => invoke<boolean>("clipboard_status");
 export const clipboardList = () => invoke<ClipEntry[]>("clipboard_list");
 export const clipboardCopy = (id: string) => invoke<void>("clipboard_copy", { id });
 export const clipboardCopyText = (text: string) => invoke<void>("clipboard_copy_text", { text });
+export const clipboardCopySecret = (text: string) => invoke<void>("clipboard_copy_secret", { text });
 export const clipboardImage = (id: string) => invoke<ArrayBuffer>("clipboard_image", { id });
 export const clipboardPin = (id: string, pinned: boolean) => invoke<void>("clipboard_pin", { id, pinned });
 export const clipboardDelete = (id: string) => invoke<void>("clipboard_delete", { id });

@@ -536,7 +536,7 @@ pub async fn audioviz_open(app: AppHandle, id: String, path: String, track: u32,
 }
 
 /// Stop decoding (if running), forget the session and delete its temp file.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn audioviz_close(id: String) {
     let h = lock(&SESSIONS).remove(&id);
     if let Some(h) = h {

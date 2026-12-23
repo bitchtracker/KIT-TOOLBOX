@@ -12,6 +12,7 @@
   import { installedPath, refreshModels } from "../../../lib/aimodels.svelte";
   import { ENGINE_CPU, ENGINE_CUDA } from "../../../lib/aimodels/transcribe.models";
   import { elapsed, rec, startAudioRecording, stopRecording } from "../../../lib/recorder.svelte";
+  import { watchRecording, type RecWatch } from "../../../lib/recordflow";
   import { handOff } from "../../../lib/handoff";
   import { CLOUD_TRANSCRIBERS, transcribeFile } from "../../../lib/transcriberun";
   import { FORMATS, LANGUAGES, languageName, render, segmentAt, shortStamp, type Format, type Segment, type Transcript } from "../../../lib/transcribe";
@@ -40,6 +41,7 @@
   let mics = $state<string[]>([]);
   let mic = $state("");
   let recording = $state(false);
+  let watch = $state.raw<RecWatch>({ active: false, seen: false });
   let showRecord = $state(false);
   let now = $state(Date.now());
 
@@ -104,11 +106,19 @@
   // ---------------------------------------------------------------- recording (reuses Record Audio's recorder)
   async function startRec() {
     if (!mic) return toast("No microphone found.");
+    if (rec.status !== "idle") return;
     recording = true;
-    startAudioRecording({ mic, format: "wav" }).catch((e) => toast(String(e)));
+    watch = { active: true, seen: false };
+    startAudioRecording({ mic, format: "wav" }).catch((e) => {
+      toast(String(e));
+      if (!watch.seen) { recording = false; watch = { active: false, seen: false }; }
+    });
   }
   $effect(() => {
-    if (recording && rec.status === "idle") {
+    // the recorder sets its status only after a few async calls: idle before it has started is not "finished"
+    const w = watchRecording(watch, rec.status);
+    if (w.next !== watch) watch = w.next;
+    if (w.finished) {
       recording = false;
       const out = rec.lastOutput;
       if (out) void addPaths([out]).then(() => { tr.sel = tr.items.findIndex((i) => i.path === out); showRecord = false; });

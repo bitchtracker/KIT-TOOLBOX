@@ -364,7 +364,7 @@ async fn read_text(path: String) -> Result<String, String> {
 }
 
 /// Raw-body write: the bytes are the request body, the target path is the `path` header (URI-encoded).
-#[tauri::command]
+#[tauri::command(async)]
 fn write_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let path = request
         .headers()
@@ -407,7 +407,7 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn write_text(path: String, text: String) -> Result<(), String> {
     if let Some(parent) = Path::new(&path).parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -415,7 +415,7 @@ fn write_text(path: String, text: String) -> Result<(), String> {
     std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn make_dir(path: String) -> Result<(), String> {
     std::fs::create_dir_all(&path).map_err(|e| format!("{path}: {e}"))
 }
@@ -458,7 +458,7 @@ fn remove_file_sync(path: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn temp_dir() -> Result<String, String> {
     let d = std::env::temp_dir().join("kit-tools");
     std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
@@ -475,7 +475,7 @@ fn default_output_root() -> String {
 }
 
 /// Create (if needed) today's dated output folder below `root`.
-#[tauri::command]
+#[tauri::command(async)]
 fn make_output_dir(root: String) -> Result<String, String> {
     let day = chrono::Local::now().format("%Y-%m-%d").to_string();
     let d = Path::new(&root).join(day);
@@ -484,7 +484,7 @@ fn make_output_dir(root: String) -> Result<String, String> {
 }
 
 /// Return a path inside `dir` named `name` that does not exist yet ("name (2).ext", ...).
-#[tauri::command]
+#[tauri::command(async)]
 fn unique_path(dir: String, name: String) -> String {
     let dir = Path::new(&dir);
     let candidate = dir.join(&name);
@@ -510,7 +510,7 @@ fn unique_path(dir: String, name: String) -> String {
 
 /// Show a file selected in Explorer (or open a folder). Uses the shell API directly so names with
 /// spaces, commas, brackets or `&` work; `explorer /select,<path>` breaks on those.
-#[tauri::command]
+#[tauri::command(async)]
 fn reveal(path: String) -> Result<(), String> {
     let p = PathBuf::from(&path);
     if !p.exists() {
@@ -522,7 +522,7 @@ fn reveal(path: String) -> Result<(), String> {
 }
 
 /// Open a file or folder with its default program (ShellExecute, no cmd.exe quoting issues).
-#[tauri::command]
+#[tauri::command(async)]
 fn open_path(path: String) -> Result<(), String> {
     if !Path::new(&path).exists() {
         return Err(format!("{path} no longer exists"));
@@ -753,6 +753,7 @@ pub fn run() {
             clipboard::clipboard_list,
             clipboard::clipboard_copy,
             clipboard::clipboard_copy_text,
+            clipboard::clipboard_copy_secret,
             clipboard::clipboard_image,
             clipboard::clipboard_pin,
             clipboard::clipboard_delete,

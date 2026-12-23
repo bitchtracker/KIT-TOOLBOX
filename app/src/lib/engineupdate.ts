@@ -13,7 +13,7 @@ export interface Latest {
   expect: string;
   url: string;
   archive: "exe" | "zip" | "7z";
-  /** SHA-256 the publisher lists; null = none published (the UI says "not checksum-verified") */
+  /** SHA-256 the publisher lists; null = none published: the engine is then only installed after the user confirms it (never automatically) */
   sha256: string | null;
   notesUrl: string;
   /** where it comes from, for the table */
@@ -209,6 +209,18 @@ export async function fetchLatest(id: EngineId, http: Http, ep: Endpoints = REAL
       return { notModified: false, etag: r.etag, latest: { version, expect: version, url, archive: "zip", sha256: sha, notesUrl: "https://exiftool.org/history.html", source: SOURCES[id] } };
     }
   }
+}
+
+// ---------------------------------------------------------------- installing
+
+/** May Kit install this download without asking? Only when the publisher lists a checksum (Rust refuses it otherwise). */
+export function installsUnattended(l: Pick<Latest, "sha256">): boolean {
+  return l.sha256 !== null;
+}
+
+/** The arguments of the `engine_install` command. `allowUnverified` is set only after the user confirmed "no published checksum". */
+export function installArgs(id: EngineId, l: Latest, expect: boolean, allowUnverified: boolean) {
+  return { id, version: l.version, url: l.url, sha256: l.sha256, allowUnverified: allowUnverified && l.sha256 === null, archive: l.archive, expect: expect ? l.expect : null };
 }
 
 // ---------------------------------------------------------------- scheduling

@@ -31,6 +31,7 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
 
+      # the ref of this action selects the Rust toolchain (it has no major-version tags)
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: swatinem/rust-cache@v2
@@ -41,12 +42,24 @@ jobs:
         shell: pwsh
         run: choco install unzip -y --no-progress
 
-      - name: Download the bundled engines (ffmpeg, qpdf, yt-dlp, 7-Zip, ExifTool)
-        env:
-          GH_TOKEN: ${{ github.token }}
+      # Pinned versions; every download and every unpacked file is checked against scripts/engines.sha256 and the
+      # step fails (nothing is installed) when anything differs.
+      - name: Download and verify the bundled engines (ffmpeg, qpdf, 7-Zip, ExifTool, RNNoise model)
         run: bash scripts/fetch-engines.sh
 
       - run: npm ci
+
+      - name: Unit tests
+        run: |
+          set -e
+          for f in scripts/unit/*.test.ts; do
+            echo "== $f"
+            node "$f"
+          done
+
+      - name: Rust tests
+        working-directory: app/src-tauri
+        run: cargo test --lib
 
       - name: Build the installer
         run: npx tauri build

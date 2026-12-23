@@ -362,8 +362,13 @@ export function formatXml(src: string, indent = "  "): string {
   return lines.join("\n") + "\n";
 }
 
-/** Remove SQL comments and collapse whitespace outside string literals / quoted identifiers. */
-export function minifySql(src: string): string {
+/**
+ * Remove SQL comments and collapse whitespace outside string literals / quoted identifiers.
+ * A backslash escapes the next character only in MySQL strings and PostgreSQL E'...' strings; in every other
+ * dialect (and by default) it is an ordinary character. `/*! ... *\/` and `/*+ ... *\/` comments are code
+ * (MySQL conditional comments, optimizer hints) and are kept as written.
+ */
+export function minifySql(src: string, dialect: SqlDialect = "sql"): string {
   let out = "";
   let i = 0;
   const push = (s: string) => (out += s);
@@ -381,8 +386,12 @@ export function minifySql(src: string): string {
     }
     if (two === "/*") {
       const e = src.indexOf("*/", i + 2);
-      i = e < 0 ? src.length : e + 2;
-      space();
+      const end = e < 0 ? src.length : e + 2;
+      if (src[i + 2] === "!" || src[i + 2] === "+") {
+        space();
+        push(src.slice(i, end));
+      } else space();
+      i = end;
       continue;
     }
     if (c === "#") {
@@ -404,9 +413,10 @@ export function minifySql(src: string): string {
     }
     if (c === "'" || c === '"' || c === "`") {
       let k = i + 1;
+      const backslash = dialect === "mysql" || (c === "'" && dialect === "postgresql" && /(?:^|[^\w$])[eE]$/.test(src.slice(Math.max(0, i - 2), i)));
       for (; k < src.length; k++) {
-        if (src[k] === "\\") {
-          // backslash escapes (MySQL, PostgreSQL E'...' strings): skip the escaped character
+        if (backslash && src[k] === "\\") {
+          // backslash escapes (MySQL strings, PostgreSQL E'...' strings): skip the escaped character
           k++;
           continue;
         }
@@ -518,7 +528,7 @@ function compactJson(src: string): string {
 }
 
 /** Minify code. Throws on syntax errors or unsupported languages. */
-export async function minifyCode(code: string, lang: CodeLang): Promise<string> {
+export async function minifyCode(code: string, lang: CodeLang, dialect: SqlDialect = "sql"): Promise<string> {
   switch (lang) {
     case "javascript": {
       const { minify } = await import("terser");
@@ -537,7 +547,7 @@ export async function minifyCode(code: string, lang: CodeLang): Promise<string> 
     case "xml":
       return minifyMarkup(code, true);
     case "sql":
-      return minifySql(code);
+      return minifySql(code, dialect);
     case "typescript":
       throw new Error("TypeScript can't be minified directly. Compile it to JavaScript first, or switch the language to JavaScript if it has no type annotations.");
     default:

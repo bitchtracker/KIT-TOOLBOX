@@ -25,13 +25,15 @@
       {#if d.phase === "working"}
         <progress max="100" value={d.step === "downloading" ? pct : undefined}></progress>
         <small id="engine-step">{STEPS[d.step] ?? d.step}{d.step === "downloading" && d.done ? ` ${formatBytes(d.done)}${d.total ? ` of ${formatBytes(d.total)}` : ""}` : ""}</small>
+      {:else if d.phase === "unverified"}
+        <p class="err" id="engine-unverified">The publisher lists no checksum for this download, so Kit cannot check that it is genuine. Only continue if you trust the source above.</p>
       {:else if d.phase === "error"}
         <p class="err" id="engine-error">{d.error}</p>
       {/if}
       <div class="flex end">
         <button class="outline" id="engine-cancel" onclick={cancelEngineDialog}>Cancel</button>
         {#if d.phase !== "working"}
-          <button class="primary" id="engine-download" onclick={downloadEngineNow}>{d.phase === "error" ? "Try again" : "Download"}</button>
+          <button class="primary" id="engine-download" onclick={() => downloadEngineNow(d.phase === "unverified")}>{d.phase === "error" ? "Try again" : d.phase === "unverified" ? "Install anyway" : "Download"}</button>
         {/if}
       </div>
     </div>

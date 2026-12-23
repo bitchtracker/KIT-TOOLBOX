@@ -6,6 +6,7 @@ import { encodeImage, sameFmt, QUALITY } from "./images";
 import { canvasBytes, loadImagePath } from "../imaging";
 import { placeWatermark, renderWatermarkLayer, type WatermarkOpts } from "../watermark";
 import WatermarkPreview from "../../components/WatermarkPreview.svelte";
+import { hexColor } from "../imageadjust";
 import { encoderOption } from "../encoder.svelte";
 import { qualityCodecArgs, runVideoEncode } from "../videoencode";
 import type { InFile, Opt, RunCtx, ToolDef } from "../types";
@@ -105,7 +106,7 @@ async function watermarkGraph(ctx: RunCtx, w: number, h: number): Promise<string
   await writeText(textFile, String(o.text));
   const pct = ({ s: 0.035, m: 0.055, l: 0.09 } as Record<string, number>)[o.size as string] ?? 0.055;
   const fs = Math.max(10, Math.round(h * pct));
-  const color = String(o.color || "#ffffff").replace("#", "0x");
+  const color = hexColor(o.color);
   const [x, y] = xy("w", "h", "tw", "th");
   return `[0:v:0]drawtext=fontfile=${FONT}:textfile=${filterPath(textFile)}:expansion=none:fontsize=${fs}:fontcolor=${color}@${alpha.toFixed(2)}:shadowcolor=black@${(alpha * 0.6).toFixed(2)}:shadowx=${Math.max(1, Math.round(fs / 18))}:shadowy=${Math.max(1, Math.round(fs / 18))}:x=${x}:y=${y}[wm_out]`;
 }

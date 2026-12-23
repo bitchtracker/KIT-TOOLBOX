@@ -80,15 +80,33 @@ pub struct PathCheck {
 
 // ------------------------------------------------------------------ pure helpers
 
+/// Longest value name the registry accepts (UTF-16 units).
+const MAX_NAME: usize = 16_383;
+
+/// A name that can safely be written to the registry and into .reg text: not empty, no “=”, no control
+/// characters (a line break would start a new line in the elevated .reg import), not longer than the registry allows.
+fn check_name(name: &str) -> Result<(), String> {
+    let n = name.trim();
+    if n.is_empty() {
+        return Err("A variable needs a name".into());
+    }
+    if n.contains('=') {
+        return Err(format!("“{}” is not a valid variable name (no “=” allowed)", n.escape_debug()));
+    }
+    // Checked on the raw name: `trim` would hide a leading/trailing line break, which build_reg writes as is.
+    if name.chars().any(char::is_control) {
+        return Err(format!("“{}” is not a valid variable name (no line breaks or control characters allowed)", name.escape_debug()));
+    }
+    if n.encode_utf16().count() > MAX_NAME {
+        return Err(format!("A variable name is longer than Windows allows ({MAX_NAME} characters)"));
+    }
+    Ok(())
+}
+
 fn validate(changes: &[EnvChange]) -> Result<(), String> {
     for c in changes {
+        check_name(&c.name)?;
         let n = c.name.trim();
-        if n.is_empty() {
-            return Err("A variable needs a name".into());
-        }
-        if n.contains('=') || n.contains('\0') {
-            return Err(format!("“{n}” is not a valid variable name (no “=” allowed)"));
-        }
         if let Some(v) = &c.value {
             if v.contains('\0') {
                 return Err(format!("The value of {n} contains an invalid character"));
@@ -124,9 +142,11 @@ fn reg_escape(s: &str) -> String {
 
 /// A .reg file (text; caller encodes UTF-16LE + BOM) applying `changes` to `key` (full path incl.
 /// hive name). Values are written as hex(1)/hex(2) so no quoting of the value itself is needed.
-fn build_reg(key: &str, changes: &[EnvChange]) -> String {
+/// Fails when a name could not be written as one quoted .reg token (see `check_name`), whatever the caller validated.
+fn build_reg(key: &str, changes: &[EnvChange]) -> Result<String, String> {
     let mut s = format!("Windows Registry Editor Version 5.00\r\n\r\n[{key}]\r\n");
     for c in changes {
+        check_name(&c.name)?;
         let name = format!("\"{}\"", reg_escape(&c.name));
         match &c.value {
             None => s.push_str(&format!("{name}=-\r\n")),
@@ -150,7 +170,7 @@ fn build_reg(key: &str, changes: &[EnvChange]) -> String {
             }
         }
     }
-    s
+    Ok(s)
 }
 
 fn backup_id_ok(id: &str) -> bool {
@@ -291,13 +311,13 @@ mod imp {
     }
 
     fn apply_elevated(key: &str, changes: &[EnvChange]) -> Result<(), String> {
-        let text = build_reg(key, changes);
+        let text = build_reg(key, changes)?;
         let mut bytes = vec![0xFF, 0xFE];
         bytes.extend(text.encode_utf16().flat_map(|u| u.to_le_bytes()));
-        let path = std::env::temp_dir().join(format!("kit-env-{}.reg", system::now_ms()));
-        std::fs::write(&path, bytes).map_err(|e| format!("Could not prepare the change: {e}"))?;
-        let r = system::run_elevated("reg.exe", &format!("import \"{}\"", path.display()));
-        let _ = std::fs::remove_file(&path);
+        // The file stays locked against writers until reg.exe is done (it is deleted when `staged` drops).
+        let staged = system::StagedFile::new("env", "reg", &bytes).map_err(|e| format!("Could not prepare the change: {e}"))?;
+        let r = system::run_elevated("reg.exe", &format!("import \"{}\"", staged.path().display()));
+        drop(staged);
         match r {
             Ok(0) => Ok(()),
             Ok(code) => Err(format!("Windows could not write the system variables (reg.exe exit code {code})")),
@@ -458,7 +478,7 @@ mod tests {
         let s = build_reg(r"HKEY_LOCAL_MACHINE\X", &[
             EnvChange { name: r#"A"b\c"#.into(), value: Some("%x%".into()), expand: true },
             EnvChange { name: "Gone".into(), value: None, expand: false },
-        ]);
+        ]).unwrap();
         assert!(s.starts_with("Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\X]\r\n"));
         assert!(s.contains(r#""A\"b\\c"=hex(2):25,00,78,00,25,00,00,00"#));
         assert!(s.contains("\"Gone\"=-\r\n"));
@@ -522,12 +542,22 @@ mod tests {
 mod audit_tests {
     use super::*;
 
-    /// Audit AUD-005 (High): a line break in a variable name starts a new line in the .reg file that an elevated
-    /// `reg import` applies. Expected to fail until 6G (`cargo test --lib -- --ignored`).
+    /// Audit AUD-005 (High): a line break in a variable name would start a new line in the .reg file that an
+    /// elevated `reg import` applies. Names with control characters are refused by `validate` and by `build_reg`.
     #[test]
-    #[ignore = "audit AUD-005: expected to fail until 6G"]
     fn a_variable_name_cannot_add_lines_to_the_reg_file() {
-        let s = build_reg(r"HKEY_LOCAL_MACHINE\X", &[EnvChange { name: "A\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Evil]".into(), value: Some("1".into()), expand: false }]);
-        assert_eq!(s.lines().filter(|l| l.starts_with('[')).count(), 1, "the name opened a second registry key:\n{s}");
+        for bad in ["A\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Evil]", "A\r\n", "\nA", "A\nB", "A\rB", "A\tB", "A\u{0085}B", "A\u{7f}B"] {
+            let c = [EnvChange { name: bad.into(), value: Some("1".into()), expand: false }];
+            assert!(build_reg(r"HKEY_LOCAL_MACHINE\X", &c).is_err(), "build_reg accepted {bad:?}");
+            assert!(validate(&c).is_err(), "validate accepted {bad:?}");
+            let del = [EnvChange { name: bad.into(), value: None, expand: false }];
+            assert!(build_reg(r"HKEY_LOCAL_MACHINE\X", &del).is_err(), "build_reg accepted delete of {bad:?}");
+        }
+        let long = [EnvChange { name: "n".repeat(MAX_NAME + 1), value: None, expand: false }];
+        assert!(validate(&long).is_err());
+        let ok = [EnvChange { name: "n".repeat(MAX_NAME), value: Some("v".into()), expand: false }];
+        assert!(validate(&ok).is_ok());
+        let s = build_reg(r"HKEY_LOCAL_MACHINE\X", &[EnvChange { name: "Fine_Name 1".into(), value: Some("1".into()), expand: false }]).unwrap();
+        assert_eq!(s.lines().filter(|l| l.starts_with('[')).count(), 1);
     }
 }

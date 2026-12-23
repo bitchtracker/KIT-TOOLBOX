@@ -26,7 +26,7 @@ pub fn spawn(app: AppHandle) -> Hotkey {
     Hotkey { tx: Mutex::new(tx) }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn hotkey_set(hotkey: State<'_, Hotkey>, accel: Option<String>) -> Result<(), String> {
     let (tx, rx) = channel();
     hotkey

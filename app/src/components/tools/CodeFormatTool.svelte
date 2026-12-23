@@ -45,7 +45,7 @@
     busy = true;
     const t = setTimeout(async () => {
       try {
-        const r = m === "format" ? await formatCode(code, l, o) : await minifyCode(code, l);
+        const r = m === "format" ? await formatCode(code, l, o) : await minifyCode(code, l, dialect);
         if (id !== run) return;
         out = r;
         error = "";

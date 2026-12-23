@@ -65,8 +65,8 @@
   const maxSize = $derived(kids.length ? Math.max(1, kids[0].size) : 1);
 
   function enter(n: StorageNode) {
-    if (n.dir && n.children.length) stack = [...stack, n];
-    else if (n.dir) stack = [...stack, n];
+    if (n.other) return;
+    if (n.dir) stack = [...stack, n];
     else reveal(n.path).catch((e) => toast(String(e)));
   }
   function goTo(i: number) {
@@ -74,12 +74,15 @@
   }
   async function remove(n: StorageNode) {
     const what = n.dir ? `the folder “${n.name}” and everything in it` : `“${n.name}”`;
-    const where = binOn ? "the Recycle Bin" : "permanently (the Recycle Bin is off for this drive — you can restore nothing)";
-    const ok = await ask(`Move ${what} (${fmtBytes(n.size)}) to ${where}?`, { title: "Storage Explorer", kind: "warning" });
+    if (!binOn) {
+      toast("The Recycle Bin is off for this drive, so Kit will not delete this item. Turn the Recycle Bin on or delete it in Explorer.");
+      return;
+    }
+    const ok = await ask(`Move ${what} (${fmtBytes(n.size)}) to the Recycle Bin?`, { title: "Storage Explorer", kind: "warning" });
     if (!ok) return;
     try {
       await recycle([n.path]);
-      toast(`Moved ${n.name} to ${where.startsWith("the") && binOn ? "the Recycle Bin" : "deleted"}`);
+      toast(`Moved ${n.name} to the Recycle Bin`);
       if (result) await scan();
     } catch (e) {
       toast(String(e));
@@ -132,11 +135,17 @@
       <small>{fmtBytes(current.size)} · {current.children.length} item{current.children.length === 1 ? "" : "s"}</small>
       {#if result?.cancelled}<small class="warn">· partial (cancelled)</small>{/if}
     </div>
+    {#if result?.truncated}
+      <p class="warn" data-testid="storage-truncated">The scan found {result.omitted_nodes.toLocaleString()} more entries than fit in this view. Small items are grouped as “N more items”, and some folders show their size but no contents. Sizes are complete.</p>
+    {/if}
+    {#if current.collapsed}
+      <p class="warn" data-testid="storage-collapsed">The contents of this folder were not loaded because the scan was too large. Scan this folder on its own to see inside it.</p>
+    {/if}
 
     {#if kids.length}
       <svg viewBox="0 0 {S} {H}" class="treemap" role="img" aria-label="Folder sizes">
         {#each rects as r, i}
-          <g onmousedown={() => enter(r.node)} style="cursor: pointer">
+          <g onmousedown={() => enter(r.node)} style:cursor={r.node.other ? "default" : "pointer"}>
             <rect x={r.x} y={r.y} width={Math.max(0, r.w - 2)} height={Math.max(0, r.h - 2)} rx="3" fill={color(i)} fill-opacity={r.node.dir ? 0.85 : 0.55} />
             {#if r.w > 70 && r.h > 28}
               <text x={r.x + 6} y={r.y + 16} font-size="12" fill="#101011" font-weight="600">{r.node.name.length > 22 ? r.node.name.slice(0, 21) + "…" : r.node.name}</text>
@@ -155,7 +164,7 @@
         {#each kids as n}
           <tr>
             <td>
-              <button class="linkish" onclick={() => enter(n)} title={n.path}>{n.dir ? "📁" : "📄"} {n.name}</button>
+              <button class="linkish" onclick={() => enter(n)} title={n.path}>{n.other ? "…" : n.dir ? "📁" : "📄"} {n.name}</button>
             </td>
             <td class="mono">{fmtBytes(n.size)}</td>
             <td>
@@ -164,9 +173,11 @@
             </td>
             <td>
               <div class="flex">
-                <button class="outline" onclick={() => openFolder(n)} title="Open in Explorer">Open</button>
-                {#if n.dir}<button class="outline" onclick={() => enter(n)}>Browse</button>{/if}
-                <button class="outline" onclick={() => remove(n)}>Delete</button>
+                {#if !n.other}
+                  <button class="outline" onclick={() => openFolder(n)} title="Open in Explorer">Open</button>
+                  {#if n.dir}<button class="outline" onclick={() => enter(n)}>Browse</button>{/if}
+                  <button class="outline" onclick={() => remove(n)}>Delete</button>
+                {/if}
               </div>
             </td>
           </tr>

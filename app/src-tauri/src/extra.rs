@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn read_head(path: String, len: usize) -> Result<tauri::ipc::Response, String> {
     let mut f = File::open(&path).map_err(|e| format!("{path}: {e}"))?;
     let mut buf = vec![0u8; len.min(1 << 20)];

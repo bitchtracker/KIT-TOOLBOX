@@ -282,6 +282,10 @@ async function runTool(id, files, opts) {
   return res;
 }
 
+// Originals are never modified: hash + mtime of every input fixture, compared after each case.
+const fixtureStamp = (p) => `${createHash("sha256").update(readFileSync(p)).digest("hex")}@${statSync(p).mtimeMs}`;
+const fixtureStamps = new Map([...new Set(cases.flatMap((c) => c[1]))].filter((f) => existsSync(fx(f))).map((f) => [f, fixtureStamp(fx(f))]));
+
 let pass = 0, fail = 0;
 const failures = [];
 const t0 = Date.now();
@@ -295,7 +299,7 @@ for (const [id, files, opts, check] of cases) {
     const failedFiles = job.files.filter((f) => f.status !== "done");
     if (failedFiles.length) throw new Error(`file errors: ${failedFiles.map((f) => `${f.name}: ${f.error}`).join("; ")}`);
     for (const o of job.outputs) assert(existsSync(o), `missing output ${o}`);
-    for (const f of files) assert(statSync(fx(f)).size > 0, "fixture changed");
+    for (const f of files) assert(fixtureStamp(fx(f)) === fixtureStamps.get(f), `${id}: original ${f} was modified (content hash or mtime changed)`);
     await check(job.outputs, job);
     pass++;
     console.log(`PASS ${((Date.now() - s) / 1000).toFixed(1).padStart(5)}s  ${label}`);

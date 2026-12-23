@@ -162,8 +162,50 @@ function setOwn(o: Record<string, unknown>, k: string, v: unknown): void {
   Object.defineProperty(o, k, { value: v, enumerable: true, writable: true, configurable: true });
 }
 
+/**
+ * A number that a JS double can't hold exactly (integer above 2^53, 1e400, -0, long decimals).
+ * It keeps the digits as written (in JSON number syntax) so conversions don't change them.
+ */
+export class NumLit {
+  readonly text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
+const DEC_NUM = /^([-+]?)(\d*)(?:\.(\d*))?(?:[eE]([-+]?\d+))?$/;
+
+/** Sign, significant digits and decimal exponent of a decimal literal; null when it isn't one. */
+function canonNumber(src: string): string | null {
+  const m = DEC_NUM.exec(src);
+  if (!m || (!m[2] && !m[3])) return null;
+  const frac = m[3] ?? "";
+  let digits = (m[2] + frac).replace(/^0+/, "");
+  let exp = Number(m[4] ?? 0) - frac.length;
+  if (!digits) return m[1] === "-" ? "-0" : "0";
+  const t = digits.length;
+  digits = digits.replace(/0+$/, "");
+  exp += t - digits.length;
+  return `${m[1] === "-" ? "-" : ""}${digits}e${exp}`;
+}
+
+/** The same literal in JSON number syntax (no "+", no leading zeros, no bare "." parts). */
+function jsonNumberText(src: string): string {
+  const m = DEC_NUM.exec(src)!;
+  const int = m[2].replace(/^0+(?=\d)/, "") || "0";
+  return `${m[1] === "-" ? "-" : ""}${int}${m[3] ? "." + m[3] : ""}${m[4] ? "e" + m[4].replace(/^\+/, "") : ""}`;
+}
+
+/** NumLit when the decimal literal `src` would change if stored as a double; null when it's safe as a number. */
+function lossyNumber(src: string, n: number): NumLit | null {
+  const c = canonNumber(src);
+  if (c === null) return null;
+  return c === canonNumber(String(n)) ? null : new NumLit(jsonNumberText(src));
+}
+
 /** TOML dates → ISO strings, Date → ISO; leaves everything else intact. */
 function normalize(v: unknown): unknown {
+  if (v instanceof NumLit) return v;
   if (v instanceof Date) {
     const iso = (v as Date & { toISOString(): string }).toISOString();
     return iso;
@@ -174,7 +216,7 @@ function normalize(v: unknown): unknown {
     for (const [k, x] of Object.entries(v)) setOwn(o, k, normalize(x));
     return o;
   }
-  if (typeof v === "bigint") return Number.isSafeInteger(Number(v)) ? Number(v) : v.toString();
+  if (typeof v === "bigint") return Number.isSafeInteger(Number(v)) ? Number(v) : new NumLit(v.toString());
   return v;
 }
 
@@ -188,8 +230,24 @@ export function sortKeysDeep(v: unknown): unknown {
   return v;
 }
 
-function xmlParser(opts: ConvOptions) {
+const XML_LIT = "\u0001KITNUM";
+
+/**
+ * XML values are text. fast-xml-parser turns numeric-looking text into numbers, which rewrites "2.10" as 2.1 and
+ * "+49151" as 49151. Numbers that don't print back exactly stay text; decimals a double would round become NumLit.
+ * Both are parked behind markers while parsing and restored afterwards.
+ */
+function xmlParser(opts: ConvOptions, lits: unknown[]) {
+  const park = (_n: string, v: string) => {
+    const t = v.trim();
+    const n = Number(t);
+    if (!t || !DEC_NUM.test(t) || !Number.isFinite(n) || String(n) === t) return v;
+    if (/^[-+]?\d+$/.test(t) && !Number.isSafeInteger(n)) return v; // unsafe integers are already kept as text by the parser
+    return XML_LIT + (lits.push(lossyNumber(t, n) ?? t) - 1) + "\u0001";
+  };
   return new XMLParser({
+    tagValueProcessor: park,
+    attributeValueProcessor: park,
     ignoreAttributes: !opts.xmlAttributes,
     attributeNamePrefix: "@_",
     textNodeName: "#text",
@@ -207,7 +265,10 @@ export function parseData(text: string, fmt: DataFormat, opts: ConvOptions = DEF
   const src = text.replace(/^\uFEFF/, "");
   if (fmt === "json") {
     try {
-      return JSON.parse(src);
+      // the reviver sees each number's source text, so integers above 2^53, 1e400, -0 ... survive as NumLit
+      return JSON.parse(src, function (_k, v, ctx?: { source?: string }) {
+        return typeof v === "number" && ctx?.source ? (lossyNumber(ctx.source, v) ?? v) : v;
+      });
     } catch (e) {
       const msg = String((e as Error).message ?? e);
       const lc = /line (\d+) column (\d+)/.exec(msg);
@@ -228,7 +289,25 @@ export function parseData(text: string, fmt: DataFormat, opts: ConvOptions = DEF
   }
   if (fmt === "yaml") {
     try {
-      return normalize(YAML.parse(src));
+      const doc = YAML.parseDocument(src);
+      if (doc.errors.length) throw doc.errors[0];
+      YAML.visit(doc, {
+        Scalar(_k, node) {
+          const v = node.value;
+          if (typeof v !== "number" || !node.source) return;
+          const text = node.source.replace(/_/g, "");
+          if (/^[-+]?0(x[\da-f]+|o[0-7]+)$/i.test(text)) {
+            // hex / octal integers: exact through BigInt
+            const neg = text[0] === "-" ? -1n : 1n;
+            const big = neg * BigInt(text.replace(/^[-+]/, ""));
+            if (!Number.isSafeInteger(Number(big))) node.value = new NumLit(big.toString()) as never;
+            return;
+          }
+          const l = lossyNumber(node.source, v);
+          if (l) node.value = l as never;
+        },
+      });
+      return normalize(doc.toJS());
     } catch (e) {
       const err = e as { message?: string; linePos?: { line: number; col: number }[] };
       const msg = String(err.message ?? e).split("\n")[0].replace(/ at line \d+, column \d+:?$/, "");
@@ -238,7 +317,7 @@ export function parseData(text: string, fmt: DataFormat, opts: ConvOptions = DEF
   }
   if (fmt === "toml") {
     try {
-      return normalize(tomlParse(src));
+      return normalize(tomlParse(src, { integersAsBigInt: "asNeeded" }));
     } catch (e) {
       const err = e as { message?: string; line?: number; column?: number };
       const msg = String(err.message ?? e).split("\n")[0].replace(/^Invalid TOML document:\s*/, "");
@@ -249,10 +328,27 @@ export function parseData(text: string, fmt: DataFormat, opts: ConvOptions = DEF
   const v = XMLValidator.validate(src);
   if (v !== true) throw new DataError(v.err.msg, v.err.line, v.err.col);
   try {
-    return xmlParser(opts).parse(src);
+    const lits: unknown[] = [];
+    const parsed = xmlParser(opts, lits).parse(src);
+    return lits.length ? resolveXmlLits(parsed, lits) : parsed;
   } catch (e) {
     throw new DataError(String((e as Error).message ?? e));
   }
+}
+
+const XML_MARK = /^\u0001KITNUM(\d+)\u0001$/;
+function resolveXmlLits(v: unknown, lits: unknown[]): unknown {
+  if (typeof v === "string") {
+    const m = XML_MARK.exec(v);
+    return m ? lits[+m[1]] : v;
+  }
+  if (Array.isArray(v)) return v.map((x) => resolveXmlLits(x, lits));
+  if (v && typeof v === "object") {
+    const o: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) setOwn(o, k, resolveXmlLits(x, lits));
+    return o;
+  }
+  return v;
 }
 
 function findNull(v: unknown, path: string): string | null {
@@ -290,8 +386,68 @@ function xmlSafeKeys(v: unknown): unknown {
   return v;
 }
 
-/** Serialize data into the given format. Throws DataError on unrepresentable data. */
-export function serializeData(data: unknown, fmt: DataFormat, opts: ConvOptions = DEFAULT_OPTIONS): string {
+function collectLits(v: unknown, out: NumLit[] = []): NumLit[] {
+  if (v instanceof NumLit) out.push(v);
+  else if (Array.isArray(v)) for (const x of v) collectLits(x, out);
+  else if (v && typeof v === "object") for (const x of Object.values(v)) collectLits(x, out);
+  return out;
+}
+
+function hasNonFinite(v: unknown): boolean {
+  if (typeof v === "number") return !Number.isFinite(v);
+  if (Array.isArray(v)) return v.some(hasNonFinite);
+  if (v && typeof v === "object" && !(v instanceof NumLit)) return Object.values(v).some(hasNonFinite);
+  return false;
+}
+
+const INT64_MIN = -(2n ** 63n);
+const INT64_MAX = 2n ** 63n - 1n;
+
+/** Replace every NumLit by a unique marker string (so sorting and the serializers treat it as a plain scalar). */
+function parkLits(v: unknown, mark: (l: NumLit) => string): unknown {
+  if (v instanceof NumLit) return mark(v);
+  if (Array.isArray(v)) return v.map((x) => parkLits(x, mark));
+  if (v && typeof v === "object") {
+    const o: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v)) setOwn(o, k, parkLits(x, mark));
+    return o;
+  }
+  return v;
+}
+
+/** Serialize data into the given format. Throws DataError on unrepresentable data. Notes about values that can't be kept as written are appended to `warnings`. */
+export function serializeData(data: unknown, fmt: DataFormat, opts: ConvOptions = DEFAULT_OPTIONS, warnings: string[] = []): string {
+  if (!collectLits(data).length) {
+    if (fmt === "json" && hasNonFinite(data)) warnings.push("JSON has no Infinity or NaN; those values were written as null.");
+    return serializePlain(data, fmt, opts);
+  }
+  // NumLit values are written through unique markers and swapped for their digits in the output
+  let prefix = "KITLIT";
+  const probe = JSON.stringify(data, (_k, v) => (v instanceof NumLit ? v.text : v));
+  while (probe.includes(prefix)) prefix += "Z";
+  const raw = new Map<string, string>();
+  const quoted = fmt === "json" || fmt === "toml";
+  let text = 0;
+  const parked = parkLits(data, (l) => {
+    if (fmt === "toml" && /^-?\d+$/.test(l.text)) {
+      const b = BigInt(l.text);
+      if (b < INT64_MIN || b > INT64_MAX) {
+        text++;
+        return l.text; // TOML integers are 64-bit: kept as a string
+      }
+    }
+    const tok = `${prefix}${raw.size}X`;
+    raw.set(tok, l.text);
+    return tok;
+  });
+  if (text) warnings.push(`TOML integers are limited to 64 bits; ${text} larger number${text > 1 ? "s were" : " was"} written as text in quotes.`);
+  let out = serializePlain(parked, fmt, opts);
+  for (const [tok, t] of raw) out = out.split(quoted ? `"${tok}"` : tok).join(t);
+  if (fmt === "json" && hasNonFinite(parked)) warnings.push("JSON has no Infinity or NaN; those values were written as null.");
+  return out;
+}
+
+function serializePlain(data: unknown, fmt: DataFormat, opts: ConvOptions): string {
   let d = opts.sortKeys ? sortKeysDeep(data) : data;
   const ind = opts.indent || 2;
   if (fmt === "json") return JSON.stringify(d, null, opts.indent || undefined) ?? "null";
@@ -335,19 +491,28 @@ export interface ConvResult {
   out: string;
   error: string;
   detected: DataFormat | null;
+  /** Values that the conversion could not keep exactly as written (shown next to the result). */
+  warnings: string[];
   line?: number;
   column?: number;
 }
 
 /** Full conversion; never throws. */
 export function convertData(text: string, from: DataFormat | "auto", to: DataFormat, opts: ConvOptions = DEFAULT_OPTIONS): ConvResult {
-  if (!text.trim()) return { out: "", error: "", detected: null };
+  if (!text.trim()) return { out: "", error: "", detected: null, warnings: [] };
   const src = from === "auto" ? detectFormat(text) : from;
   try {
     const data = parseData(text, src, opts);
-    return { out: serializeData(data, to, opts), error: "", detected: src };
+    const warnings: string[] = [];
+    const lits = collectLits(data);
+    if (lits.length) {
+      const n = lits.length;
+      warnings.push(`${n} number${n > 1 ? "s" : ""} can't be held exactly by a 64-bit float (for example ${lits[0].text.length > 30 ? lits[0].text.slice(0, 30) + "…" : lits[0].text}). Kit kept the digits as written, but programs that read them as doubles will round them.`);
+    }
+    const out = serializeData(data, to, opts, warnings);
+    return { out, error: "", detected: src, warnings };
   } catch (e) {
     const err = e as DataError;
-    return { out: "", error: String(err?.message ?? e), detected: src, line: err?.line, column: err?.column };
+    return { out: "", error: String(err?.message ?? e), detected: src, warnings: [], line: err?.line, column: err?.column };
   }
 }

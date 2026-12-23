@@ -89,7 +89,13 @@ function fake(over: Partial<McpSettings> = {}): Fake {
     now: () => Date.now(),
   };
   f.host = host;
-  f.server = new McpServer(host, (conn, msg, done) => f.sent.push({ conn, msg, done }));
+  f.server = new McpServer(host, (conn, msg, done) => { if (msg.id !== "auto-init") f.sent.push({ conn, msg, done }); });
+  // a pipe client has to introduce itself before it can call a tool: most tests are not about that, so they get a default hello
+  const open = f.server.open.bind(f.server);
+  f.server.open = (conn, transport) => {
+    open(conn, transport);
+    if (transport === "stdio") void f.server.onMessage(conn, rpc("auto-init", "initialize", { protocolVersion: "2025-11-25", clientInfo: { name: "TestAgent" } }));
+  };
   return f;
 }
 const rpc = (id: number | string, method: string, params?: unknown, meta?: Record<string, unknown>) =>

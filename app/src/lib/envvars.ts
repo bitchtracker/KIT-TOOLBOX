@@ -12,7 +12,20 @@ export type Scope = "user" | "system";
  *  - 2,047: older tools and installers (and some MAX_PATH-era APIs) only read about 2 KB of PATH and
  *    silently truncate the rest; `setx` even truncates at 1,024.
  */
-export const LIMITS = { max: 32767, cmd: 8191, legacy: 2047 } as const;
+export const LIMITS = { max: 32767, cmd: 8191, legacy: 2047, name: 16383 } as const;
+
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** Why `name` cannot be a variable name (empty string = fine). Control characters would break the .reg text. */
+export function nameProblem(name: string): string {
+  const n = name.trim();
+  if (!n) return "Enter a name";
+  if (n.includes("=")) return "Names cannot contain “=”";
+  if (CONTROL_CHARS.test(name)) return "Names cannot contain line breaks or other control characters";
+  if (n.length > LIMITS.name) return `Names can have at most ${LIMITS.name} characters`;
+  return "";
+}
 
 /** Variables that are `;`-separated lists by convention even when they hold a single entry. */
 const LIST_NAMES = new Set(["path", "pathext", "psmodulepath", "include", "lib", "libpath", "classpath", "pythonpath"]);
@@ -165,7 +178,7 @@ export function parseImport(text: string): { ok: true; user?: EnvVar[]; system?:
       const v = (item && typeof item === "object" ? item : {}) as { name?: unknown; value?: unknown; expand?: unknown };
       if (typeof v.name !== "string" || typeof v.value !== "string") return { ok: false, error: `${scope} entry ${i + 1} needs a text “name” and “value”.` };
       const name = v.name.trim();
-      if (!name || name.includes("=") || name.includes("\0")) return { ok: false, error: `${scope} entry ${i + 1}: “${v.name}” is not a valid variable name.` };
+      if (nameProblem(v.name)) return { ok: false, error: `${scope} entry ${i + 1}: “${JSON.stringify(v.name).slice(1, -1)}” is not a valid variable name.` };
       if (v.value.includes("\0")) return { ok: false, error: `${scope} variable ${name} contains an invalid character.` };
       if (v.value.length > LIMITS.max) return { ok: false, error: `${scope} variable ${name} is longer than ${LIMITS.max} characters.` };
       if (seen.has(name.toLowerCase())) return { ok: false, error: `${scope} variable ${name} appears twice.` };
@@ -178,8 +191,5 @@ export function parseImport(text: string): { ok: true; user?: EnvVar[]; system?:
 }
 
 export function validName(name: string): string {
-  const n = name.trim();
-  if (!n) return "Enter a name";
-  if (n.includes("=")) return "Names cannot contain “=”";
-  return "";
+  return nameProblem(name);
 }

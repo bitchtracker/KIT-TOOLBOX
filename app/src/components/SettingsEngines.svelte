@@ -87,7 +87,7 @@
           <tr data-engine={r.id} data-status={st}>
             <td><b>{r.name}</b></td>
             <td title={r.source === "updated" ? `Updated copy; bundled: ${r.bundled ?? "?"}` : "Installed with Kit"}>{missing(r) ? "not installed" : shortVersion(r.id, r.installed)}<small class="block">{missing(r) ? `${ON_DEMAND[r.id]?.size}` : r.source === "updated" ? "updated" : "bundled"}</small></td>
-            <td>{r.latest ? shortVersion(r.id, r.latest.version) : "—"}{#if r.latest && !r.latest.sha256}<small class="block warn" title="The publisher lists no checksum for this download">not checksum-verified</small>{/if}</td>
+            <td>{r.latest ? shortVersion(r.id, r.latest.version) : "—"}{#if r.latest && !r.latest.sha256}<small class="block warn" title="The publisher lists no checksum for this download; Kit asks before installing it and never installs it automatically">no published checksum</small>{/if}</td>
             <td><small class="cut">{r.latest?.source ?? "—"}</small></td>
             <td><small>{when(r.checkedAt)}</small></td>
             <td class:err={st === "error"} class:good={st === "uptodate"} class:warn={st === "available"}><small class="status" title={st === "error" ? r.error : ""}>{statusText(r)}</small></td>
@@ -104,7 +104,7 @@
       </tbody>
     </table>
   </div>
-  <small>Updates are checked against the publisher's checksum where one is published, tested (FFmpeg must still have every encoder and filter Kit uses) and only then switched on, never while a job is using that engine. Roll back returns to the previous version.</small>
+  <small>Downloads are checked against the publisher's checksum (without one, Kit asks first and never installs automatically), tested (FFmpeg must still have every encoder and filter Kit uses) and only then switched on, never while a job is using that engine. Roll back returns to the previous version.</small>
 </section>
 
 <style>

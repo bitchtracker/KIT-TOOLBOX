@@ -6,6 +6,7 @@
   import { MODERN_VERSION, LEGACY_VERSIONS } from "../lib/mcp/server";
   import { DEFAULT_HTTP_PORT } from "../lib/mcp/settings";
   import { saveSettings, settings, toast } from "../lib/state.svelte";
+  import { clipboardCopySecret } from "../lib/system";
 
   const s = settings.mcp;
   const entries = $derived(exposableTools());
@@ -63,7 +64,7 @@
     if (Number.isFinite(n)) s[key] = Math.min(hi, Math.max(lo, n));
     persist();
   }
-  const copy = (text: string, what: string) => navigator.clipboard.writeText(text).then(() => toast(`${what} copied`), () => toast("Could not copy"));
+  const copy = (text: string, what: string) => clipboardCopySecret(text).then(() => toast(`${what} copied`), () => toast("Could not copy"));
   const time = (t: number) => new Date(t).toLocaleTimeString();
   const recent = $derived([...mcp.log].reverse().slice(0, 100));
   const inputsOf = (a: unknown) => JSON.stringify(a ?? {}).slice(0, 160);

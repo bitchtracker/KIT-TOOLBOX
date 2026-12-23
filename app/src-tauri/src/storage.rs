@@ -45,6 +45,10 @@ pub struct StorageNode {
     path: String,
     size: u64,
     dir: bool,
+    /// stands for several entries that are not listed one by one ("N more items")
+    other: bool,
+    /// a folder whose contents are not part of this result (scan too large); its size is still right
+    collapsed: bool,
     children: Vec<StorageNode>,
 }
 
@@ -57,6 +61,9 @@ pub struct StorageResult {
     elapsed_ms: u64,
     cancelled: bool,
     errors: u64,
+    /// the tree is cut off: some scanned entries are folded into "more items" nodes or hidden in collapsed folders
+    truncated: bool,
+    omitted_nodes: u64,
 }
 
 #[derive(Serialize, Clone)]
@@ -150,8 +157,7 @@ fn scan_tree(app: &AppHandle, root: &str, cancel: Arc<AtomicBool>, max_nodes: us
         v[p].size += sz;
     }
     let total_bytes = v[0].size;
-    let mut budget = max_nodes;
-    let tree = build_tree(&v, 0, &mut budget, 0);
+    let (tree, omitted_nodes) = build_tree(&v, max_nodes);
     Ok(StorageResult {
         root: tree,
         total_bytes,
@@ -160,6 +166,8 @@ fn scan_tree(app: &AppHandle, root: &str, cancel: Arc<AtomicBool>, max_nodes: us
         elapsed_ms: started.elapsed().as_millis() as u64,
         cancelled,
         errors: errors.load(Ordering::Relaxed),
+        truncated: omitted_nodes > 0,
+        omitted_nodes,
     })
 }
 
@@ -282,21 +290,72 @@ fn process_dir(
     }
 }
 
-fn build_tree(v: &[NodeRec], idx: usize, budget: &mut usize, depth: usize) -> StorageNode {
-    let rec = &v[idx];
-    let mut children = Vec::new();
-    if rec.dir && depth < 128 && *budget > 0 {
-        let mut ids: Vec<usize> = rec.children.clone();
+/// Children shown per folder; the rest of a huge folder is folded into one "more items" node.
+const MAX_CHILDREN: usize = 5_000;
+const MAX_DEPTH: usize = 128;
+
+struct Slot {
+    rec: usize,
+    kids: Vec<usize>,
+    /// everything a folder holds that is not listed individually (kept so the sizes add up)
+    other: Option<StorageNode>,
+    collapsed: bool,
+}
+
+/// Build the display tree breadth-first within a budget of `max_nodes` nodes (the root is free). A folder that is
+/// expanded always shows all its children, or its biggest ones plus one "N more items" node with the rest of the
+/// size; folders the budget does not reach keep their size but have no children (`collapsed`). So the children of
+/// a node always add up to its size. Returns the tree and the number of scanned entries that are not shown.
+fn build_tree(v: &[NodeRec], max_nodes: usize) -> (StorageNode, u64) {
+    let mut slots = vec![Slot { rec: 0, kids: Vec::new(), other: None, collapsed: false }];
+    let mut queue: VecDeque<(usize, usize)> = VecDeque::from([(0, 0)]);
+    let mut budget = max_nodes;
+    while let Some((s, depth)) = queue.pop_front() {
+        let rec = slots[s].rec;
+        if !v[rec].dir || v[rec].children.is_empty() {
+            continue;
+        }
+        let limit = budget.min(MAX_CHILDREN);
+        if depth >= MAX_DEPTH || limit == 0 {
+            slots[s].collapsed = true;
+            continue;
+        }
+        let mut ids: Vec<usize> = v[rec].children.clone();
         ids.sort_by(|a, b| v[*b].size.cmp(&v[*a].size).then_with(|| v[*a].name.cmp(&v[*b].name)));
-        for c in ids {
-            if *budget == 0 {
-                break;
-            }
-            *budget -= 1;
-            children.push(build_tree(v, c, budget, depth + 1));
+        let take = if ids.len() <= limit { ids.len() } else { limit - 1 };
+        budget -= take;
+        if take < ids.len() {
+            budget -= 1;
+            let rest = &ids[take..];
+            slots[s].other = Some(StorageNode {
+                name: format!("{} more items", rest.len()),
+                path: v[rec].path.clone(),
+                size: rest.iter().map(|i| v[*i].size).sum(),
+                dir: false,
+                other: true,
+                collapsed: false,
+                children: Vec::new(),
+            });
+        }
+        for &c in &ids[..take] {
+            let k = slots.len();
+            slots.push(Slot { rec: c, kids: Vec::new(), other: None, collapsed: false });
+            slots[s].kids.push(k);
+            queue.push_back((k, depth + 1));
         }
     }
-    StorageNode { name: rec.name.clone(), path: rec.path.clone(), size: rec.size, dir: rec.dir, children }
+    let shown = slots.len() as u64 - 1;
+    let omitted = (v.len() as u64 - 1).saturating_sub(shown);
+    // children always sit after their parent, so building back to front needs no recursion
+    let mut built: Vec<Option<StorageNode>> = (0..slots.len()).map(|_| None).collect();
+    for i in (0..slots.len()).rev() {
+        let sl = std::mem::replace(&mut slots[i], Slot { rec: 0, kids: Vec::new(), other: None, collapsed: false });
+        let r = &v[sl.rec];
+        let mut children: Vec<StorageNode> = sl.kids.iter().filter_map(|k| built[*k].take()).collect();
+        children.extend(sl.other);
+        built[i] = Some(StorageNode { name: r.name.clone(), path: r.path.clone(), size: r.size, dir: r.dir, other: false, collapsed: sl.collapsed, children });
+    }
+    (built[0].take().unwrap(), omitted)
 }
 
 /// Total size of a folder (recursive, skips reparse points). Missing folders are 0.
@@ -390,8 +449,9 @@ fn drive_info(_letter: u8) -> Option<DiskInfo> {
 }
 
 #[tauri::command]
-pub fn disk_list() -> Vec<DiskInfo> {
-    (b'A'..=b'Z').filter_map(drive_info).collect()
+pub async fn disk_list() -> Vec<DiskInfo> {
+    // probing a disconnected network drive can take many seconds
+    tokio::task::spawn_blocking(|| (b'A'..=b'Z').filter_map(drive_info).collect()).await.unwrap_or_default()
 }
 
 // ------------------------------------------------------------------ Disk Speed Test
@@ -653,27 +713,60 @@ fn run_disk_test(app: &AppHandle, dir: &str, opts: &DiskSpeedOpts, cancel: Arc<A
 mod tests {
     use super::*;
 
+    fn rec(name: &str, size: u64, dir: bool, parent: usize, children: Vec<usize>) -> NodeRec {
+        NodeRec { name: name.into(), path: name.into(), size, dir, parent, children }
+    }
+
+    fn sample() -> Vec<NodeRec> {
+        // root -> a(10) -> a1(4), a2(6); b file 8; c file 1
+        vec![
+            rec("r", 19, true, usize::MAX, vec![1, 2, 3]),
+            rec("a", 10, true, 0, vec![4, 5]),
+            rec("b", 8, false, 0, vec![]),
+            rec("c", 1, false, 0, vec![]),
+            rec("a1", 4, false, 1, vec![]),
+            rec("a2", 6, false, 1, vec![]),
+        ]
+    }
+
     #[test]
     fn tree_sizes_and_order() {
-        // root -> a(10) -> a1(4), a2(6); b file 8
-        let v = vec![
-            NodeRec { name: "r".into(), path: "r".into(), size: 0, dir: true, parent: usize::MAX, children: vec![1, 2, 3] },
-            NodeRec { name: "a".into(), path: "a".into(), size: 10, dir: true, parent: 0, children: vec![4, 5] },
-            NodeRec { name: "b".into(), path: "b".into(), size: 8, dir: false, parent: 0, children: vec![] },
-            NodeRec { name: "c".into(), path: "c".into(), size: 1, dir: false, parent: 0, children: vec![] },
-            NodeRec { name: "a1".into(), path: "a1".into(), size: 4, dir: false, parent: 1, children: vec![] },
-            NodeRec { name: "a2".into(), path: "a2".into(), size: 6, dir: false, parent: 1, children: vec![] },
-        ];
-        let mut budget = 100;
-        let t = build_tree(&v, 0, &mut budget, 0);
+        let (t, omitted) = build_tree(&sample(), 100);
+        assert_eq!(omitted, 0);
         assert_eq!(t.children.len(), 3);
         assert_eq!(t.children[0].name, "a");
         assert_eq!(t.children[1].name, "b");
-        let mut b2 = 2;
-        let small = build_tree(&v, 0, &mut b2, 0);
-        // budget counts nodes other than the root: one child, then one child of that child
-        assert_eq!(small.children.len(), 1);
-        assert_eq!(small.children[0].children.len(), 1);
+        assert_eq!(t.children[0].children.len(), 2);
+    }
+
+    /// AUD-010: a small budget must not drop siblings of the biggest folder; every level is complete first.
+    #[test]
+    fn small_budget_keeps_all_siblings_and_sizes_add_up() {
+        let (t, omitted) = build_tree(&sample(), 3);
+        assert_eq!(t.children.len(), 3, "all root children are shown before anything is expanded deeper");
+        assert_eq!(t.children.iter().map(|c| c.size).sum::<u64>(), t.size);
+        let a = &t.children[0];
+        assert!(a.collapsed && a.children.is_empty() && a.size == 10, "the folder the budget did not reach keeps its size");
+        assert_eq!(omitted, 2);
+    }
+
+    #[test]
+    fn overflow_is_folded_into_a_more_items_node() {
+        let v: Vec<NodeRec> = vec![
+            rec("r", 30, true, usize::MAX, vec![1, 2, 3, 4]),
+            rec("x1", 10, false, 0, vec![]),
+            rec("x2", 9, false, 0, vec![]),
+            rec("x3", 6, false, 0, vec![]),
+            rec("x4", 5, false, 0, vec![]),
+        ];
+        let (t2, omitted2) = build_tree(&v, 3);
+        assert_eq!(t2.children.len(), 3);
+        assert_eq!(t2.children[0].name, "x1");
+        assert_eq!(t2.children[1].name, "x2");
+        let other = &t2.children[2];
+        assert!(other.other && other.size == 11 && other.name == "2 more items");
+        assert_eq!(t2.children.iter().map(|c| c.size).sum::<u64>(), 30);
+        assert_eq!(omitted2, 2);
     }
 
     #[test]

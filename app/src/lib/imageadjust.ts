@@ -1,4 +1,15 @@
 // Shared filter builder for Image Adjust (used by the tool and its live preview).
+
+/** A colour option value: "#rrggbb" or "#rrggbbaa" (the "#" is optional). Anything else could be read by ffmpeg as more
+ *  filter options (":", ",", ";", "[" and "=" are all syntax), so it is rejected rather than escaped. */
+export const COLOR_RE = /^#?[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/;
+
+/** Colour as ffmpeg takes it ("0xRRGGBB[AA]"); empty means white. Throws on anything but a hex colour. */
+export function hexColor(c: unknown): string {
+  const v = c === undefined || c === null || c === "" ? "#ffffff" : c;
+  if (typeof v !== "string" || !COLOR_RE.test(v)) throw new Error(`"${String(v).slice(0, 40)}" is not a valid colour (use #rrggbb)`);
+  return `0x${v.replace("#", "")}`;
+}
 export function adjustFilters(o: Record<string, any>, W: number, H: number): string[] {
   const vf: string[] = [];
   if (o.look === "gray") vf.push("hue=s=0");
@@ -9,7 +20,7 @@ export function adjustFilters(o: Record<string, any>, W: number, H: number): str
   if (o.sharpen !== "off") vf.push(o.sharpen === "strong" ? "unsharp=5:5:1.6" : "unsharp=5:5:0.8");
   if (Number(o.blur) > 0) vf.push(`gblur=sigma=${(Number(o.blur) * Math.max(W, H)) / 1500}`);
   const b = Number(o.border);
-  if (b > 0) vf.push("format=rgba", `pad=iw+${2 * b}:ih+${2 * b}:${b}:${b}:color=${String(o.borderColor || "#ffffff").replace("#", "0x")}`);
+  if (b > 0) vf.push("format=rgba", `pad=iw+${2 * b}:ih+${2 * b}:${b}:${b}:color=${hexColor(o.borderColor)}`);
   const rPct = Number(o.radius);
   if (rPct > 0) {
     const R = `(min(W,H)*${(rPct / 100).toFixed(3)}/2)`;

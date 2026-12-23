@@ -5,6 +5,7 @@ import { baseName, cancelProcess, fileSize, makeOutputDir, newProcId, procWrite,
 import { settings, toast } from "./state.svelte";
 import { chooseEncoder, cpuEncoder } from "./encoder.svelte";
 import { qualityCodecArgs } from "./videoencode";
+import { remuxSucceeded } from "./recordflow";
 
 export interface ScreenArea { x: number; y: number; w: number; h: number } // physical pixels on the virtual desktop; w=0 → all screens
 
@@ -34,11 +35,13 @@ async function finish(tmp: string, outName: string, remuxTo: string) {
   const out = await uniquePath(dir, outName);
   // the recording is written as MKV (survives a hard stop); make the final file
   const r = await runCapture("ffmpeg", ["-hide_banner", "-v", "error", "-y", "-i", tmp, "-c", "copy", ...(remuxTo === "mp4" ? ["-movflags", "+faststart"] : []), out]);
-  await removeFile(tmp);
+  const ok = remuxSucceeded(r.code, await fileSize(out));
+  // the raw file is the only copy until the final file is verified; on failure it stays, and the user is told where
+  if (ok) await removeFile(tmp);
   rec.status = "idle";
   rec.kind = "";
-  if (r.code !== 0 || !(await fileSize(out))) {
-    rec.error = "The recording could not be saved.";
+  if (!ok) {
+    rec.error = `The recording could not be saved. The unprocessed recording is kept at ${tmp}`;
     toast(rec.error);
     return;
   }

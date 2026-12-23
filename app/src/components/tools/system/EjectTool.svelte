@@ -46,6 +46,12 @@
     }
   }
   async function ejectAll() {
+    const ok = await ask(`Safely eject all ${drives.length} drives (${drives.map((d) => d.letter + ":").join(", ")})?\n\nSave and close anything that is open on them first.`, {
+      title: "Eject all drives",
+      kind: "warning",
+    });
+    if (!ok) return;
+    error = "";
     for (const d of [...drives]) {
       try {
         await ejectDrive(d.letter);

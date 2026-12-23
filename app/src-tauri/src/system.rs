@@ -122,6 +122,65 @@ pub(crate) fn run_elevated(_: &str, _: &str) -> Result<u32, String> {
     Err("only on Windows".into())
 }
 
+/// A payload file handed to an elevated helper (`reg import`, `copy`), safe against being swapped while the UAC
+/// prompt is open: the name is random (128 bits, created with `create_new`), and once written the file is
+/// re-opened with a sharing mode that refuses every other writer and deleter and its content is compared with
+/// what was meant to be written, so what the elevated process reads is exactly `bytes`. The lock is held until
+/// the value is dropped, which also deletes the file.
+pub(crate) struct StagedFile {
+    path: PathBuf,
+    lock: Option<std::fs::File>,
+}
+
+impl StagedFile {
+    pub(crate) fn new(prefix: &str, ext: &str, bytes: &[u8]) -> Result<StagedFile, String> {
+        use std::io::{Read, Write};
+        let mut rnd = [0u8; 16];
+        getrandom::fill(&mut rnd).map_err(|e| format!("no random source: {e}"))?;
+        let hex: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
+        let path = std::env::temp_dir().join(format!("kit-{prefix}-{hex}.{ext}"));
+        // `create_new` fails if the name exists, and then nothing is ours to remove.
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| e.to_string())?;
+        let mut staged = StagedFile { path, lock: None };
+        // Any failure below drops `staged`, which removes the file again.
+        f.write_all(bytes).map_err(|e| e.to_string())?;
+        f.flush().map_err(|e| e.to_string())?;
+        drop(f);
+        let mut opts = std::fs::OpenOptions::new();
+        opts.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // FILE_SHARE_READ only: nobody else can open it for writing or deleting while we hold the handle.
+            opts.share_mode(windows::Win32::Storage::FileSystem::FILE_SHARE_READ.0);
+        }
+        let mut lock = opts.open(&staged.path).map_err(|e| e.to_string())?;
+        let mut back = Vec::with_capacity(bytes.len());
+        lock.read_to_end(&mut back).map_err(|e| e.to_string())?;
+        if back != bytes {
+            return Err("the temporary file was changed by another program".into());
+        }
+        staged.lock = Some(lock);
+        Ok(staged)
+    }
+
+    pub(crate) fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        drop(self.lock.take());
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Run blocking work (registry, shell, disk) off the UI thread; Tauri runs plain `fn` commands on the main thread.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| e.to_string())
+}
+
 /// Start a second, elevated Kit window and close this one (the "Restart as administrator" button).
 #[tauri::command]
 pub fn restart_as_admin(app: tauri::AppHandle) -> Result<(), String> {
@@ -580,7 +639,11 @@ pub fn presentation_status() -> PresentationStatus {
 }
 
 #[tauri::command]
-pub fn presentation_set(on: bool) -> Result<PresentationStatus, String> {
+pub async fn presentation_set(on: bool) -> Result<PresentationStatus, String> {
+    blocking(move || presentation_set_sync(on)).await?
+}
+
+fn presentation_set_sync(on: bool) -> Result<PresentationStatus, String> {
     if on {
         if PRESENTATION.load(Ordering::SeqCst) || read_json(PRES_FILE).is_some() {
             return Ok(presentation_state());
@@ -994,8 +1057,8 @@ fn tweaks_info() -> Vec<TweakInfo> {
 }
 
 #[tauri::command]
-pub fn tweaks_list() -> Vec<TweakInfo> {
-    tweaks_info()
+pub async fn tweaks_list() -> Result<Vec<TweakInfo>, String> {
+    blocking(tweaks_info).await
 }
 
 fn notify_shell() {
@@ -1007,7 +1070,11 @@ fn notify_shell() {
 }
 
 #[tauri::command]
-pub fn tweaks_set(id: String, on: bool) -> Result<Vec<TweakInfo>, String> {
+pub async fn tweaks_set(id: String, on: bool) -> Result<Vec<TweakInfo>, String> {
+    blocking(move || tweaks_set_sync(id, on)).await?
+}
+
+fn tweaks_set_sync(id: String, on: bool) -> Result<Vec<TweakInfo>, String> {
     let Some(t) = TWEAKS.iter().find(|t| t.id == id) else { return Err("Unknown tweak".into()) };
     let mut backup = read_json(TWEAKS_BACKUP).unwrap_or_else(|| serde_json::json!({}));
     if backup.get(&id).is_none() {
@@ -1037,7 +1104,11 @@ pub fn tweaks_set(id: String, on: bool) -> Result<Vec<TweakInfo>, String> {
 }
 
 #[tauri::command]
-pub fn tweaks_undo(id: String) -> Result<Vec<TweakInfo>, String> {
+pub async fn tweaks_undo(id: String) -> Result<Vec<TweakInfo>, String> {
+    blocking(move || tweaks_undo_sync(id)).await?
+}
+
+fn tweaks_undo_sync(id: String) -> Result<Vec<TweakInfo>, String> {
     let Some(t) = TWEAKS.iter().find(|t| t.id == id) else { return Err("Unknown tweak".into()) };
     let mut backup = read_json(TWEAKS_BACKUP).unwrap_or_else(|| serde_json::json!({}));
     let Some(orig) = backup.get(&id).cloned() else { return Ok(tweaks_info()) };
@@ -1066,7 +1137,11 @@ pub fn tweaks_undo(id: String) -> Result<Vec<TweakInfo>, String> {
 }
 
 #[tauri::command]
-pub fn explorer_restart() -> Result<(), String> {
+pub async fn explorer_restart() -> Result<(), String> {
+    blocking(explorer_restart_sync).await?
+}
+
+fn explorer_restart_sync() -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -1084,8 +1159,8 @@ pub fn explorer_restart() -> Result<(), String> {
 
 /// Hide/show desktop icons quickly (used by tests); not exposed as a UI feature.
 #[tauri::command]
-pub fn desktop_icons_show(show: bool) {
-    show_desktop_icons(show);
+pub async fn desktop_icons_show(show: bool) -> Result<(), String> {
+    blocking(move || show_desktop_icons(show)).await
 }
 
 // ------------------------------------------------------------------ Mouse Settings
@@ -1125,7 +1200,11 @@ pub fn mouse_get() -> MouseInfo {
 }
 
 #[tauri::command]
-pub fn mouse_set(speed: Option<u32>, accel: Option<bool>, scroll_lines: Option<u32>, swap: Option<bool>) -> Result<MouseInfo, String> {
+pub async fn mouse_set(speed: Option<u32>, accel: Option<bool>, scroll_lines: Option<u32>, swap: Option<bool>) -> Result<MouseInfo, String> {
+    blocking(move || mouse_set_sync(speed, accel, scroll_lines, swap)).await?
+}
+
+fn mouse_set_sync(speed: Option<u32>, accel: Option<bool>, scroll_lines: Option<u32>, swap: Option<bool>) -> Result<MouseInfo, String> {
     #[cfg(windows)]
     {
         use windows::Win32::UI::WindowsAndMessaging::*;
@@ -1573,15 +1652,18 @@ fn list_external_drives() -> Vec<ExtDrive> {
 }
 
 #[tauri::command]
-pub fn eject_list() -> Vec<ExtDrive> {
-    #[cfg(windows)]
-    {
-        list_external_drives()
-    }
-    #[cfg(not(windows))]
-    {
-        vec![]
-    }
+pub async fn eject_list() -> Result<Vec<ExtDrive>, String> {
+    blocking(|| {
+        #[cfg(windows)]
+        {
+            list_external_drives()
+        }
+        #[cfg(not(windows))]
+        {
+            vec![]
+        }
+    })
+    .await
 }
 
 #[cfg(windows)]
@@ -1647,44 +1729,67 @@ fn disk_instance_ids() -> Vec<(u32, String)> {
     out
 }
 
-/// Best-effort: flush the volume's cache, lock it and dismount it so the eject below is clean.
-/// Opening a volume handle can be denied without administrator rights; in that case Windows' PnP
-/// eject request still gets a chance to flush.
-#[cfg(windows)]
-fn flush_and_dismount_volume(letter: char) {
-    use windows::core::PCWSTR;
-    use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE};
-    use windows::Win32::Storage::FileSystem::{CreateFileW, FlushFileBuffers, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
-    use windows::Win32::System::IO::DeviceIoControl;
-    const FSCTL_LOCK_VOLUME: u32 = 0x0009_0018;
-    const FSCTL_DISMOUNT_VOLUME: u32 = 0x0009_0020;
-    let wp = wide(&format!("\\\\.\\{letter}:"));
-    let Ok(h) = (unsafe {
-        CreateFileW(PCWSTR(wp.as_ptr()), (GENERIC_READ | GENERIC_WRITE).0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None)
-    }) else {
-        return;
+/// The drive letter `input` ("e", "E:") names, if it is one of the `ejectable` drives (the removable/external,
+/// non-system volumes `eject_list` shows). Anything else is refused before the volume is touched.
+fn ejectable_letter(input: &str, ejectable: &[char]) -> Result<char, String> {
+    let mut chars = input.trim().trim_end_matches(':').chars();
+    let l = match (chars.next(), chars.next()) {
+        (Some(c), None) if c.is_ascii_alphabetic() => c.to_ascii_uppercase(),
+        _ => return Err("That is not a drive letter.".into()),
     };
-    unsafe {
-        let _ = FlushFileBuffers(h);
-        let _ = DeviceIoControl(h, FSCTL_LOCK_VOLUME, None, 0, None, 0, None, None);
-        let _ = DeviceIoControl(h, FSCTL_DISMOUNT_VOLUME, None, 0, None, 0, None, None);
-        let _ = CloseHandle(h);
+    if !ejectable.contains(&l) {
+        return Err(format!("Drive {l}: is not a removable or external drive, so Kit will not eject it."));
     }
+    Ok(l)
+}
+
+/// Flush the volume's cache, then lock it and dismount it so the eject below is clean. The lock fails while any
+/// program has a file open on the drive; then nothing is dismounted (a forced dismount would pull the drive out
+/// from under that program) and the caller reports "in use". Opening the volume can be denied without
+/// administrator rights; in that case Windows' own eject request is the only (and still vetoing) path.
+#[cfg(windows)]
+fn flush_and_dismount_volume(letter: char) -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GENERIC_READ, GENERIC_WRITE};
+    use windows::Win32::Storage::FileSystem::{CreateFileW, FlushFileBuffers, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+    use windows::Win32::System::Ioctl::{FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME};
+    use windows::Win32::System::IO::DeviceIoControl;
+    let wp = wide(&format!("\\\\.\\{letter}:"));
+    let h = match unsafe {
+        CreateFileW(PCWSTR(wp.as_ptr()), (GENERIC_READ | GENERIC_WRITE).0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, None)
+    } {
+        Ok(h) => h,
+        Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => return Ok(()),
+        Err(e) => return Err(format!("Could not open drive {letter}: ({})", e.message())),
+    };
+    let r = unsafe {
+        let r = (|| {
+            FlushFileBuffers(h).map_err(|e| format!("Could not write the cached data to drive {letter}: ({})", e.message()))?;
+            DeviceIoControl(h, FSCTL_LOCK_VOLUME, None, 0, None, 0, None, None)
+                .map_err(|_| format!("Drive {letter}: is in use. Close every program and window that is using it (including Explorer windows and running copies), then try again."))?;
+            DeviceIoControl(h, FSCTL_DISMOUNT_VOLUME, None, 0, None, 0, None, None)
+                .map_err(|e| format!("Windows could not dismount drive {letter}: ({})", e.message()))
+        })();
+        let _ = CloseHandle(h);
+        r
+    };
+    r
 }
 
 #[tauri::command]
-pub fn eject_drive(letter: String) -> Result<(), String> {
+pub async fn eject_drive(letter: String) -> Result<(), String> {
+    blocking(move || eject_drive_sync(&letter)).await?
+}
+
+fn eject_drive_sync(letter: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
         use windows::core::PCWSTR;
         use windows::Win32::Devices::DeviceAndDriverInstallation::*;
-        let l = letter.trim_end_matches(':').chars().next().ok_or("Missing drive letter")?.to_ascii_uppercase();
-        let sys_drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into()).chars().next().unwrap_or('C');
-        if l == sys_drive {
-            return Err("The Windows drive cannot be ejected.".into());
-        }
+        let allowed: Vec<char> = list_external_drives().iter().filter_map(|d| d.letter.chars().next()).collect();
+        let l = ejectable_letter(letter, &allowed)?;
         let disk = volume_first_disk(&l.to_string()).ok_or("Could not find that drive")?;
-        flush_and_dismount_volume(l);
+        flush_and_dismount_volume(l)?;
         let ids = disk_instance_ids();
         let Some((_, instance)) = ids.iter().find(|(d, _)| *d == disk) else {
             return Err("Could not find the drive's device".into());
@@ -1696,6 +1801,9 @@ pub fn eject_drive(letter: String) -> Result<(), String> {
                 return Err("Could not locate the drive's device".into());
             }
             let r = CM_Request_Device_EjectW(devinst, None, None, 0);
+            if r == CR_REMOVE_VETOED {
+                return Err(format!("Windows refused to eject drive {l}: because a program is still using it."));
+            }
             if r != CR_SUCCESS {
                 return Err(format!("Windows did not allow ejecting drive {}: (code {})", l, r.0));
             }
@@ -1784,6 +1892,48 @@ pub async fn installed_apps() -> Result<Vec<InstalledApp>, String> {
     }
 }
 
+/// True when `key` is a subkey of one of the Uninstall roots of `hive` (so the caller cannot make Kit run an
+/// arbitrary registry value).
+#[cfg(windows)]
+fn uninstall_key_ok(hive: &str, key: &str) -> bool {
+    if key.contains("..") || key.contains('\0') {
+        return false;
+    }
+    uninstall_roots().iter().any(|(h, _, path)| {
+        *h == hive && key.len() > path.len() + 1 && key[..path.len()].eq_ignore_ascii_case(path) && key.as_bytes()[path.len()] == b'\\'
+    })
+}
+
+/// Run an UninstallString exactly as Windows would (`cmd /C ""C:\Program Files\App\unins000.exe" /SILENT"`).
+/// The command line is handed to cmd verbatim with `raw_arg`: std's normal quoting would turn every inner `"`
+/// into `\"`, which cmd does not understand. A failure that shows up right away (wrong path, command not found)
+/// is reported instead of claiming success.
+#[cfg(windows)]
+fn launch_uninstaller(cmd: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+    if cmd.is_empty() || cmd.contains(['\0', '\r', '\n']) {
+        return Err("The registered uninstall command is empty or malformed".into());
+    }
+    let mut child = std::process::Command::new("cmd")
+        .raw_arg(format!("/C \"{cmd}\""))
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .spawn()
+        .map_err(|e| format!("Could not start the uninstaller: {e}"))?;
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => {
+                return Err(format!("The uninstaller did not start (exit code {}). The registered command may be wrong: {cmd}", status.code().unwrap_or(-1)));
+            }
+            Ok(None) if Instant::now() >= deadline => return Ok(()),
+            Ok(None) => std::thread::sleep(Duration::from_millis(40)),
+            Err(e) => return Err(format!("Could not check the uninstaller: {e}")),
+        }
+    }
+}
+
 /// Start the uninstaller registered for an app (the command comes from the registry, not the caller).
 #[tauri::command]
 pub async fn uninstall_launch(hive: String, key: String) -> Result<(), String> {
@@ -1795,15 +1945,12 @@ pub async fn uninstall_launch(hive: String, key: String) -> Result<(), String> {
             "HKCU" => HKEY_CURRENT_USER,
             _ => return Err("Unknown registry root".into()),
         };
+        if !uninstall_key_ok(&hive, &key) {
+            return Err("That is not an app registered for uninstalling".into());
+        }
         let cmd = reg::get_string(root, &key, Some("UninstallString")).ok_or("That app has no uninstaller registered")?;
         let cmd = cmd.trim().to_string();
-        // cmd /C ""C:\Program Files\App\uninstall.exe" /args" handles quoted paths correctly.
-        std::process::Command::new("cmd")
-            .arg("/C")
-            .arg(format!("\"{cmd}\""))
-            .spawn()
-            .map_err(|e| format!("Could not start the uninstaller: {e}"))?;
-        Ok(())
+        blocking(move || launch_uninstaller(&cmd)).await?
     }
     #[cfg(not(windows))]
     {
@@ -2087,7 +2234,11 @@ pub async fn startup_list() -> Vec<StartupItem> {
 }
 
 #[tauri::command]
-pub fn startup_set(id: String, on: bool) -> Result<(), String> {
+pub async fn startup_set(id: String, on: bool) -> Result<(), String> {
+    blocking(move || startup_set_sync(id, on)).await?
+}
+
+fn startup_set_sync(id: String, on: bool) -> Result<(), String> {
     if let Some(rest) = id.strip_prefix("reg|") {
         let parts: Vec<&str> = rest.splitn(3, '|').collect();
         if parts.len() != 3 {
@@ -2158,6 +2309,71 @@ pub fn startup_set(id: String, on: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// AUD-008: the payload for an elevated helper has a random name, is locked against other writers and
+    /// deleters while held, and is removed when dropped.
+    #[test]
+    fn staged_file_is_random_locked_and_cleaned_up() {
+        let a = StagedFile::new("test", "bin", b"payload-a").unwrap();
+        let b = StagedFile::new("test", "bin", b"payload-b").unwrap();
+        assert_ne!(a.path(), b.path());
+        assert_eq!(std::fs::read(a.path()).unwrap(), b"payload-a");
+        #[cfg(windows)]
+        {
+            assert!(std::fs::OpenOptions::new().write(true).open(a.path()).is_err(), "another process could swap the file");
+            assert!(std::fs::remove_file(a.path()).is_err(), "another process could delete the file");
+            assert!(std::fs::rename(a.path(), a.path().with_extension("moved")).is_err(), "another process could rename the file");
+        }
+        assert_eq!(std::fs::read(a.path()).unwrap(), b"payload-a");
+        let (pa, pb) = (a.path().to_path_buf(), b.path().to_path_buf());
+        drop(a);
+        drop(b);
+        assert!(!pa.exists() && !pb.exists());
+    }
+
+    /// AUD-007: only letters of the eject list are accepted.
+    #[test]
+    fn eject_accepts_only_listed_drives() {
+        let listed = ['E', 'G'];
+        assert_eq!(ejectable_letter("e", &listed), Ok('E'));
+        assert_eq!(ejectable_letter(" G: ", &listed), Ok('G'));
+        assert!(ejectable_letter("D", &listed).is_err(), "a fixed drive that is not external");
+        assert!(ejectable_letter("C:", &listed).is_err());
+        assert!(ejectable_letter("", &listed).is_err());
+        assert!(ejectable_letter("EG", &listed).is_err());
+        assert!(ejectable_letter("1", &listed).is_err());
+        assert!(ejectable_letter("E:\\x", &listed).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn uninstall_keys_must_sit_below_an_uninstall_root() {
+        let root = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+        assert!(uninstall_key_ok("HKLM", &format!(r"{root}\{{ABC}}")));
+        assert!(uninstall_key_ok("HKCU", &format!(r"{root}\App")));
+        assert!(!uninstall_key_ok("HKCU", root));
+        assert!(!uninstall_key_ok("HKCU", &format!(r"{root}\..\..\Run")));
+        assert!(!uninstall_key_ok("HKCU", r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run"));
+        assert!(!uninstall_key_ok("HKCR", &format!(r"{root}\App")));
+    }
+
+    /// AUD-006: a quoted UninstallString whose path has spaces really runs, and an unrunnable one is an error.
+    #[cfg(windows)]
+    #[test]
+    fn quoted_uninstall_string_runs() {
+        let dir = std::env::temp_dir().join(format!("kit uninstall test {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bat = dir.join("unins 000.bat");
+        std::fs::write(&bat, "@echo off\r\necho %1> \"%~dp0ran.txt\"\r\n").unwrap();
+        launch_uninstaller(&format!("\"{}\" /SILENT", bat.display())).unwrap();
+        let ran = std::fs::read_to_string(dir.join("ran.txt")).expect("the uninstaller did not run");
+        assert_eq!(ran.trim(), "/SILENT");
+        let missing = dir.join("nope dir").join("x.exe");
+        assert!(launch_uninstaller(&format!("\"{}\" /S", missing.display())).is_err(), "a missing uninstaller must not report success");
+        assert!(launch_uninstaller("").is_err());
+        assert!(launch_uninstaller("calc\r\ncalc").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn parse_reg_ids() {

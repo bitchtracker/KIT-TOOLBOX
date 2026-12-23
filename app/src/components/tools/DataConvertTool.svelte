@@ -28,7 +28,7 @@
   let xmlDeclaration = $state(true);
 
   const opts = $derived<ConvOptions>({ indent, sortKeys, xmlAttributes, rootName, xmlDeclaration });
-  const result = $derived<ConvResult>(dc ? dc.convertData(input, from, to, opts) : { out: "", error: loadError, detected: null });
+  const result = $derived<ConvResult>(dc ? dc.convertData(input, from, to, opts) : { out: "", error: loadError, detected: null, warnings: [] });
   const usesXml = $derived(to === "xml" || result.detected === "xml");
 
   async function load() {
@@ -91,6 +91,7 @@
     {/if}
   </div>
   {#if result.error}<p class="err" id="dc-error">✗ {result.error}</p>{/if}
+  {#each result.warnings as w}<p class="warn" id="dc-warning">⚠ {w}</p>{/each}
   <div class="panes">
     <section class="col">
       <small>Input{result.detected ? ` · ${FORMAT_LABEL[result.detected]}` : ""}</small>

@@ -9,6 +9,7 @@
 // Pure logic, runnable under node.
 import type { Category, Opt, ToolDef } from "../types.ts";
 import { MCP_TOOL_HINT, type Headless } from "./headless.ts";
+import { COLOR_RE } from "../imageadjust.ts";
 import type { McpSettings } from "./settings.ts";
 
 export const EXPOSED_CATEGORIES: Category[] = ["Video", "Audio", "Images", "PDF", "Documents", "Files", "AI Tools", "Converters", "Developer"];
@@ -172,6 +173,8 @@ export class UserError extends Error {}
 type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 
+const TIME_RE = /^\d{1,7}([.,]\d{1,6})?(:\d{1,7}([.,]\d{1,6})?){0,2}$/;
+
 /** Check `options` against the tool's schema and fill in the defaults. Throws UserError with a message the agent can act on. */
 export function resolveOptions(t: ToolDef, raw: unknown): Record<string, unknown> {
   if (raw !== undefined && !isObj(raw)) throw new UserError("\"options\" must be an object.");
@@ -205,6 +208,13 @@ export function resolveOptions(t: ToolDef, raw: unknown): Record<string, unknown
         if (typeof v !== "number" || !Number.isFinite(v)) throw new UserError(`Option "${o.key}" must be a number.`);
         if ((o.min !== undefined && v < o.min) || (o.max !== undefined && v > o.max)) throw new UserError(`Option "${o.key}" must be between ${o.min ?? "-∞"} and ${o.max ?? "∞"}.`);
         break;
+      case "color":
+        // Colours and times are pasted into ffmpeg filter graphs: only their plain forms may pass.
+        if (typeof v !== "string" || !COLOR_RE.test(v)) throw new UserError(`Option "${o.key}" must be a hex colour like #ff8800 (or #ff880080 with alpha).`);
+        break;
+      case "time":
+        if (typeof v !== "string" || (v.trim() !== "" && !TIME_RE.test(v.trim()))) throw new UserError(`Option "${o.key}" must be a time like 90, 1:30 or 1:02:30.5 (or empty).`);
+        break;
       default:
         if (typeof v !== "string" || v.length > 10_000) throw new UserError(`Option "${o.key}" must be text (at most 10000 characters).`);
     }
@@ -225,6 +235,16 @@ export function redact(t: ToolDef | undefined, args: unknown): unknown {
     if (typeof v === "string" && (secret.has(key) || /pass(word)?|token|secret|api[-_]?key|authorization/i.test(key))) return "•••";
     if (typeof v === "string" && v.length > 300) return `${v.slice(0, 300)}… (${v.length} characters)`;
     return v;
+  };
+  return walk(args);
+}
+
+/** Inputs of text tools as they go into the log: their text may be a secret (a token, a password to hash), so only its length is kept. */
+export function redactText(args: unknown): unknown {
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(walk);
+    if (isObj(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    return typeof v === "string" ? `(${v.length} characters)` : v;
   };
   return walk(args);
 }

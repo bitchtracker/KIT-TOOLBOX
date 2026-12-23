@@ -27,16 +27,18 @@ pub struct Spec {
     pub programs: &'static [&'static str],
     /// the file that proves a folder holds a complete copy
     pub primary: &'static str,
+    /// download URLs must start with one of these (the engine's own project; CDN redirects are checked separately)
+    pub url_prefixes: &'static [&'static str],
     /// program + args that print the version, and the word the version follows (or "" = the whole first line)
     version_cmd: (&'static str, &'static [&'static str]),
 }
 
 pub const SPECS: &[Spec] = &[
-    Spec { id: "ffmpeg", name: "FFmpeg", programs: &["ffmpeg", "ffprobe"], primary: "ffmpeg.exe", version_cmd: ("ffmpeg.exe", &["-hide_banner", "-version"]) },
-    Spec { id: "yt-dlp", name: "yt-dlp", programs: &["yt-dlp"], primary: "yt-dlp.exe", version_cmd: ("yt-dlp.exe", &["--version"]) },
-    Spec { id: "qpdf", name: "qpdf", programs: &["qpdf"], primary: "qpdf.exe", version_cmd: ("qpdf.exe", &["--version"]) },
-    Spec { id: "7zip", name: "7-Zip", programs: &["7z"], primary: "7z.exe", version_cmd: ("7z.exe", &["i"]) },
-    Spec { id: "exiftool", name: "ExifTool", programs: &["exiftool"], primary: "exiftool.exe", version_cmd: ("exiftool.exe", &["-ver"]) },
+    Spec { id: "ffmpeg", name: "FFmpeg", programs: &["ffmpeg", "ffprobe"], primary: "ffmpeg.exe", url_prefixes: &["https://github.com/BtbN/FFmpeg-Builds/releases/download/"], version_cmd: ("ffmpeg.exe", &["-hide_banner", "-version"]) },
+    Spec { id: "yt-dlp", name: "yt-dlp", programs: &["yt-dlp"], primary: "yt-dlp.exe", url_prefixes: &["https://github.com/yt-dlp/yt-dlp/releases/download/"], version_cmd: ("yt-dlp.exe", &["--version"]) },
+    Spec { id: "qpdf", name: "qpdf", programs: &["qpdf"], primary: "qpdf.exe", url_prefixes: &["https://github.com/qpdf/qpdf/releases/download/"], version_cmd: ("qpdf.exe", &["--version"]) },
+    Spec { id: "7zip", name: "7-Zip", programs: &["7z"], primary: "7z.exe", url_prefixes: &["https://github.com/ip7z/7zip/releases/download/"], version_cmd: ("7z.exe", &["i"]) },
+    Spec { id: "exiftool", name: "ExifTool", programs: &["exiftool"], primary: "exiftool.exe", url_prefixes: &["https://sourceforge.net/projects/exiftool/files/", "https://exiftool.org/"], version_cmd: ("exiftool.exe", &["-ver"]) },
 ];
 
 pub fn spec(id: &str) -> Option<&'static Spec> {
@@ -289,6 +291,30 @@ pub fn update_url_ok(url: &str) -> bool {
     scheme == "https" && port.is_none_or(|p| p == 443) && (UPDATE_HOSTS.contains(&host.as_str()) || host.ends_with(".dl.sourceforge.net"))
 }
 
+/// The address a response really came from, after redirects.
+#[cfg(windows)]
+fn final_url(resp: &windows::Web::Http::HttpResponseMessage) -> Option<String> {
+    resp.RequestMessage().ok()?.RequestUri().ok()?.AbsoluteUri().ok().map(|s| s.to_string())
+}
+
+/// What `engine_install` requires before it downloads anything: an allowed host, the engine's own project path, and a
+/// published checksum (or the user's explicit choice to go without).
+fn check_install_policy(sp: &Spec, url: &str, sha256: Option<&str>, allow_unverified: bool) -> Result<(), String> {
+    if !update_url_ok(url) {
+        return Err(format!("blocked: {url} is not an allowed download address."));
+    }
+    let local_test = cfg!(debug_assertions) && split(url).is_some_and(|(scheme, host, _)| scheme == "http" && (host == "127.0.0.1" || host == "localhost"));
+    if !local_test && !sp.url_prefixes.iter().any(|p| url.len() > p.len() && url.get(..p.len()).is_some_and(|h| h.eq_ignore_ascii_case(p))) {
+        return Err(format!("blocked: {url} is not a download address of {}.", sp.name));
+    }
+    match sha256 {
+        Some(s) if !is_hex_sha(s) => Err("verify: the published checksum is malformed.".into()),
+        Some(_) => Ok(()),
+        None if allow_unverified => Ok(()),
+        None => Err(format!("verify: no checksum is published for this {} download, so it was not installed.", sp.name)),
+    }
+}
+
 #[derive(Serialize)]
 pub struct HttpReply {
     status: u16,
@@ -313,6 +339,11 @@ pub async fn engine_http(state: State<'_, Arc<Engines>>, url: String, etag: Opti
         }
         let res = async {
             let resp = crate::ai::send(&cancel, crate::ai::Request { method: "GET", url: &url, headers, body: None, form: None, streaming: true }, Duration::from_secs(20), "the update server").await?;
+            if let Some(fin) = final_url(&resp) {
+                if !update_url_ok(&fin) {
+                    return Err(format!("blocked: the update server redirected to {fin}, which is not an update address."));
+                }
+            }
             let status = resp.StatusCode().map_err(|e| crate::ai::map_err(&e, "the update server"))?.0 as u16;
             let tag = resp.Headers().ok().and_then(|h| h.Lookup(&HSTRING::from("ETag")).ok()).map(|s| s.to_string()).filter(|s| !s.is_empty());
             let mut body = Vec::new();
@@ -347,8 +378,11 @@ pub struct InstallArgs {
     /// label of the new version (folder name), e.g. "2026.12.20" or "n9.2"
     version: String,
     url: String,
-    /// SHA-256 published by the source, if any
+    /// SHA-256 published by the source; without one the install is refused unless `allow_unverified` is set
     sha256: Option<String>,
+    /// the user was shown "no published checksum" and chose to install anyway (never set by automatic updates)
+    #[serde(default)]
+    allow_unverified: bool,
     /// "exe" (a single program), "zip" or "7z" (an archive; also installers 7-Zip can open)
     archive: String,
     /// the version the new copy must report (substring match); None = don't check
@@ -554,14 +588,7 @@ pub async fn engine_install(app: AppHandle, state: State<'_, Arc<Engines>>, args
         let id = args.id.clone();
         let sp = spec(&id).ok_or("Unknown engine.")?;
         let version = safe_version(&args.version).ok_or("Invalid version.")?;
-        if !update_url_ok(&args.url) {
-            return Err(format!("blocked: {} is not an allowed download address.", args.url));
-        }
-        if let Some(s) = &args.sha256 {
-            if !is_hex_sha(s) {
-                return Err("verify: the published checksum is malformed.".into());
-            }
-        }
+        check_install_policy(sp, &args.url, args.sha256.as_deref(), args.allow_unverified)?;
         if !matches!(args.archive.as_str(), "exe" | "zip" | "7z") {
             return Err("Invalid archive type.".into());
         }
@@ -580,6 +607,11 @@ pub async fn engine_install(app: AppHandle, state: State<'_, Arc<Engines>>, args
             let status = resp.StatusCode().map_err(|e| crate::ai::map_err(&e, "the download server"))?.0;
             if status != 200 {
                 return Err(format!("network: The download server answered HTTP {status}."));
+            }
+            if let Some(fin) = final_url(&resp) {
+                if !update_url_ok(&fin) {
+                    return Err(format!("blocked: the download was redirected to {fin}, which is not an allowed download address."));
+                }
             }
             let total = resp.Content().and_then(|c| c.Headers()).and_then(|h| h.ContentLength()).and_then(|r| r.Value()).unwrap_or(0);
             let mut out = std::fs::File::create(&file).map_err(|e| e.to_string())?;
@@ -637,10 +669,12 @@ pub async fn engine_install(app: AppHandle, state: State<'_, Arc<Engines>>, args
             emit(&app, &id, "testing", 0, 0, 0);
             let reported = smoke(&id, &staged, args.expect.as_deref(), &work.join("smoke")).await?;
             // 5. keep it, ready to be switched
+            // the marker goes in before the folder gets its final name, and the rename is one step on the same
+            // volume (the temp folder is inside the engines folder), so `dest` is either absent or complete
+            std::fs::write(staged.join(".tested"), reported.as_bytes()).map_err(|e| e.to_string())?;
             std::fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
             let _ = std::fs::remove_dir_all(&dest);
-            std::fs::rename(&staged, &dest).or_else(|_| copy_tree(&staged, &dest)).map_err(|e| e.to_string())?;
-            std::fs::write(dest.join(".tested"), reported.as_bytes()).map_err(|e| e.to_string())?;
+            std::fs::rename(&staged, &dest).map_err(|e| format!("disk: the new version could not be put in place ({e})."))?;
             emit(&app, &id, "ready", 0, 0, 0);
             Ok(reported)
         }
@@ -660,7 +694,7 @@ pub async fn engine_install(app: AppHandle, state: State<'_, Arc<Engines>>, args
 }
 
 /// Drop everything an interrupted or discarded install left behind (temp downloads), keep active/previous/pending.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn engine_cleanup() {
     let _ = std::fs::remove_dir_all(tmp_root());
 }
@@ -676,7 +710,7 @@ fn delete_version(id: &str, version: &str) {
 }
 
 /// Switch to a tested version. Refused ("busy: …") while a process of that engine is running.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn engine_activate(procs: State<'_, Arc<crate::Procs>>, id: String, version: String) -> Result<(), String> {
     let sp = spec(&id).ok_or("Unknown engine.")?;
     let version = safe_version(&version).ok_or("Invalid version.")?;
@@ -704,7 +738,7 @@ pub fn engine_activate(procs: State<'_, Arc<crate::Procs>>, id: String, version:
 
 /// Go back to the previous version (or to the bundled copy). The version being left stays as the new "previous"
 /// only if it was an update; Kit keeps at most one old version.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn engine_rollback(procs: State<'_, Arc<crate::Procs>>, id: String) -> Result<String, String> {
     let sp = spec(&id).ok_or("Unknown engine.")?;
     if let Some(p) = busy_with(&procs, &id) {
@@ -744,6 +778,38 @@ mod tests {
         assert!(!update_url_ok("file:///C:/x"));
         assert_eq!(update_url_ok("http://127.0.0.1:5999/x"), cfg!(debug_assertions));
         assert!(!update_url_ok("http://192.168.1.5/x"));
+    }
+
+    /// AUD-009: no checksum = refused (unless the user chose otherwise); the URL must be the engine's own project.
+    #[test]
+    fn install_policy_fails_closed() {
+        let yt = spec("yt-dlp").unwrap();
+        let good = "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe";
+        let sha = "a".repeat(64);
+        assert!(check_install_policy(yt, good, Some(&sha), false).is_ok());
+        assert!(check_install_policy(yt, good, None, false).unwrap_err().starts_with("verify:"), "no checksum: refused by default");
+        assert!(check_install_policy(yt, good, None, true).is_ok(), "explicit user choice");
+        assert!(check_install_policy(yt, good, Some("zz"), true).is_err(), "a malformed checksum is never accepted");
+        // allowed host, wrong project
+        assert!(check_install_policy(yt, "https://github.com/someone/x/releases/download/v1/yt-dlp.exe", Some(&sha), false).unwrap_err().starts_with("blocked:"));
+        assert!(check_install_policy(yt, "https://github.com/yt-dlp/yt-dlp-evil/releases/download/v1/a.exe", Some(&sha), false).is_err());
+        assert!(check_install_policy(yt, "https://github.com/yt-dlp/yt-dlp/releases/download", Some(&sha), false).is_err());
+        // another engine's project is not this engine's
+        assert!(check_install_policy(spec("qpdf").unwrap(), good, Some(&sha), false).is_err());
+        let ex = spec("exiftool").unwrap();
+        assert!(check_install_policy(ex, "https://sourceforge.net/projects/exiftool/files/exiftool-13.69_64.zip/download", Some(&sha), false).is_ok());
+        assert!(check_install_policy(ex, "https://sourceforge.net/projects/other/files/x.zip/download", Some(&sha), false).is_err());
+        assert!(check_install_policy(ex, "https://exiftool.org/exiftool-13.69_64.zip", None, false).is_err());
+    }
+
+    /// AUD-009: a redirect target is judged by the same host rules (CDN mirrors of SourceForge yes, others no).
+    #[test]
+    fn redirect_targets_use_the_host_policy() {
+        assert!(update_url_ok("https://release-assets.githubusercontent.com/github-production-release-asset/1/2"));
+        assert!(update_url_ok("https://netcologne.dl.sourceforge.net/project/exiftool/x.zip"));
+        assert!(!update_url_ok("https://evil.example/x.zip"));
+        assert!(!update_url_ok("http://netcologne.dl.sourceforge.net/x.zip"), "no downgrade to http");
+        assert!(!update_url_ok("https://dl.sourceforge.net.evil.com/x.zip"));
     }
 
     #[test]

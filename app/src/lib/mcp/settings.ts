@@ -23,6 +23,10 @@ export interface McpSettings {
   clients: Record<string, { always: boolean }>;
 }
 
+/** Names a client has when it never said who it is: they stand for many different programs, so "always" never applies to them. */
+export const ANONYMOUS_CLIENTS: ReadonlySet<string> = new Set(["Unknown client", "HTTP client"]);
+export const isTrustableClient = (name: string) => !ANONYMOUS_CLIENTS.has(name);
+
 export const DEFAULT_HTTP_PORT = 38651;
 
 export const mcpDefaults = (): McpSettings => ({
@@ -47,7 +51,7 @@ export function normalizeMcp(raw: unknown): McpSettings {
   const r = (raw && typeof raw === "object" ? raw : {}) as Partial<McpSettings> & { http?: Partial<McpSettings["http"]> };
   const clients: McpSettings["clients"] = {};
   if (r.clients && typeof r.clients === "object") {
-    for (const [k, v] of Object.entries(r.clients)) if (k.length < 200 && v && typeof v === "object") clients[k] = { always: (v as { always?: unknown }).always === true };
+    for (const [k, v] of Object.entries(r.clients)) if (k.length < 200 && isTrustableClient(k) && v && typeof v === "object") clients[k] = { always: (v as { always?: unknown }).always === true };
   }
   return {
     enabled: r.enabled === true,

@@ -9,7 +9,7 @@ import { outName } from "../jobs.svelte";
 import { probe, parseTime, fmtBytes, lastLines, filterPath, VIDEO_EXT, AUDIO_EXT, IMAGE_EXT } from "../media";
 import { aac, faststart } from "./video";
 import { encoderOption } from "../encoder.svelte";
-import { adjustFilters, adjustFormat } from "../imageadjust";
+import { adjustFilters, adjustFormat, hexColor } from "../imageadjust";
 import AdjustImagePreview from "../../components/AdjustImagePreview.svelte";
 import StabilizePreview from "../../components/StabilizePreview.svelte";
 import { qualityCodecArgs, runVideoEncode } from "../videoencode";
@@ -28,7 +28,6 @@ const FONTS: Record<string, string> = {
   arial: "arial.ttf", arialbd: "arialbd.ttf", segoe: "segoeui.ttf", segoebd: "segoeuib.ttf", impact: "impact.ttf", consolas: "consola.ttf", georgia: "georgia.ttf",
 };
 const fontPath = (k: string) => filterPath(`C:\\Windows\\Fonts\\${FONTS[k] ?? "arial.ttf"}`);
-const hexColor = (c: string) => String(c || "#ffffff").replace("#", "0x");
 const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
 
 /** Temporary folder inside the job's temp area (removed after the job). */

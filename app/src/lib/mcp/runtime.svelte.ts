@@ -18,6 +18,7 @@ export interface Prompt {
   tool: string;
   files: number;
   reason: "first" | "batch";
+  canAlways: boolean;
   resolve: (a: "once" | "always" | "deny") => void;
 }
 
@@ -89,7 +90,7 @@ const host: McpHost = {
   },
   confirm: (req) =>
     new Promise((resolve) => {
-      mcp.prompts.push({ id: promptSeq++, client: req.client, tool: req.tool, files: req.files, reason: req.reason, resolve });
+      mcp.prompts.push({ id: promptSeq++, client: req.client, tool: req.tool, files: req.files, reason: req.reason, canAlways: req.canAlways, resolve });
       void invoke("mcp_focus").catch(() => {});
     }),
   remember: (client) => {

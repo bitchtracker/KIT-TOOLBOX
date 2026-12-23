@@ -8,9 +8,9 @@
 // Tools only (no resources, prompts, sampling or elicitation). Progress (`notifications/progress` for a `progressToken`)
 // and cancellation (`notifications/cancelled`, or closing the HTTP stream) are supported.
 import type { InFile, ToolDef } from "../types.ts";
-import { UserError, exposable, fileOptionKeys, mcpTools, redact, resolveOptions, toolName, visible, SERVER_INSTRUCTIONS, type Entry, type NetOf } from "./catalog.ts";
+import { UserError, exposable, fileOptionKeys, mcpTools, redact, redactText, resolveOptions, toolName, visible, SERVER_INSTRUCTIONS, type Entry, type NetOf } from "./catalog.ts";
 import { HeadlessError, type Headless } from "./headless.ts";
-import type { McpSettings } from "./settings.ts";
+import { isTrustableClient, type McpSettings } from "./settings.ts";
 
 export const MODERN_VERSION = "2026-07-28";
 export const LEGACY_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -68,7 +68,8 @@ export interface McpHost {
   canonical(path: string): Promise<Canon>;
   listFiles(dir: string, limit: number): Promise<Canon[]>;
   startJob(tool: ToolDef, files: InFile[], opts: Record<string, unknown>, o: { outRoot?: string; client: string }): JobHandle;
-  confirm(req: { client: string; tool: string; title: string; files: number; reason: "first" | "batch" }): Promise<"once" | "always" | "deny">;
+  /** `canAlways`: the client can be told apart safely, so "always" may be offered and remembered (see `trustKey`). */
+  confirm(req: { client: string; tool: string; title: string; files: number; reason: "first" | "batch"; canAlways: boolean }): Promise<"once" | "always" | "deny">;
   remember(client: string): void;
   log(e: LogEntry): void;
   clients(list: ClientInfo[]): void;
@@ -87,7 +88,9 @@ export class McpServer {
   private conns = new Map<string, ClientInfo>();
   private inflight = new Map<string, AbortController>();
   private byConn = new Map<string, Set<string>>();
-  private httpClient = { name: "HTTP client", version: "" };
+  /** answers the user has not given yet: per connection and in total (an agent must not be able to bury the user in prompts) */
+  private waiting = new Map<string, number>();
+  private waitingTotal = 0;
   private running = 0;
 
   private host: McpHost;
@@ -104,7 +107,7 @@ export class McpServer {
   // ---------------------------------------------------------------- connections
 
   open(conn: string, transport: string) {
-    this.conns.set(conn, { conn, name: transport === "http" ? this.httpClient.name : "Unknown client", version: transport === "http" ? this.httpClient.version : "", transport, since: this.host.now(), calls: 0, era: "" });
+    this.conns.set(conn, { conn, name: transport === "http" ? "HTTP client" : "Unknown client", version: "", transport, since: this.host.now(), calls: 0, era: "" });
     this.publish();
   }
 
@@ -177,6 +180,7 @@ export class McpServer {
         if (pv !== MODERN_VERSION) return this.fail(conn, id, -32022, "Unsupported protocol version", { supported: [MODERN_VERSION], requested: pv });
         const ci = meta[`${META}clientInfo`];
         if (isObj(ci) && typeof ci.name === "string") this.setClient(conn, c, ci.name, typeof ci.version === "string" ? ci.version : "", "modern");
+        else (this.conns.get(conn) ?? c).era = "modern";
       }
       switch (method) {
         case "server/discover":
@@ -185,6 +189,9 @@ export class McpServer {
         case "tools/list":
           return this.reply(conn, id, { tools: mcpTools(this.entries(), this.host.settings()) }, modern);
         case "tools/call":
+          // a pipe connection is one client for its whole life, so it has to introduce itself first; HTTP requests are separate
+          // connections (legacy clients cannot be recognised there), so they are never trusted by name instead (see trustKey)
+          if (c.transport !== "http" && c.era === "") return this.fail(conn, id, -32002, "Not initialized: send \"initialize\" (or the 2026-07-28 client info) before calling tools.");
           return await this.call(conn, c, id, params, modern);
         default:
           return this.fail(conn, id, -32601, `Method not found: ${method}`);
@@ -201,10 +208,10 @@ export class McpServer {
   private setClient(conn: string, c: ClientInfo, name: string, version: string, era: "legacy" | "modern") {
     const real = this.conns.get(conn);
     const target = real ?? c;
-    target.name = name.slice(0, 80);
-    target.version = version.slice(0, 40);
+    // the name is only a label the client chose: no control characters or line breaks (it is shown in the prompt and log)
+    target.name = name.replace(/[\p{C}\p{Z}]+/gu, " ").trim().slice(0, 80) || (target.transport === "http" ? "HTTP client" : "Unknown client");
+    target.version = version.replace(/[\p{C}\p{Z}]+/gu, " ").trim().slice(0, 40);
     target.era = era;
-    if (target.transport === "http") this.httpClient = { name: target.name, version: target.version };
     if (real) this.publish();
   }
 
@@ -213,6 +220,7 @@ export class McpServer {
     const version = LEGACY_VERSIONS.includes(asked) ? asked : LEGACY_VERSIONS[0];
     const ci = params.clientInfo;
     if (isObj(ci) && typeof ci.name === "string") this.setClient(conn, c, ci.name, typeof ci.version === "string" ? ci.version : "", "legacy");
+    else (this.conns.get(conn) ?? c).era = "legacy"; // introduced without a name: stays "Unknown client", never trusted
     this.reply(conn, id, { protocolVersion: version, capabilities: { tools: { listChanged: false } }, serverInfo: this.serverInfo(), instructions: SERVER_INSTRUCTIONS }, false);
   }
 
@@ -242,7 +250,7 @@ export class McpServer {
       if (s.disabledTools.includes(entry.id)) throw new Refused(`${entry.name} is switched off for agents in Kit (Settings → MCP server).`);
       if (!s.allowOnline && entry.net.network !== "none") throw new Refused(`${entry.name} uses the internet, and online tools are off for agents. The user can allow them in Kit (Settings → MCP server → "Allow online tools").`);
       if (!isObj(args)) throw new UserError("\"arguments\" must be an object.");
-      const r = entry.kind === "headless" ? await this.runHeadless(entry, args, client, ac.signal) : await this.runFile(entry, args, client, token, conn, id, ac.signal, modern);
+      const r = entry.kind === "headless" ? await this.runHeadless(entry, args, live, ac.signal) : await this.runFile(entry, args, live, token, conn, id, ac.signal, modern);
       result = r.result;
       outcome = r.outcome;
       detail = r.detail;
@@ -262,32 +270,55 @@ export class McpServer {
       this.inflight.delete(key);
       this.byConn.get(conn)?.delete(key);
     }
-    this.host.log({ t: started, client, transport: live.transport, tool: name, args: redact(entry.tool, args), outcome, detail: detail.slice(0, 500), ms: this.host.now() - started });
+    this.host.log({ t: started, client, transport: live.transport, tool: name, args: entry.kind === "headless" ? redactText(args) : redact(entry.tool, args), outcome, detail: detail.slice(0, 500), ms: this.host.now() - started });
     this.publish();
     // a cancelled request gets no answer (the client asked to stop and the spec says nothing more is sent)
     if (ac.signal.aborted && outcome === "cancelled") return;
     this.reply(conn, id, result, modern);
   }
 
-  private async confirm(client: string, entry: Entry, files: number): Promise<void> {
-    const s = this.host.settings();
-    if (!s.confirm) return;
-    const always = s.clients[client]?.always === true;
-    const big = files > s.batchConfirm;
-    if (always && !big) return;
-    const a = await this.host.confirm({ client, tool: entry.name, title: entry.name, files, reason: big ? "batch" : "first" });
-    if (a === "deny") throw new Refused(`The user denied this in Kit: ${client} wants to run ${entry.name}${files ? ` on ${files} file${files === 1 ? "" : "s"}` : ""}.`, true);
-    if (a === "always") this.host.remember(client);
+  /** What "always allow" is stored under, or null when this client may not have it. The name is chosen by the client, so it is
+   *  only trusted where the connection itself identifies one client: a pipe connection that introduced itself with a real name.
+   *  (The pipe opens for the current Windows user only, so a process that can claim a name there could also edit Kit's settings.)
+   *  HTTP clients share one token and each request is its own connection, and anonymous clients are all called the same: no
+   *  name can stand for one of them, so they are asked every time. */
+  private trustKey(c: ClientInfo): string | null {
+    return c.transport === "stdio" && c.era !== "" && isTrustableClient(c.name) ? c.name : null;
   }
 
-  private async runHeadless(entry: Entry, args: Obj, client: string, signal: AbortSignal) {
+  private async confirm(c: ClientInfo, entry: Entry, files: number): Promise<void> {
+    const s = this.host.settings();
+    if (!s.confirm) return;
+    const client = c.name;
+    const key = this.trustKey(c);
+    const big = files > s.batchConfirm;
+    if (key !== null && s.clients[key]?.always === true && !big) return;
+    const mine = this.waiting.get(c.conn) ?? 0;
+    if (mine >= 3 || this.waitingTotal >= 10) throw new Refused("Too many requests are already waiting for the user's answer in Kit. Wait until they are answered.");
+    this.waiting.set(c.conn, mine + 1);
+    this.waitingTotal++;
+    let a: "once" | "always" | "deny";
+    try {
+      a = await this.host.confirm({ client, tool: entry.name, title: entry.name, files, reason: big ? "batch" : "first", canAlways: key !== null && !big });
+    } finally {
+      this.waitingTotal--;
+      const left = (this.waiting.get(c.conn) ?? 1) - 1;
+      if (left > 0) this.waiting.set(c.conn, left);
+      else this.waiting.delete(c.conn);
+    }
+    if (a === "deny") throw new Refused(`The user denied this in Kit: ${client} wants to run ${entry.name}${files ? ` on ${files} file${files === 1 ? "" : "s"}` : ""}.`, true);
+    if (a === "always" && key !== null && !big) this.host.remember(key);
+  }
+
+  private async runHeadless(entry: Entry, args: Obj, client: ClientInfo, signal: AbortSignal) {
     await this.confirm(client, entry, 0);
     if (signal.aborted) throw new Error("cancelled");
     const r = await entry.headless!.run(args);
-    return { result: textResult(r.text, false, r.data), outcome: "ok" as const, detail: r.text.slice(0, 200) };
+    // the log is stored on disk: what a text tool returned (generated passwords, decoded tokens, the user's text) stays out of it
+    return { result: textResult(r.text, false, r.data), outcome: "ok" as const, detail: `Returned text (${r.text.length} characters, not logged)` };
   }
 
-  private async runFile(entry: Entry, args: Obj, client: string, token: string | number | undefined, conn: string, id: Id, signal: AbortSignal, modern: boolean) {
+  private async runFile(entry: Entry, args: Obj, client: ClientInfo, token: string | number | undefined, conn: string, id: Id, signal: AbortSignal, modern: boolean) {
     const tool = entry.tool!;
     const s = this.host.settings();
     for (const k of Object.keys(args)) if (!["files", "options", "output_folder"].includes(k)) throw new UserError(`Unknown argument "${k}". Use "files", "options" and "output_folder".`);
@@ -335,7 +366,7 @@ export class McpServer {
     if (this.running >= s.maxJobs) throw new Refused(`Kit is already running ${this.running} agent job${this.running === 1 ? "" : "s"} (the limit in Settings → MCP server). Try again when one has finished.`);
     this.running++;
     try {
-      const job = this.host.startJob(tool, files, opts, { outRoot, client });
+      const job = this.host.startJob(tool, files, opts, { outRoot, client: client.name });
       const onAbort = () => job.cancel();
       signal.addEventListener("abort", onAbort, { once: true });
       let last = 0;

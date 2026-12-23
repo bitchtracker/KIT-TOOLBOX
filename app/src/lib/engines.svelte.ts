@@ -4,10 +4,11 @@
 // everything that touches files or the network is the Rust module engines.rs.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { beforeRun, openUrl } from "./backend";
 import { loadEncoders } from "./encoder.svelte";
 import {
-  ENGINE_IDS, REAL_ENDPOINTS, checkDue, fetchLatest, isNewer, shortVersion,
+  ENGINE_IDS, REAL_ENDPOINTS, checkDue, fetchLatest, installArgs, installsUnattended, isNewer, shortVersion,
   type EngineId, type Endpoints, type HttpReply, type Latest,
 } from "./engineupdate";
 import { runningCount } from "./jobs.svelte";
@@ -158,10 +159,11 @@ async function react(r: EngineRow, manual: boolean) {
     if (settings.engineUpdates.mode === "auto") void installEngine(r.id, true);
     return;
   }
-  if (settings.engineUpdates.mode === "auto") {
+  if (settings.engineUpdates.mode === "auto" && installsUnattended(r.latest)) {
     void installEngine(r.id, true);
     return;
   }
+  // Install automatically never installs a download without a published checksum: it is announced like Notify me
   const later = cache.later[r.id];
   if (!manual && later && later.version === r.latest.version && later.until > Date.now()) return;
   await announce(r);
@@ -174,9 +176,9 @@ async function announce(r: EngineRow) {
       id: `engine-update:${r.id}`,
       kind: "update",
       title: `Update available: ${r.name} ${shortVersion(r.id, r.installed)} → ${shortVersion(r.id, l.version)}`,
-      text: l.sha256 ? undefined : "The publisher lists no checksum for this download (not checksum-verified).",
+      text: l.sha256 ? undefined : "The publisher lists no checksum for this download, so Kit will not install it automatically.",
       actions: [
-        { label: "Update", primary: true, run: () => { dismissNote(`engine-update:${r.id}`); void installEngine(r.id); } },
+        { label: l.sha256 ? "Update" : "Update…", primary: true, run: () => { dismissNote(`engine-update:${r.id}`); void installEngine(r.id); } },
         { label: "Later", run: () => { cache.later[r.id] = { version: l.version, until: Date.now() + 86400000 }; saveCache(); dismissNote(`engine-update:${r.id}`); } },
         { label: "Release notes", run: () => void openUrl(l.notesUrl).catch(() => toast("Could not open the release notes")) },
       ],
@@ -212,6 +214,16 @@ export async function installEngine(id: EngineId, auto = false) {
   const l = r?.latest;
   if (!r || !l || eng.installing[id]) return;
   if (updatesOff()) return;
+  const version = r.pending && r.pending === l.version ? r.pending : null;
+  let allowUnverified = false;
+  if (!version && !installsUnattended(l)) {
+    if (auto) return; // Install automatically never installs an unverified download
+    allowUnverified = await ask(
+      `The publisher lists no checksum for ${r.name} ${shortVersion(id, l.version)}, so Kit cannot check that the download is genuine. It would be downloaded from ${l.source}, tested and then used by Kit's tools. Install it anyway?`,
+      { title: "No published checksum", kind: "warning" },
+    );
+    if (!allowUnverified) return;
+  }
   eng.installing[id] = true;
   const noteId = `engine:${id}`;
   const from = shortVersion(id, r.installed);
@@ -232,11 +244,8 @@ export async function installEngine(id: EngineId, auto = false) {
   try {
     await postNote({ id: noteId, kind: "progress", title: `Updating ${r.name} ${from} → ${to}`, step: "downloading", stepIndex: 1, stepCount: 5, actions: [cancelAction(id)] }, { hold: true });
     dismissNote(`engine-update:${id}`);
-    const version = r.pending && r.pending === l.version ? r.pending : null;
     if (!version) {
-      await invoke("engine_install", {
-        args: { id, version: l.version, url: l.url, sha256: l.sha256, archive: l.archive, expect: testing() ? null : l.expect },
-      });
+      await invoke("engine_install", { args: installArgs(id, l, !testing(), allowUnverified) });
     }
     // Never switch while a job runs: wait for a quiet moment (the new copy is already tested and kept)
     patchNote(noteId, { step: "switching", stepIndex: 5, actions: [] });
@@ -334,7 +343,7 @@ export const ON_DEMAND: Partial<Record<EngineId, { why: string; size: string }>>
   "yt-dlp": { why: "Download Video, YouTube Subtitles, YouTube Thumbnail and the Song Identifier's link mode use yt-dlp to read links.", size: "about 23 MB" },
 };
 
-export const engineDialog = $state<{ open: boolean; id: EngineId | null; phase: "ask" | "working" | "error"; step: string; done: number; total: number; error: string; where: string }>({
+export const engineDialog = $state<{ open: boolean; id: EngineId | null; phase: "ask" | "working" | "error" | "unverified"; step: string; done: number; total: number; error: string; where: string }>({
   open: false, id: null, phase: "ask", step: "", done: 0, total: 0, error: "", where: "",
 });
 
@@ -363,7 +372,7 @@ function closeEngineDialog(err?: Error) {
 }
 
 /** The dialog's Download button: latest release → download, verify, test → switch on. Works whatever the update mode is. */
-export async function downloadEngineNow() {
+export async function downloadEngineNow(allowUnverified = false) {
   const id = engineDialog.id;
   if (!id) return;
   const name = rowOf(id)?.name ?? id;
@@ -379,7 +388,12 @@ export async function downloadEngineNow() {
     const f = await fetchLatest(id, http, endpoints(), null);
     if (f.notModified) throw new Error(`${name}: the publisher's answer was empty.`);
     const l = f.latest;
-    await invoke("engine_install", { args: { id, version: l.version, url: l.url, sha256: l.sha256, archive: l.archive, expect: testing() ? null : l.expect } });
+    if (!installsUnattended(l) && !allowUnverified) {
+      // no published checksum: only after the user chose "Install anyway"
+      engineDialog.phase = "unverified";
+      return;
+    }
+    await invoke("engine_install", { args: installArgs(id, l, !testing(), allowUnverified) });
     await invoke("engine_activate", { id, version: l.version });
     await refreshList();
     closeEngineDialog();

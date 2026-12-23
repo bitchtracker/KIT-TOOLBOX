@@ -308,7 +308,7 @@ check("148 named colors", Object.keys(NAMED_COLORS).length === 148, String(Objec
 
 // ================================================================ review regressions
 {
-  check("sql minify backslash-escaped quote", minifySql("SELECT 'it\\'s -- here' AS a, b FROM t") === "SELECT 'it\\'s -- here' AS a,b FROM t", minifySql("SELECT 'it\\'s -- here' AS a, b FROM t"));
+  check("sql minify backslash-escaped quote (mysql)", minifySql("SELECT 'it\\'s -- here' AS a, b FROM t", "mysql") === "SELECT 'it\\'s -- here' AS a,b FROM t", minifySql("SELECT 'it\\'s -- here' AS a, b FROM t", "mysql"));
   check("sql minify hash comment at line start", minifySql("SELECT 1\n# secret\nFROM t") === "SELECT 1 FROM t", minifySql("SELECT 1\n# secret\nFROM t"));
   check("sql minify keeps the postgres # operator", minifySql("SELECT data #> '{a}' FROM t") === "SELECT data #> '{a}' FROM t", minifySql("SELECT data #> '{a}' FROM t"));
   const html = '<input value="a = b">';
