@@ -3,6 +3,7 @@
 //! (OCR via Windows.Media.Ocr, lossless metadata stripping, PNG optimisation, hashing).
 
 mod fsops;
+mod jobobj;
 mod printpdf;
 mod native;
 mod extra;
@@ -57,7 +58,36 @@ struct Procs {
     programs: Mutex<HashMap<String, String>>,
     /// stdin of processes started with `stdin: true` (recordings stop gracefully by writing "q")
     stdins: tokio::sync::Mutex<HashMap<String, tokio::process::ChildStdin>>,
+    /// process id → its Job Object: cancelling ends the job (the whole tree), and Windows ends it when Kit exits
+    jobs: Mutex<HashMap<String, jobobj::Job>>,
 }
+
+/// Registers a program that runs outside `run_process` (ExifTool, ffprobe, encoder tests) in `Procs.programs`
+/// for as long as it lives, so an engine switch waits for it.
+struct ProgramGuard {
+    procs: Arc<Procs>,
+    key: String,
+}
+
+impl ProgramGuard {
+    fn new(procs: &Arc<Procs>, program: &str) -> ProgramGuard {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let key = format!("untracked-{}", SEQ.fetch_add(1, Ordering::SeqCst));
+        procs.programs.lock().unwrap().insert(key.clone(), program.to_string());
+        ProgramGuard { procs: procs.clone(), key }
+    }
+}
+
+impl Drop for ProgramGuard {
+    fn drop(&mut self) {
+        self.procs.programs.lock().unwrap().remove(&self.key);
+    }
+}
+
+/// Longest a short capture command (ffprobe, version checks, device listing) may run.
+const CAPTURE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+/// How long the output readers get to finish after their process exited; a grandchild that kept the pipe open is ended after that.
+const PUMP_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
 struct Awake(Arc<AtomicBool>);
 
@@ -140,9 +170,23 @@ async fn pump<R: AsyncRead + Unpin>(
     stream: &'static str,
     keep: usize,
 ) -> String {
+    let kept = Arc::new(Mutex::new(Vec::new()));
+    pump_into(reader, app, id, stream, keep, kept.clone()).await;
+    let lines = kept.lock().unwrap().join("\n");
+    lines
+}
+
+/// Like `pump`, but the last `keep` lines live in `kept` so they survive when the reader is aborted.
+async fn pump_into<R: AsyncRead + Unpin>(
+    reader: R,
+    app: AppHandle,
+    id: String,
+    stream: &'static str,
+    keep: usize,
+    kept: Arc<Mutex<Vec<String>>>,
+) {
     // Lines are split on \n and \r so carriage-return progress output arrives live.
     let mut buf = BufReader::new(reader);
-    let mut kept: Vec<String> = Vec::new();
     let mut raw = Vec::new();
     loop {
         raw.clear();
@@ -169,12 +213,12 @@ async fn pump<R: AsyncRead + Unpin>(
         }
         let line = String::from_utf8_lossy(&raw).to_string();
         let _ = app.emit("proc-line", ProcLine { id: id.clone(), stream, line: line.clone() });
-        kept.push(line);
-        if kept.len() > keep {
-            kept.remove(0);
+        let mut k = kept.lock().unwrap();
+        k.push(line);
+        if k.len() > keep {
+            k.remove(0);
         }
     }
-    kept.join("\n")
 }
 
 /// Run an allowed program, streaming every output line to the UI as `proc-line` events.
@@ -203,32 +247,65 @@ async fn run_process(
         procs.stdins.lock().await.insert(id.clone(), si);
     }
     let pid = child.id().unwrap_or(0);
-    procs.pids.lock().unwrap().insert(id.clone(), pid);
-    procs.programs.lock().unwrap().insert(id.clone(), program.clone());
+    let job = jobobj::Job::adopt(pid);
+    {
+        // lock order everywhere: pids, then programs/cancelled/jobs
+        let mut pids = procs.pids.lock().unwrap();
+        pids.insert(id.clone(), pid);
+        procs.programs.lock().unwrap().insert(id.clone(), program.clone());
+        if let Some(j) = job {
+            procs.jobs.lock().unwrap().insert(id.clone(), j);
+        }
+    }
     let keep = keep_lines.unwrap_or(60);
-    let out = tokio::spawn(pump(child.stdout.take().unwrap(), app.clone(), id.clone(), "out", keep));
-    let err = tokio::spawn(pump(child.stderr.take().unwrap(), app.clone(), id.clone(), "err", keep));
-    let status = child.wait().await.map_err(|e| e.to_string())?;
-    let stdout = out.await.unwrap_or_default();
-    let stderr = err.await.unwrap_or_default();
-    // `pids` is always locked before `cancelled`, so cancel_process can't leave a stale cancelled flag.
-    let cancelled = {
+    let out_lines = Arc::new(Mutex::new(Vec::new()));
+    let err_lines = Arc::new(Mutex::new(Vec::new()));
+    let mut out = tokio::spawn(pump_into(child.stdout.take().unwrap(), app.clone(), id.clone(), "out", keep, out_lines.clone()));
+    let mut err = tokio::spawn(pump_into(child.stderr.take().unwrap(), app.clone(), id.clone(), "err", keep, err_lines.clone()));
+    let waited = child.wait().await;
+    // The process is gone: from here on its id must not be cancellable (its PID can be reused) nor hold up an engine switch,
+    // whatever `wait` returned and however long the readers take.
+    let (cancelled, job) = {
         let mut pids = procs.pids.lock().unwrap();
         pids.remove(&id);
         procs.programs.lock().unwrap().remove(&id);
-        procs.cancelled.lock().unwrap().remove(&id).unwrap_or(false)
+        let cancelled = procs.cancelled.lock().unwrap().remove(&id).unwrap_or(false);
+        (cancelled, procs.jobs.lock().unwrap().remove(&id))
     };
     procs.stdins.lock().await.remove(&id);
+    // A grandchild that inherited the pipes (yt-dlp -> ffmpeg, an orphaned encoder) can keep them open for ever:
+    // give the readers a moment, then end whatever is left of the tree and stop waiting.
+    let drained = tokio::time::timeout(PUMP_GRACE, async {
+        let _ = (&mut out).await;
+        let _ = (&mut err).await;
+    })
+    .await
+    .is_ok();
+    if !drained {
+        if let Some(j) = &job {
+            j.terminate();
+        }
+        out.abort();
+        err.abort();
+    }
+    drop(job); // closing the job also ends anything still in it
+    let status = waited.map_err(|e| e.to_string())?;
+    let stdout = out_lines.lock().unwrap().join("\n");
+    let stderr = err_lines.lock().unwrap().join("\n");
     Ok(ProcResult { code: status.code().unwrap_or(-1), cancelled, stdout, stderr })
 }
 
 /// Audio input devices ffmpeg can record from (DirectShow names).
 #[tauri::command]
-async fn list_capture_devices(app: AppHandle) -> Result<Vec<String>, String> {
+async fn list_capture_devices(app: AppHandle, procs: State<'_, Arc<Procs>>) -> Result<Vec<String>, String> {
     let path = resolve_program(&app, "ffmpeg")?;
     let mut cmd = base_command(&path);
     cmd.args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"]);
-    let out = cmd.output().await.map_err(|e| e.to_string())?;
+    let _running = ProgramGuard::new(&procs, "ffmpeg");
+    let out = tokio::time::timeout(CAPTURE_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| "Listing the capture devices took too long and was stopped.".to_string())?
+        .map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&out.stderr);
     let mut devs = Vec::new();
     for line in text.lines() {
@@ -256,11 +333,16 @@ async fn proc_write(procs: State<'_, Arc<Procs>>, id: String, data: String) -> R
 
 /// Run a short command and capture all output (used for ffprobe, versions, ...).
 #[tauri::command]
-async fn run_capture(app: AppHandle, program: String, args: Vec<String>) -> Result<ProcResult, String> {
+async fn run_capture(app: AppHandle, procs: State<'_, Arc<Procs>>, program: String, args: Vec<String>) -> Result<ProcResult, String> {
     let path = resolve_program(&app, &program)?;
     let mut cmd = base_command(&path);
     cmd.args(&args);
-    let out = cmd.output().await.map_err(|e| format!("could not start {program}: {e}"))?;
+    let _running = ProgramGuard::new(&procs, &program);
+    // `kill_on_drop` ends the process when the timeout drops the future (a hung ffprobe on a dead network share)
+    let out = tokio::time::timeout(CAPTURE_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| format!("{program} did not finish within {} s and was stopped.", CAPTURE_TIMEOUT.as_secs()))?
+        .map_err(|e| format!("could not start {program}: {e}"))?;
     Ok(ProcResult {
         code: out.status.code().unwrap_or(-1),
         cancelled: false,
@@ -275,7 +357,11 @@ async fn cancel_process(procs: State<'_, Arc<Procs>>, id: String) -> Result<(), 
     let pids = procs.pids.lock().unwrap();
     let pid = pids.get(&id).copied();
     if let Some(pid) = pid {
-        procs.cancelled.lock().unwrap().insert(id, true); // while pids is held: the flag belongs to the running process
+        procs.cancelled.lock().unwrap().insert(id.clone(), true); // while pids is held: the flag belongs to the running process
+        if let Some(job) = procs.jobs.lock().unwrap().get(&id) {
+            job.terminate(); // the whole tree, through the job: no PID lookup that could hit a reused PID
+            return Ok(());
+        }
         drop(pids);
         let mut cmd = std::process::Command::new("taskkill");
         cmd.args(["/T", "/F", "/PID", &pid.to_string()]);
@@ -296,38 +382,51 @@ struct FileEntry {
     size: u64,
 }
 
-/// Junctions, mount points and symlinks: never descend into them when expanding dropped folders.
-fn is_link_like(p: &Path) -> bool {
-    let Ok(m) = std::fs::symlink_metadata(p) else { return true };
-    if m.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        return m.file_attributes() & 0x400 != 0; // FILE_ATTRIBUTE_REPARSE_POINT
-    }
-    #[cfg(not(windows))]
-    false
+/// How deep and how many entries folder expansion goes before it stops and says so.
+const MAX_WALK_DEPTH: usize = 64;
+const MAX_WALK_ENTRIES: usize = 200_000;
+
+struct Walk {
+    out: Vec<FileEntry>,
+    max_entries: usize,
+    max_depth: usize,
+    /// a limit was hit: the list is incomplete
+    truncated: bool,
+    /// the entry limit was hit: stop looking
+    full: bool,
 }
 
-fn walk(p: &Path, out: &mut Vec<FileEntry>, depth: usize) {
-    if is_link_like(p) {
+/// Collect the files below `p`. Symlinks and junctions found while descending are not followed (they can loop or leave
+/// the folder), but the path the user picked is always used, whatever it is. Cloud placeholders (OneDrive, Dropbox)
+/// are plain files here: their size comes from the directory entry, so nothing is downloaded.
+fn walk(p: &Path, w: &mut Walk, depth: usize) {
+    if w.full {
         return;
     }
-    if p.is_dir() {
-        if depth > 8 {
+    let meta = if depth == 0 { std::fs::metadata(p) } else { std::fs::symlink_metadata(p) };
+    let Ok(meta) = meta else { return };
+    if depth > 0 && meta.file_type().is_symlink() {
+        return;
+    }
+    if meta.is_dir() {
+        if depth >= w.max_depth {
+            w.truncated = true;
             return;
         }
         if let Ok(rd) = std::fs::read_dir(p) {
             let mut entries: Vec<_> = rd.flatten().map(|e| e.path()).collect();
             entries.sort();
             for e in entries {
-                walk(&e, out, depth + 1);
+                walk(&e, w, depth + 1);
             }
         }
-    } else if let Ok(meta) = std::fs::metadata(p) {
-        out.push(FileEntry {
+    } else {
+        if w.out.len() >= w.max_entries {
+            w.truncated = true;
+            w.full = true;
+            return;
+        }
+        w.out.push(FileEntry {
             path: p.to_string_lossy().to_string(),
             name: p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
             size: meta.len(),
@@ -335,18 +434,27 @@ fn walk(p: &Path, out: &mut Vec<FileEntry>, depth: usize) {
     }
 }
 
+#[derive(Serialize)]
+struct Expanded {
+    files: Vec<FileEntry>,
+    /// the folder tree was deeper or bigger than the limits, so `files` is incomplete
+    truncated: bool,
+}
+
+fn expand(paths: &[String], max_entries: usize, max_depth: usize) -> Expanded {
+    let mut w = Walk { out: Vec::new(), max_entries, max_depth, truncated: false, full: false };
+    for p in paths {
+        walk(Path::new(p), &mut w, 0);
+    }
+    Expanded { files: w.out, truncated: w.truncated }
+}
+
 /// Stat dropped/picked paths; folders are expanded recursively.
 #[tauri::command]
-async fn expand_paths(paths: Vec<String>) -> Vec<FileEntry> {
-    tokio::task::spawn_blocking(move || {
-        let mut out = Vec::new();
-        for p in paths {
-            walk(Path::new(&p), &mut out, 0);
-        }
-        out
-    })
-    .await
-    .unwrap_or_default()
+async fn expand_paths(paths: Vec<String>) -> Expanded {
+    tokio::task::spawn_blocking(move || expand(&paths, MAX_WALK_ENTRIES, MAX_WALK_DEPTH))
+        .await
+        .unwrap_or(Expanded { files: Vec::new(), truncated: false })
 }
 
 #[tauri::command]
@@ -378,7 +486,7 @@ fn write_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
     if let Some(parent) = Path::new(&path).parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&path, bytes).map_err(|e| format!("{path}: {e}"))
+    fsops::write_atomic(Path::new(&path), bytes)
 }
 
 fn percent_decode(s: &str) -> String {
@@ -412,7 +520,7 @@ fn write_text(path: String, text: String) -> Result<(), String> {
     if let Some(parent) = Path::new(&path).parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))
+    fsops::write_atomic(Path::new(&path), text.as_bytes())
 }
 
 #[tauri::command(async)]
@@ -425,9 +533,7 @@ async fn file_size(path: String) -> u64 {
     tokio::task::spawn_blocking(move || {
         let p = Path::new(&path);
         if p.is_dir() {
-            let mut v = Vec::new();
-            walk(p, &mut v, 0);
-            return v.iter().map(|e| e.size).sum();
+            return expand(&[path.clone()], usize::MAX, MAX_WALK_DEPTH).files.iter().map(|e| e.size).sum();
         }
         std::fs::metadata(p).map(|m| m.len()).unwrap_or(0)
     })
@@ -440,21 +546,42 @@ async fn remove_file(path: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || remove_file_sync(&path)).await.map_err(|e| e.to_string())?
 }
 
+/// Whether `p` is inside Kit's own scratch folder (`%TEMP%\kit-tools`), resolved through `..` and links.
+fn in_kit_temp(p: &Path) -> bool {
+    use std::path::Component;
+    let tmp = std::env::temp_dir().join("kit-tools");
+    // Reject traversal components so a lexical prefix match can never escape the temp folder.
+    if p.components().any(|c| matches!(c, Component::ParentDir)) {
+        return false;
+    }
+    let (Ok(real), Ok(root)) = (p.canonicalize(), tmp.canonicalize()) else { return false };
+    real.starts_with(&root) && real != root
+}
+
 fn remove_file_sync(path: &str) -> Result<(), String> {
-    // Files: our own temp files and intermediate results. Folders: only inside our temp folder
-    // (LibreOffice profiles, scratch dirs), never anywhere else.
+    // Kit's own scratch files and folders (temp copies, LibreOffice profiles) are deleted for good.
+    // Anything else (an intermediate result in the user's output folder) only ever goes to the Recycle Bin.
+    // A file that is already gone is fine; one that exists and cannot be removed is an error.
     let p = Path::new(path);
-    if p.is_dir() {
-        use std::path::Component;
-        let tmp = std::env::temp_dir().join("kit-tools");
-        // Reject traversal components so a lexical prefix match can never escape the temp folder.
-        let has_parent = p.components().any(|c| matches!(c, Component::ParentDir));
-        if !has_parent && p.starts_with(&tmp) && p != tmp {
-            let _ = std::fs::remove_dir_all(p);
-        }
+    if !p.exists() {
+        release_reservation(p);
         return Ok(());
     }
-    let _ = std::fs::remove_file(p);
+    if in_kit_temp(p) {
+        let r = if p.is_dir() { std::fs::remove_dir_all(p) } else { std::fs::remove_file(p) };
+        if let Err(e) = r {
+            if p.exists() {
+                return Err(format!("{path}: {e}"));
+            }
+        }
+        release_reservation(p);
+        return Ok(());
+    }
+    if p.is_dir() {
+        return Err(format!("{path}: folders are only removed inside Kit's own temp folder"));
+    }
+    fsops::recycle(vec![path.to_string()])?;
+    release_reservation(p);
     Ok(())
 }
 
@@ -483,15 +610,37 @@ fn make_output_dir(root: String) -> Result<String, String> {
     Ok(d.to_string_lossy().to_string())
 }
 
-/// Return a path inside `dir` named `name` that does not exist yet ("name (2).ext", ...).
-#[tauri::command(async)]
-fn unique_path(dir: String, name: String) -> String {
-    let dir = Path::new(&dir);
-    let candidate = dir.join(&name);
-    if !candidate.exists() {
-        return candidate.to_string_lossy().to_string();
+/// Names `unique_path` handed out and that may not exist yet, so two callers never get the same one.
+/// An entry ends when the file shows up on disk, when it is deleted through `remove_file`, or after an hour.
+static HANDED_OUT: Mutex<Option<HashMap<String, std::time::Instant>>> = Mutex::new(None);
+const RESERVATION_TTL: std::time::Duration = std::time::Duration::from_secs(3600);
+
+fn reservation_key(p: &Path) -> String {
+    p.to_string_lossy().to_lowercase()
+}
+
+fn release_reservation(p: &Path) {
+    if let Some(map) = HANDED_OUT.lock().unwrap().as_mut() {
+        map.remove(&reservation_key(p));
     }
-    let p = Path::new(&name);
+}
+
+/// First free "name", "name (2).ext", ... in `dir`: not on disk and not already in `reserved`; the winner is reserved.
+fn reserve_unique(reserved: &mut HashMap<String, std::time::Instant>, dir: &Path, name: &str) -> PathBuf {
+    let now = std::time::Instant::now();
+    reserved.retain(|k, t| now.duration_since(*t) < RESERVATION_TTL && !Path::new(k).exists());
+    let mut take = |c: PathBuf| -> Option<PathBuf> {
+        let key = reservation_key(&c);
+        if c.exists() || reserved.contains_key(&key) {
+            return None;
+        }
+        reserved.insert(key, now);
+        Some(c)
+    };
+    if let Some(c) = take(dir.join(name)) {
+        return c;
+    }
+    let p = Path::new(name);
     let mut stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     let mut ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     // keep double extensions together: "x.tar.gz" -> "x (2).tar.gz"
@@ -499,13 +648,21 @@ fn unique_path(dir: String, name: String) -> String {
         ext = format!(".tar{ext}");
         stem.truncate(stem.len() - 4);
     }
-    for i in 2..10000 {
-        let c = dir.join(format!("{stem} ({i}){ext}"));
-        if !c.exists() {
-            return c.to_string_lossy().to_string();
-        }
-    }
-    candidate.to_string_lossy().to_string()
+    (2u64..)
+        .find_map(|i| take(dir.join(format!("{stem} ({i}){ext}"))))
+        .expect("an unbounded counter always finds a free name")
+}
+
+/// Return a path inside `dir` named `name` that does not exist yet and that no other caller has been given
+/// ("name (2).ext", ...). The name stays reserved until the file exists (or an hour has passed).
+pub(crate) fn unique_path_in(dir: &Path, name: &str) -> PathBuf {
+    let mut guard = HANDED_OUT.lock().unwrap();
+    reserve_unique(guard.get_or_insert_with(HashMap::new), dir, name)
+}
+
+#[tauri::command(async)]
+fn unique_path(dir: String, name: String) -> String {
+    unique_path_in(Path::new(&dir), &name).to_string_lossy().to_string()
 }
 
 /// Show a file selected in Explorer (or open a folder). Uses the shell API directly so names with
@@ -521,13 +678,60 @@ fn reveal(path: String) -> Result<(), String> {
         .map_err(|_| "Explorer could not be opened".to_string())?
 }
 
+/// File types Windows would run (or hand to a script host) when "opened": Kit never launches these from a path
+/// the user did not type; they can be shown in Explorer instead.
+const RUNNABLE_EXTENSIONS: &[&str] = &[
+    "exe", "com", "scr", "pif", "bat", "cmd", "ps1", "psm1", "psd1", "ps1xml", "vbs", "vbe", "js", "jse", "wsf", "wsh", "ws", "hta", "msi", "msp",
+    "msc", "cpl", "lnk", "url", "scf", "reg", "inf", "jar", "dll", "sys", "gadget", "application", "appref-ms", "appx", "msix", "msixbundle",
+    "appxbundle", "sct", "xnk", "mht", "mhtml", "chm", "settingcontent-ms", "rdp", "docm", "xlsm", "pptm",
+];
+
+/// Whether opening `path` could run code: a runnable extension (Windows ignores trailing dots and spaces in names).
+fn is_runnable_file(path: &Path) -> bool {
+    let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    let name = name.trim_end_matches(['.', ' ']);
+    match name.rsplit_once('.') {
+        Some((_, ext)) => RUNNABLE_EXTENSIONS.contains(&ext),
+        None => false,
+    }
+}
+
 /// Open a file or folder with its default program (ShellExecute, no cmd.exe quoting issues).
+/// Executables and scripts are refused: show them in Explorer (`reveal`) instead.
 #[tauri::command(async)]
 fn open_path(path: String) -> Result<(), String> {
-    if !Path::new(&path).exists() {
+    let p = Path::new(&path);
+    if !p.exists() {
         return Err(format!("{path} no longer exists"));
     }
+    if p.is_file() && is_runnable_file(p) {
+        return Err(format!("{path} is a program or script, so Kit will not run it. Use \"Show in folder\" instead."));
+    }
     native::shell_open(&path)
+}
+
+/// A web address that is safe to hand to the shell: `http`/`https` only, no spaces or control characters.
+fn checked_web_url(url: &str) -> Result<&str, String> {
+    let u = url.trim();
+    let lower = u.to_ascii_lowercase();
+    let host_start = if lower.starts_with("https://") {
+        8
+    } else if lower.starts_with("http://") {
+        7
+    } else {
+        return Err("Only http and https addresses can be opened.".into());
+    };
+    let rest = &u[host_start..];
+    if rest.is_empty() || rest.starts_with(['/', '?', '#']) || u.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("That is not a valid web address.".into());
+    }
+    Ok(u)
+}
+
+/// Open a web address in the default browser (`http`/`https` only; use `open_path` for files).
+#[tauri::command(async)]
+fn open_url(url: String) -> Result<(), String> {
+    native::shell_open(checked_web_url(&url)?)
 }
 
 #[tauri::command]
@@ -668,6 +872,7 @@ pub fn run() {
             unique_path,
             reveal,
             open_path,
+            open_url,
             keep_awake,
             engines,
             ocr_image,
@@ -695,6 +900,7 @@ pub fn run() {
             songid::songid_sample,
             songid::songid_recognize,
             songid::songid_lookup,
+            songid::songid_artwork,
             songid::songid_open,
             songid::songid_cancel,
             engines::engine_list,
@@ -718,6 +924,7 @@ pub fn run() {
             mcp::mcp_send,
             mcp::mcp_token,
             mcp::mcp_canonical,
+            mcp::mcp_check_folder,
             mcp::mcp_list_files,
             mcp::mcp_exe_path,
             mcp::mcp_focus,
@@ -847,10 +1054,9 @@ pub fn run() {
 mod audit_tests {
     use super::*;
 
-    /// Audit AUD-028 (Medium): `unique_path` only looks at the disk, so two jobs asking for the same name get the same path and
-    /// the second `ffmpeg -y` overwrites the first one's output. Expected to fail until 6G (`cargo test -- --ignored`).
+    /// AUD-028: `unique_path` reserves what it hands out, so two jobs asking for the same name never share a path
+    /// (the second `ffmpeg -y` used to overwrite the first one's output).
     #[test]
-    #[ignore = "audit AUD-028: expected to fail until 6G"]
     fn two_callers_never_get_the_same_output_path() {
         let d = std::env::temp_dir().join(format!("kit-audit-unique-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
@@ -858,5 +1064,117 @@ mod audit_tests {
         let b = unique_path(d.to_string_lossy().to_string(), "result.mp4".into());
         let _ = std::fs::remove_dir_all(&d);
         assert_ne!(a, b, "the name was handed out twice");
+    }
+
+    /// AUD-028: the numbering never gives up and returns a taken name (it used to fall back to the existing file after 9999).
+    #[test]
+    fn numbering_continues_past_ten_thousand() {
+        let d = std::env::temp_dir().join(format!("kit-audit-unique-many-{}", std::process::id()));
+        let mut reserved = HashMap::new();
+        let now = std::time::Instant::now();
+        reserved.insert(reservation_key(&d.join("x.txt")), now);
+        for i in 2..10050u32 {
+            reserved.insert(reservation_key(&d.join(format!("x ({i}).txt"))), now);
+        }
+        assert_eq!(reserve_unique(&mut reserved, &d, "x.txt"), d.join("x (10050).txt"));
+    }
+
+    /// AUD-028: names that exist on disk are skipped and double extensions stay together.
+    #[test]
+    fn existing_files_are_skipped_and_tar_gz_kept_together() {
+        let d = std::env::temp_dir().join(format!("kit-audit-unique-exist-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("a.tar.gz"), b"x").unwrap();
+        let mut reserved = HashMap::new();
+        assert_eq!(reserve_unique(&mut reserved, &d, "a.tar.gz"), d.join("a (2).tar.gz"));
+        assert_eq!(reserve_unique(&mut reserved, &d, "a.tar.gz"), d.join("a (3).tar.gz"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AUD-019 / AUD-090: programs and scripts are never opened by the shell; documents and folders are.
+    #[test]
+    fn open_path_refuses_runnable_files() {
+        for f in ["a.exe", "B.BAT", "c.ps1", r"C:\x\d.lnk", "e.JS", "f.msi", "g.hta", "h.vbs", "i.cmd", "j.exe.", "k.scr ", "l.docm"] {
+            assert!(is_runnable_file(Path::new(f)), "{f}");
+        }
+        for f in ["a.txt", "b.pdf", "c.png", "noext", "d.exe.txt", "folder.exe.d"] {
+            assert!(!is_runnable_file(Path::new(f)), "{f}");
+        }
+        let d = std::env::temp_dir().join(format!("kit-audit-open-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let bat = d.join("report.bat");
+        std::fs::write(&bat, b"echo hi").unwrap();
+        let err = open_path(bat.to_string_lossy().to_string()).unwrap_err();
+        assert!(err.contains("will not run"), "{err}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AUD-019: the map buttons need a URL opener; it accepts web addresses only.
+    #[test]
+    fn open_url_accepts_only_web_addresses() {
+        assert!(checked_web_url("https://www.openstreetmap.org/?mlat=48.1&mlon=11.5#map=15/48.1/11.5").is_ok());
+        assert!(checked_web_url("HTTP://example.com").is_ok());
+        for bad in ["file:///C:/Windows/System32/calc.exe", r"C:\Windows\notepad.exe", "ms-msdt:/id", "javascript:alert(1)", "https://", "https:///x", "https://a b", "\\\\server\\share", "https://a\r\nb", ""] {
+            assert!(checked_web_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// AUD-020: a file outside Kit's scratch folder is never deleted for good by `remove_file`.
+    #[test]
+    fn remove_file_never_hard_deletes_outside_the_kit_temp_folder() {
+        let d = std::env::temp_dir().join(format!("kit-audit-remove-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let outside = d.join("a.docx");
+        std::fs::write(&outside, b"mine").unwrap();
+        assert!(!in_kit_temp(&outside));
+        let kit = std::env::temp_dir().join("kit-tools").join(format!("audit-{}", std::process::id()));
+        std::fs::create_dir_all(&kit).unwrap();
+        let inside = kit.join("t.tmp");
+        std::fs::write(&inside, b"x").unwrap();
+        assert!(in_kit_temp(&inside));
+        assert!(!in_kit_temp(&kit.join("..").join("..").join("kit-tools")));
+        remove_file_sync(&inside.to_string_lossy()).unwrap();
+        assert!(!inside.exists());
+        // a missing file is not an error
+        remove_file_sync(&inside.to_string_lossy()).unwrap();
+        // outside the scratch folder it goes through the Recycle Bin path: either recycled or refused, but never gone for good
+        let r = remove_file_sync(&outside.to_string_lossy());
+        if r.is_err() {
+            assert!(outside.exists(), "a refused delete must leave the file");
+        }
+        let _ = std::fs::remove_dir_all(&kit);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AUD-027: dropped online-only/reparse files are kept, junctions inside are skipped, the dropped path itself is honoured,
+    /// and a cut-off is reported instead of silent.
+    #[test]
+    fn expansion_reports_limits_and_never_skips_the_dropped_path() {
+        let d = std::env::temp_dir().join(format!("kit-audit-expand-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("a").join("b")).unwrap();
+        for i in 0..5 {
+            std::fs::write(d.join("a").join(format!("f{i}.txt")), b"x").unwrap();
+        }
+        std::fs::write(d.join("a").join("b").join("deep.txt"), b"x").unwrap();
+        let root = d.to_string_lossy().to_string();
+        let all = expand(&[root.clone()], 100, 8);
+        assert_eq!((all.files.len(), all.truncated), (6, false));
+        let few = expand(&[root.clone()], 3, 8);
+        assert_eq!((few.files.len(), few.truncated), (3, true));
+        let shallow = expand(&[root.clone()], 100, 2); // a/b is at depth 2: its files are cut off
+        assert!(shallow.truncated);
+        assert_eq!(shallow.files.len(), 5);
+        #[cfg(windows)]
+        {
+            // a junction inside the dropped folder is not followed, but dropping the junction itself is honoured
+            let link = d.join("link");
+            let made = std::process::Command::new("cmd").args(["/C", "mklink", "/J"]).arg(&link).arg(d.join("a")).output().unwrap();
+            assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stdout));
+            assert_eq!(expand(&[root.clone()], 100, 8).files.len(), 6);
+            assert_eq!(expand(&[link.to_string_lossy().to_string()], 100, 8).files.len(), 6);
+            let _ = std::fs::remove_dir(&link);
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

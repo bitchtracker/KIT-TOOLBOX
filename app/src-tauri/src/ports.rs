@@ -212,6 +212,10 @@ mod win {
         m
     }
 
+    pub fn process_name(pid: u32) -> String {
+        process_names().remove(&pid).unwrap_or_default()
+    }
+
     pub fn image_path(pid: u32) -> String {
         if pid == 0 || pid == 4 {
             return String::new();
@@ -339,18 +343,39 @@ mod win {
     }
 }
 
-fn guard(pid: u32) -> Result<(), String> {
+/// Decides whether `pid` may be closed or ended. `path_name` is the file name of the image path (empty when
+/// it cannot be read, as for protected processes) and `snap_name` the process-list name. Fails closed: when
+/// neither name is known the process cannot be judged. `expected` is the name the user saw; a different
+/// process under the same PID (PID reuse) is refused.
+fn check_target(pid: u32, path_name: &str, snap_name: &str, expected: Option<&str>, own_pid: u32) -> Result<(), String> {
+    if pid == 0 || pid == 4 || is_critical(pid, path_name) || is_critical(pid, snap_name) {
+        return Err("This is a Windows system process; ending it would crash or destabilise Windows".into());
+    }
+    let actual = if snap_name.trim().is_empty() { path_name } else { snap_name };
+    if actual.trim().is_empty() {
+        return Err("Kit could not identify this process, so it will not end it".into());
+    }
+    if pid == own_pid {
+        return Err("That's Kit itself".into());
+    }
+    if let Some(e) = expected {
+        if !e.trim().is_empty() && !e.trim().eq_ignore_ascii_case(actual.trim()) {
+            return Err("That PID now belongs to a different process; refresh the list".into());
+        }
+    }
+    Ok(())
+}
+
+fn guard(pid: u32, expected: Option<&str>) -> Result<(), String> {
     #[cfg(windows)]
     {
         let p = win::image_path(pid);
-        let name = p.rsplit('\\').next().unwrap_or("");
-        if is_critical(pid, name) {
-            return Err("This is a Windows system process; ending it would crash or destabilise Windows".into());
-        }
-        if pid == std::process::id() {
-            return Err("That's Kit itself".into());
-        }
+        let path_name = p.rsplit('\\').next().unwrap_or("");
+        let snap = win::process_name(pid);
+        check_target(pid, path_name, &snap, expected, std::process::id())?;
     }
+    #[cfg(not(windows))]
+    let _ = (pid, expected);
     Ok(())
 }
 
@@ -376,8 +401,8 @@ pub async fn ports_alive(pid: u32) -> Result<bool, String> {
 
 /// Graceful close: WM_CLOSE to every top-level window of `pid`. Returns the number of windows asked.
 #[tauri::command]
-pub async fn ports_close(pid: u32) -> Result<u32, String> {
-    guard(pid)?;
+pub async fn ports_close(pid: u32, name: Option<String>) -> Result<u32, String> {
+    guard(pid, name.as_deref())?;
     #[cfg(windows)]
     return blocking(move || Ok(win::close(pid))).await;
     #[cfg(not(windows))]
@@ -386,8 +411,8 @@ pub async fn ports_close(pid: u32) -> Result<u32, String> {
 
 /// Hard stop. Fails with exactly "access denied" when an elevated retry could help.
 #[tauri::command]
-pub async fn ports_terminate(pid: u32) -> Result<(), String> {
-    guard(pid)?;
+pub async fn ports_terminate(pid: u32, name: Option<String>) -> Result<(), String> {
+    guard(pid, name.as_deref())?;
     #[cfg(windows)]
     return blocking(move || win::terminate(pid)).await;
     #[cfg(not(windows))]
@@ -396,8 +421,8 @@ pub async fn ports_terminate(pid: u32) -> Result<(), String> {
 
 /// Ends just this PID through an elevated `taskkill` (one UAC prompt). Err("cancelled") if declined.
 #[tauri::command]
-pub async fn ports_terminate_elevated(pid: u32) -> Result<(), String> {
-    guard(pid)?;
+pub async fn ports_terminate_elevated(pid: u32, name: Option<String>) -> Result<(), String> {
+    guard(pid, name.as_deref())?;
     blocking(move || {
         let code = crate::system::run_elevated("taskkill.exe", &format!("/PID {pid} /F"))?;
         if code == 0 { Ok(()) } else { Err(format!("taskkill could not end the process (exit code {code})")) }
@@ -448,6 +473,21 @@ mod tests {
         assert!(is_critical(1234, "svchost.exe"));
         assert!(is_critical(1234, "LSASS.EXE"));
         assert!(!is_critical(1234, "node.exe"));
+    }
+
+    /// AUD-032: an unreadable image path must not let a critical process through, and an unknown process
+    /// is refused rather than passed; a recycled PID is refused.
+    #[test]
+    fn guard_fails_closed() {
+        let me = 999_999;
+        assert!(check_target(600, "", "csrss.exe", None, me).is_err(), "critical by process-list name");
+        assert!(check_target(600, "", "", None, me).is_err(), "unknown process");
+        assert!(check_target(600, "node.exe", "csrss.exe", None, me).is_err());
+        assert!(check_target(me, "kit.exe", "kit.exe", None, me).is_err());
+        assert!(check_target(600, "", "node.exe", Some("node.exe"), me).is_ok());
+        assert!(check_target(600, "node.exe", "node.exe", Some("NODE.EXE"), me).is_ok());
+        assert!(check_target(600, "node.exe", "node.exe", Some("notepad.exe"), me).is_err(), "PID reused");
+        assert!(check_target(600, "node.exe", "", None, me).is_ok());
     }
 
     #[cfg(windows)]

@@ -3,10 +3,16 @@
   "private": true,
   "version": "0.21.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
+    "check:tests": "tsc -p tsconfig.tests.json",
+    "test:unit": "node scripts/run-unit.mjs",
+    "test": "npm run check:tests && npm run test:unit",
     "tauri": "tauri"
   },
   "dependencies": {

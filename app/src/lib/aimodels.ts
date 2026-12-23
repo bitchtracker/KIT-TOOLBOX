@@ -5,8 +5,8 @@ import type { AiTask } from "./ai";
 export interface ModelFileDef {
   name: string;
   url: string;
-  /** lowercase hex SHA-256 (verified after download) */
-  sha256?: string;
+  /** lowercase hex SHA-256 (required: the backend refuses a download it cannot verify) */
+  sha256: string;
   /** unpack this .zip into the model folder */
   unzip?: boolean;
 }

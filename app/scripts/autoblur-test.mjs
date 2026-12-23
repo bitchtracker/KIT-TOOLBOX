@@ -4,14 +4,14 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { connect, restoreSettings, useTestSettings } from "./cdp.mjs";
+import { connect, requireOnline, requireTestModels, restoreSettings, useTestSettings } from "./cdp.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const FIX = join(ROOT, "test", "fixtures", "ai");
 const OUT = join(ROOT, "test", "out", "autoblur");
 const SHOTS = join(ROOT, "test", "shots", "phase6b");
 const FFMPEG = join(ROOT, "src-tauri", "bin", "ffmpeg.exe");
-const only = process.argv[2];
+const only = process.argv.slice(2).find((a) => !a.startsWith("--"));
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 mkdirSync(SHOTS, { recursive: true });
@@ -25,6 +25,8 @@ const FP = (n) => win(join(FIX, n));
 const k = await connect();
 const ev = k.evaluate;
 const waitFor = async (expr, ms = 60000) => { const t = Date.now(); for (;;) { try { const v = await ev(expr); if (v) return v; } catch {} if (Date.now() - t > ms) return false; await sleep(150); } };
+requireOnline("autoblur-test"); // downloads real models
+await requireTestModels(k); // deletes and installs models: never in the real model folder
 const prev = await useTestSettings(k, OUT);
 const savedStore = await ev(`localStorage.getItem("kit.settings.v1")`);
 // (the tool's own options are never restored: a test run must not leave its category choices behind)

@@ -1,7 +1,7 @@
 // Phase 4D 4.1 Transcribe against `tauri dev` (CDP 9333): a REAL whisper.cpp run (CPU engine pack + whisper-tiny, downloaded on first use),
 // valid SRT/VTT/JSON, click-to-play, cancel, hand-offs, and the cloud engine against a loopback mock (no real key, no real provider).
 // Run: flock /tmp/kit-cdp.lock node scripts/ai-transcribe-test.mjs
-import { connect, restoreSettings, useTestSettings } from "./cdp.mjs";
+import { connect, requireOnline, requireTestModels, restoreSettings, useTestSettings } from "./cdp.mjs";
 import http from "node:http";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -30,6 +30,8 @@ for (let i = 0; ; i++) { // the dev window reloads while other people edit; wait
   await sleep(2000);
 }
 const ev = k.evaluate;
+requireOnline("ai-transcribe-test"); // downloads real models
+await requireTestModels(k); // deletes and installs models: never in the real model folder
 const prev = await useTestSettings(k, OUT);
 const saved = await ev(`JSON.stringify({ ai: window.__kit.state.settings.ai, to: window.__kit.state.settings.toolOptions })`);
 const waitFor = async (expr, ms = 20000) => { const t = Date.now(); for (;;) { try { const v = await ev(expr); if (v) return v; } catch {} if (Date.now() - t > ms) return false; await sleep(150); } };

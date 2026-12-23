@@ -1,6 +1,6 @@
 <script lang="ts">
   // Live before/after preview for Image Adjust: runs the same filters + encoder as the export (debounced).
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import CompareImages from "./CompareImages.svelte";
   import { cancelProcess, fileSize, newProcId, removeFile, runProcess, tempDir, uniquePath } from "../lib/backend";
   import { encodeImage, sameFmt, QUALITY } from "../lib/tools/images";
@@ -38,6 +38,17 @@
   });
   $effect(() => {
     if (idx >= files.length) idx = Math.max(0, files.length - 1);
+  });
+  const fileKey = $derived(file?.path);
+  // A different file: drop the previous file's result so it is never shown against the new original.
+  $effect(() => {
+    void fileKey;
+    untrack(() => {
+      after?.revoke();
+      after = null;
+      afterSize = 0;
+      err = "";
+    });
   });
   $effect(() => {
     const f = file;

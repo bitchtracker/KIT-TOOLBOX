@@ -53,6 +53,15 @@
   $effect(() => {
     const f = file;
     if (!f) return;
+    meta = null;
+    beforeRevoke?.();
+    afterRevoke?.();
+    beforeRevoke = afterRevoke = null;
+    before = "";
+    after = "";
+    stats = "";
+    note = "";
+    err = "";
     let live = true;
     probe(f.path)
       .then((p) => { if (live) meta = { duration: p.duration, fps: p.fps }; })

@@ -1,12 +1,13 @@
 // Real download test through the UI (needs internet). Downloads a 19-second public video twice:
 // once as 720p MP4 and once as audio-only MP3. Results go to test/out.
 import { join, resolve } from "node:path";
-import { connect } from "./cdp.mjs";
+import { connect, requireOnline } from "./cdp.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, "test", "out");
 const URL_ = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
 
+requireOnline("download-test"); // downloads from real video sites
 const k = await connect();
 const ev = k.evaluate;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

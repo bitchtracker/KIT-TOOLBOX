@@ -1,45 +1,184 @@
 //! File operations for the tools that change files in place (Batch Rename, Organize Folder,
-//! Find Duplicates). Rules: never overwrite an existing file, and deleting goes to the Recycle Bin.
+//! Find Duplicates), plus the helpers every writer in Kit uses to produce a file safely.
+//! Rules: never overwrite an existing file by accident, write to a temporary name and rename
+//! (a crash or full disk never leaves a truncated result), and deleting goes to the Recycle Bin.
 
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 fn same_file_ignoring_case(a: &Path, b: &Path) -> bool {
     a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
 }
 
-/// Rename/move `from` to `to`. Fails if `to` already exists (a case-only rename is allowed).
-/// Creates missing parent folders. Falls back to copy + delete across drives.
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// A name next to `target` that nothing else uses: `<name>.kit-<tag>-<pid>-<n>`.
+fn sibling_temp(target: &Path, tag: &str) -> PathBuf {
+    let name = target.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let n = TMP_SEQ.fetch_add(1, Ordering::SeqCst);
+    target.with_file_name(format!("{name}.kit-{tag}-{}-{n}", std::process::id()))
+}
+
+/// Canonical form of a path that may not exist yet (the folder is resolved, the file name appended).
+fn canonical_lossy(p: &Path) -> String {
+    let resolved = p.canonicalize().ok().or_else(|| {
+        let name = p.file_name()?;
+        let parent = p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        Some(parent.canonicalize().ok()?.join(name))
+    });
+    let s = resolved.unwrap_or_else(|| p.to_path_buf()).to_string_lossy().to_string();
+    s.strip_prefix(r"\\?\").unwrap_or(&s).to_lowercase()
+}
+
+/// Whether two paths name the same file (case-insensitive, symlinks and `..` resolved).
+pub fn same_path(a: &Path, b: &Path) -> bool {
+    canonical_lossy(a) == canonical_lossy(b)
+}
+
+/// Refuse to write a result over the file it was made from.
+pub fn reject_same(input: &str, output: &str) -> Result<(), String> {
+    if same_path(Path::new(input), Path::new(output)) {
+        return Err(format!("{output}: the result would overwrite the original file. Choose a different name."));
+    }
+    Ok(())
+}
+
+/// Where to write a file that will become `out`: a temporary sibling. Finish with [`commit`].
+pub fn tmp_for(out: &Path) -> PathBuf {
+    sibling_temp(out, "tmp")
+}
+
+/// Flush `tmp` to disk and rename it to `out` (replacing an existing `out` in one step); `tmp` is removed on failure.
+pub fn commit(tmp: &Path, out: &Path) -> Result<(), String> {
+    let r = std::fs::OpenOptions::new()
+        .write(true)
+        .open(tmp)
+        .and_then(|f| f.sync_all())
+        .and_then(|_| std::fs::rename(tmp, out));
+    if let Err(e) = r {
+        let _ = std::fs::remove_file(tmp);
+        return Err(format!("{}: {e}", out.display()));
+    }
+    Ok(())
+}
+
+/// Write `bytes` to `out` through a temporary file, so a failure never leaves a truncated result.
+pub fn write_atomic(out: &Path, bytes: &[u8]) -> Result<(), String> {
+    let tmp = tmp_for(out);
+    if let Err(e) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", out.display()));
+    }
+    commit(&tmp, out)
+}
+
+/// Rename without replacing: fails with `AlreadyExists` when `to` exists (std's `rename` replaces on Windows).
+fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+        let w = |p: &Path| -> Vec<u16> { p.to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect() };
+        let (a, b) = (w(from), w(to));
+        unsafe { MoveFileExW(PCWSTR(a.as_ptr()), PCWSTR(b.as_ptr()), MOVEFILE_WRITE_THROUGH) }
+            .map_err(|e| std::io::Error::from_raw_os_error((e.code().0 & 0xFFFF) as i32))
+    }
+    #[cfg(not(windows))]
+    {
+        if to.exists() {
+            return Err(std::io::ErrorKind::AlreadyExists.into());
+        }
+        std::fs::rename(from, to)
+    }
+}
+
+fn is_exists_error(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::AlreadyExists
+}
+
+fn is_cross_device(e: &std::io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        e.raw_os_error() == Some(windows::Win32::Foundation::ERROR_NOT_SAME_DEVICE.0 as i32)
+    }
+    #[cfg(not(windows))]
+    {
+        e.raw_os_error() == Some(18) // EXDEV
+    }
+}
+
+/// Rename/move `from` to `to`. Never replaces an existing `to` (a case-only rename is allowed).
+/// Creates missing parent folders. Files move across drives by copy + delete.
 #[tauri::command(async)]
 pub fn move_path(from: String, to: String) -> Result<(), String> {
     let (src, dst) = (Path::new(&from), Path::new(&to));
     if !src.exists() {
         return Err(format!("{from} no longer exists"));
     }
-    if dst.exists() && !same_file_ignoring_case(src, dst) {
+    let case_only = same_file_ignoring_case(src, dst);
+    if dst.exists() && !case_only {
         return Err(format!("{to} already exists"));
     }
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
     }
-    if same_file_ignoring_case(src, dst) && from != to {
-        // Windows ignores case-only renames unless we go through a temporary name.
-        let tmp = format!("{to}.kit-rename-tmp");
-        std::fs::rename(src, &tmp).map_err(|e| format!("{from}: {e}"))?;
-        return std::fs::rename(&tmp, dst).map_err(|e| format!("{to}: {e}"));
+    if case_only && from != to {
+        // Windows ignores case-only renames unless we go through a temporary name nobody else uses.
+        let tmp = sibling_temp(dst, "rename");
+        rename_no_replace(src, &tmp).map_err(|e| format!("{from}: {e}"))?;
+        return rename_no_replace(&tmp, dst).map_err(|e| {
+            let _ = rename_no_replace(&tmp, src); // put the file back under its old name
+            format!("{to}: {e}")
+        });
     }
-    match std::fs::rename(src, dst) {
+    match rename_no_replace(src, dst) {
         Ok(()) => Ok(()),
-        Err(_) if src.is_file() => {
-            std::fs::copy(src, dst).map_err(|e| format!("{to}: {e}"))?;
-            std::fs::remove_file(src).map_err(|e| format!("{from}: {e}"))
-        }
+        Err(e) if is_exists_error(&e) => Err(format!("{to} already exists")),
+        Err(e) if is_cross_device(&e) && src.is_file() => copy_then_delete(src, dst, &from, &to),
+        Err(e) if is_cross_device(&e) => Err(format!("{from}: folders cannot be moved to another drive here. Copy it and recycle the original.")),
         Err(e) => Err(format!("{from}: {e}")),
     }
 }
 
+/// Cross-drive move of a file: copy into a fresh destination (never over an existing file), then delete the source.
+/// If the source cannot be deleted the copy is removed again, so a retry does not meet a duplicate.
+fn copy_then_delete(src: &Path, dst: &Path, from: &str, to: &str) -> Result<(), String> {
+    let copied = (|| {
+        let mut r = std::fs::File::open(src)?;
+        let mut w = std::fs::OpenOptions::new().write(true).create_new(true).open(dst)?;
+        std::io::copy(&mut r, &mut w)?;
+        w.sync_all()
+    })();
+    if let Err(e) = copied {
+        if !is_exists_error(&e) {
+            let _ = std::fs::remove_file(dst);
+            return Err(format!("{to}: {e}"));
+        }
+        return Err(format!("{to} already exists"));
+    }
+    if let Err(e) = std::fs::remove_file(src) {
+        let _ = std::fs::remove_file(dst);
+        return Err(format!("{from}: {e}"));
+    }
+    Ok(())
+}
+
+/// Files `append_file` created in this session: "append" mode is only allowed on those.
+static CREATED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+fn track_created(path: &Path) {
+    CREATED.lock().unwrap().get_or_insert_with(HashSet::new).insert(canonical_lossy(path));
+}
+
+fn was_created_here(path: &Path) -> bool {
+    CREATED.lock().unwrap().as_ref().is_some_and(|s| s.contains(&canonical_lossy(path)))
+}
+
 /// Streaming writes (Mock Data Generator): raw body = bytes, `path` header = URI-encoded target,
 /// `mode` header = "new" (create the file; fails if it already exists, so nothing is overwritten)
-/// or "append" (add to a file this session created; fails if it's missing).
+/// or "append" (add to a file this session created; fails for any other file).
 #[tauri::command]
 pub async fn append_file(request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let path = request
@@ -53,9 +192,19 @@ pub async fn append_file(request: tauri::ipc::Request<'_>) -> Result<(), String>
         return Err("expected raw body".into());
     };
     let bytes = bytes.clone();
-    tokio::task::spawn_blocking(move || append_bytes(Path::new(&path), &bytes, create))
-        .await
-        .map_err(|e| e.to_string())?
+    tokio::task::spawn_blocking(move || {
+        let p = Path::new(&path);
+        if !create && !was_created_here(p) {
+            return Err(format!("{path}: not a file this session created, so nothing is appended to it"));
+        }
+        append_bytes(p, &bytes, create)?;
+        if create {
+            track_created(p);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn append_bytes(path: &Path, bytes: &[u8], create: bool) -> Result<(), String> {
@@ -380,6 +529,94 @@ mod tests {
             assert!(p.exists());
             let _ = std::fs::remove_file(&p);
         }
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("kit-fsops-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// AUD-030: a destination that appears is never replaced, and a stale temp-named file is never clobbered.
+    #[test]
+    fn move_never_replaces_an_existing_destination() {
+        let d = scratch("move");
+        let (a, b) = (d.join("a.txt"), d.join("b.txt"));
+        std::fs::write(&a, b"A").unwrap();
+        std::fs::write(&b, b"B").unwrap();
+        // the guard inside move_path and the rename itself both refuse
+        assert!(move_path(a.to_string_lossy().into(), b.to_string_lossy().into()).is_err());
+        assert!(rename_no_replace(&a, &b).is_err_and(|e| is_exists_error(&e)));
+        assert_eq!(std::fs::read(&a).unwrap(), b"A");
+        assert_eq!(std::fs::read(&b).unwrap(), b"B");
+        // case-only rename while the old fixed temp name is taken by another file
+        std::fs::write(d.join("c.txt"), b"C").unwrap();
+        std::fs::write(d.join("C.txt.kit-rename-tmp"), b"keep").unwrap();
+        move_path(d.join("c.txt").to_string_lossy().into(), d.join("C.txt").to_string_lossy().into()).unwrap();
+        assert_eq!(std::fs::read(d.join("C.txt")).unwrap(), b"C");
+        assert_eq!(std::fs::read(d.join("C.txt.kit-rename-tmp")).unwrap(), b"keep");
+        // plain move creates the parent folder
+        move_path(a.to_string_lossy().into(), d.join("sub").join("a.txt").to_string_lossy().into()).unwrap();
+        assert!(!a.exists() && d.join("sub").join("a.txt").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AUD-030: the copy fallback never writes over a file that is already there.
+    #[test]
+    fn copy_fallback_refuses_an_existing_destination() {
+        let d = scratch("copy");
+        let (a, b) = (d.join("a.txt"), d.join("b.txt"));
+        std::fs::write(&a, b"A").unwrap();
+        std::fs::write(&b, b"B").unwrap();
+        let err = copy_then_delete(&a, &b, "a", "b").unwrap_err();
+        assert!(err.contains("already exists"), "{err}");
+        assert_eq!(std::fs::read(&b).unwrap(), b"B");
+        assert!(a.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AUD-021: results are written through a temporary name; a failure leaves the old file whole.
+    #[test]
+    fn atomic_write_replaces_whole_and_cleans_up() {
+        let d = scratch("atomic");
+        let f = d.join("out.bin");
+        write_atomic(&f, b"first").unwrap();
+        write_atomic(&f, b"second").unwrap();
+        assert_eq!(std::fs::read(&f).unwrap(), b"second");
+        let names: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(names.len(), 1, "temp file left behind: {names:?}");
+        // committing a temp file that does not exist fails and keeps the target
+        assert!(commit(&d.join("missing.tmp"), &f).is_err());
+        assert_eq!(std::fs::read(&f).unwrap(), b"second");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AUD-021: output equal to input is caught even through different spellings of the path.
+    #[test]
+    fn output_equal_to_input_is_rejected() {
+        let d = scratch("same");
+        let f = d.join("Photo.png");
+        std::fs::write(&f, b"x").unwrap();
+        let sneaky = d.join("sub").join("..").join("photo.PNG");
+        std::fs::create_dir_all(d.join("sub")).unwrap();
+        assert!(reject_same(&f.to_string_lossy(), &sneaky.to_string_lossy()).is_err());
+        assert!(reject_same(&f.to_string_lossy(), &d.join("other.png").to_string_lossy()).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AUD-021: append mode only touches files this session created.
+    #[test]
+    fn append_mode_is_limited_to_files_created_in_this_session() {
+        let d = scratch("created");
+        let mine = d.join("mine.csv");
+        let theirs = d.join("theirs.docx");
+        std::fs::write(&theirs, b"user data").unwrap();
+        append_bytes(&mine, b"a", true).unwrap();
+        track_created(&mine);
+        assert!(was_created_here(&mine));
+        assert!(!was_created_here(&theirs));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

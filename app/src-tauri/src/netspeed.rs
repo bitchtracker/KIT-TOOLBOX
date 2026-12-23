@@ -104,6 +104,8 @@ fn make_client() -> Result<windows::Web::Http::HttpClient, String> {
     (|| -> windows::core::Result<HttpClient> {
         let filter = HttpBaseProtocolFilter::new()?;
         filter.SetAllowUI(false)?;
+        // the host was checked for this URL only: a redirect (to anywhere) fails the status check instead of being followed
+        filter.SetAllowAutoRedirect(false)?;
         let cache = filter.CacheControl()?;
         cache.SetReadBehavior(HttpCacheReadBehavior::NoCache)?;
         cache.SetWriteBehavior(HttpCacheWriteBehavior::NoCache)?;

@@ -2,7 +2,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "../Icon.svelte";
   import ToolHeader from "../ToolHeader.svelte";
-  import { baseName, extOf, openPath, readFile, stemOf } from "../../lib/backend";
+  import { baseName, extOf, openWebUrl, readFile, stemOf } from "../../lib/backend";
   import { loadImagePath } from "../../lib/imaging";
   import { openTool, toast } from "../../lib/state.svelte";
   import { copyText, onDrop, saveAndShow } from "../../lib/toolkit";
@@ -98,7 +98,7 @@
   const matches = $derived(names.reduce((n, g) => n + (rowsByGroup[g]?.length ?? 0), 0));
 
   function openMap() {
-    if (gps) openPath(gps.url).catch((e) => toast(String(e)));
+    if (gps) openWebUrl(gps.url).catch((e) => toast(String(e)));
   }
   const fileName = $derived(path ? baseName(path) : "");
   const exportJson = () => saveAndShow(`${stemOf(fileName)} metadata.json`, X.metadataToJson(fileName, groups, summary));

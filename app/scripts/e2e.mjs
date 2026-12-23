@@ -265,7 +265,7 @@ await kit.evaluate(`(async () => { for (let i = 0; i < 100 && !window.__kit; i++
 // write test results into test/out instead of the user's Downloads (not persisted)
 const OUT = join(ROOT, "test", "out");
 const prevRoot = await useTestSettings(kit, OUT);
-process.on("exit", () => {});
+// a crash, Ctrl+C or uncaught error restores the real settings (cdp.mjs); a job that never finishes is cut off below
 
 async function runTool(id, files, opts) {
   const res = await kit.evaluate(`(async () => {
@@ -276,7 +276,9 @@ async function runTool(id, files, opts) {
     const err = t.validate?.(files, opts);
     if (err) return { status: "invalid", error: err };
     const job = k.startJob(t, files, opts);
-    while (job.status === "running") await new Promise(r => setTimeout(r, 100));
+    const deadline = Date.now() + 5 * 60_000;
+    while (job.status === "running" && Date.now() < deadline) await new Promise(r => setTimeout(r, 100));
+    if (job.status === "running") return { status: "timeout", error: "job still running after 5 minutes", files: [], outputs: [] };
     return JSON.parse(JSON.stringify(job));
   })()`);
   return res;

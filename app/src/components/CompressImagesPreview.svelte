@@ -1,11 +1,12 @@
 <script lang="ts">
   // Live before/after preview for Compress Images: encodes the real image with the current settings (debounced).
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import CompareImages from "./CompareImages.svelte";
   import { cancelProcess, extOf, fileSize, newProcId, optimizePng, removeFile, runProcess, tempDir, uniquePath } from "../lib/backend";
   import { encodeImage, sameFmt, QUALITY } from "../lib/tools/images";
   import { fmtBytes, probe } from "../lib/media";
   import { imageFileUrl, type ImageUrl } from "../lib/previewfile";
+  import { afterSide } from "../lib/previewside";
   import type { InFile } from "../lib/types";
 
   let { files, opts }: { files: InFile[]; opts: Record<string, any> } = $props();
@@ -43,6 +44,18 @@
   });
   $effect(() => {
     if (idx >= files.length) idx = Math.max(0, files.length - 1);
+  });
+
+  const fileKey = $derived(file?.path);
+  // A different file: drop the previous file's result so it is never shown against the new original.
+  $effect(() => {
+    void fileKey;
+    untrack(() => {
+      revokeAfter();
+      afterSize = 0;
+      keptOriginal = false;
+      err = "";
+    });
   });
 
   $effect(() => {
@@ -110,9 +123,9 @@
       const normExt = (e: string) => (e === "jpeg" || e === "jfif" ? "jpg" : e === "tif" ? "tiff" : e);
       keptOriginal = produced >= f.size && normExt(extOf(f.name)) === fmt && !m;
       afterSize = keptOriginal ? f.size : produced;
+      const a = keptOriginal ? null : await imageFileUrl(out);
+      if (my !== gen) { a?.revoke(); return; }
       revokeAfter();
-      const a = keptOriginal ? before! : await imageFileUrl(out);
-      if (my !== gen) { if (!keptOriginal) a.revoke(); return; }
       after = a;
       void p;
     } catch (e) {
@@ -130,6 +143,7 @@
     const change = pct >= 0 ? `${pct}% smaller` : `${Math.abs(pct)}% larger`;
     return `${before.width} × ${before.height} px · Output ${fmtBytes(afterSize)} (${change})${keptOriginal ? " — original kept" : ""}`;
   });
+  const shown = $derived(afterSide(before, after, keptOriginal));
   const note = $derived(keptOriginal ? "The tool would keep the original image because the result isn't smaller." : "Exact output size from encoding this image with the current settings.");
 </script>
 
@@ -144,8 +158,8 @@
       </div>
     {/if}
   </div>
-  {#if before && after}
-    <CompareImages before={before.url} after={after.url} beforeW={before.width} afterW={after.width} {stats} {note} {loading} error={err} />
+  {#if before && shown}
+    <CompareImages before={before.url} after={shown.url} beforeW={before.width} afterW={shown.width} {stats} {note} {loading} error={err} />
   {:else if err}
     <small class="err" role="alert">{err}</small>
   {:else}

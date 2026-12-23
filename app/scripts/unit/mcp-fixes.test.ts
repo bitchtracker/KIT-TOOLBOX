@@ -54,7 +54,7 @@ function make(over: Partial<ReturnType<typeof mcpDefaults>> = {}) {
   const tools = HEADLESS.map((h) => ({ id: h.id, name: h.id, desc: "", cat: "Developer", aliases: [], network: "none", kind: "custom" }) as unknown as ToolDef);
   const host: McpHost = {
     tools, headless: HEADLESS, netOf: (x) => ({ network: x.network as "none", note: "" }), version: "t", settings: () => s,
-    canonical: async () => { throw new Error("no"); }, listFiles: async () => [], startJob: () => { throw new Error("no"); },
+    canonical: async () => { throw new Error("no"); }, listFiles: async () => ({ files: [], truncated: false }), startJob: () => { throw new Error("no"); },
     confirm: async (r) => { prompts.push(r); if (answer.hold) await answer.hold; return answer.v; },
     log: (e) => logs.push(e), clients: () => {}, now: () => Date.now(),
   };

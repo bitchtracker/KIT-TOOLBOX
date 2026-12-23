@@ -1,5 +1,6 @@
 <script lang="ts">
   // Settings → MCP server (Phase 6E): switch, status and clients, allowed folders, tool switches, safety, HTTP token, configs, log.
+  import { invoke } from "@tauri-apps/api/core";
   import { open } from "@tauri-apps/plugin-dialog";
   import { CATEGORIES } from "../lib/types";
   import { applyMcp, clearLog, clientConfigs, exposableTools, httpConfig, mcp, mcpToken } from "../lib/mcp/runtime.svelte";
@@ -46,10 +47,20 @@
   });
   async function addFolder() {
     const d = await open({ directory: true, multiple: false, title: "Folder agents may use" });
-    if (typeof d === "string" && !s.allowedFolders.includes(d)) {
-      s.allowedFolders.push(d);
+    if (typeof d !== "string") return;
+    // Rust resolves the folder (links, case) and refuses drives, the user profile, application data, Windows folders and network paths
+    let folder: string;
+    try {
+      folder = await invoke<string>("mcp_check_folder", { path: d });
+    } catch (e) {
+      toast(String(e));
+      return;
+    }
+    if (!s.allowedFolders.some((x) => x.toLowerCase() === folder.toLowerCase())) {
+      s.allowedFolders.push(folder);
       persist();
     }
+    toast(`Agents may now use ${folder}`);
   }
   function removeFolder(f: string) {
     s.allowedFolders = s.allowedFolders.filter((x) => x !== f);

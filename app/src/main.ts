@@ -11,6 +11,8 @@ import { initHotkey } from "./lib/hotkey";
 import { initEngineUpdates } from "./lib/engines.svelte";
 import { initTools } from "./lib/tools";
 import { loadEncoders } from "./lib/encoder.svelte";
+import { runStartup } from "./lib/startup";
+import { postNote } from "./lib/notify.svelte";
 
 // Block the webview's own context menu and file-open-on-drop; keep text fields usable.
 window.addEventListener("contextmenu", (e) => {
@@ -23,9 +25,15 @@ if (pixelMode) {
   const PixelTest = (await import("./components/PixelTest.svelte")).default;
   mount(PixelTest, { target: document.getElementById("root")! });
 } else {
-await initSettings();
-await initTools();
+// A failing step must not leave an empty window: mount anyway and say what went wrong.
+const problems = await runStartup([
+  { name: "load settings", run: initSettings },
+  { name: "load tools", run: initTools },
+]);
 mount(App, { target: document.getElementById("root")! });
+for (const p of problems) {
+  void postNote({ id: `startup-${p.step}`, kind: "failed", title: `Kit could not ${p.step}`, text: p.message, details: p.message, actions: [] });
+}
 void initHotkey();
 initEngineUpdates();
 void loadEncoders(false);

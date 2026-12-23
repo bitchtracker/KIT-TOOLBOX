@@ -6,7 +6,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
-import { connect, restoreSettings, useTestSettings } from "./cdp.mjs";
+import { connect, restoreSettings, useTestSettings, wantsOnline } from "./cdp.mjs";
+import { snapshotClipboard } from "./clip-snapshot.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, "test", "out", "system");
@@ -50,7 +51,7 @@ async function waitFor(fn, ms = 8000, step = 120) {
 const PS = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 const ps = (cmd) => {
   try {
-    return execFileSync(existsSync(PS) ? PS : "powershell", ["-NoProfile", "-NonInteractive", "-Command", cmd], { encoding: "utf8" }).trim();
+    return execFileSync(existsSync(PS) ? PS : "powershell", ["-NoProfile", "-NonInteractive", "-STA", "-Command", cmd], { encoding: "utf8" }).trim();
   } catch (e) {
     return "";
   }
@@ -308,6 +309,7 @@ await check("Disk list: C: fixed drive with sizes", async () => {
   });
   server?.close();
   await check("Network Speed Test (real Cloudflare): ping + small download work", async () => {
+    if (!wantsOnline()) { console.log("SKIP real Cloudflare speed test: run with --online"); return true; }
     const ping = await S("netspeedPing", "ns-real-ping");
     if (!(ping.avg_ms > 0) || ping.samples_ms.length !== 5) throw new Error("bad real ping " + J(ping));
     const down = await S("netspeedDownload", "ns-real-down", 200000);
@@ -331,7 +333,9 @@ await check("Disk list: C: fixed drive with sizes", async () => {
 
 // ---------- 10. Clipboard History ----------
 await check("Clipboard History: opt-in capture, pin, copy again, delete, restore clipboard", async () => {
-  const prevClip = ps("[Console]::Out.Write((Get-Clipboard -Raw -Format Text -ErrorAction SilentlyContinue))");
+  // the clipboard goes through a temp file, never into PowerShell source; image/file clipboards cannot be restored, so skip
+  const clip = snapshotClipboard(ps, join(OUT, "clipboard-before.txt"));
+  if (clip.kind === "other") { console.log("SKIP clipboard test: the clipboard holds an image or files, which this test could not put back"); return true; }
   try {
     if (await S("clipboardStatus")) await S("clipboardEnable", false);
     const on = await S("clipboardEnable", true);
@@ -358,7 +362,7 @@ await check("Clipboard History: opt-in capture, pin, copy again, delete, restore
     if ((await S("clipboardList")).some((e) => e.text === `${marker}-off`)) throw new Error("captured while off");
   } finally {
     await S("clipboardEnable", false).catch(() => {});
-    if (prevClip) ps(`Set-Clipboard -Value @'\n${prevClip}\n'@`);
+    clip.restore();
   }
   return true;
 });
@@ -464,6 +468,7 @@ await check("Windows Tweaks: list 6 tweaks; toggle clock seconds → registry ch
   if (list.length !== 6) throw new Error("expected 6 tweaks, got " + list.length);
   const t = list.find((x) => x.id === "clock-seconds");
   if (!t) throw new Error("clock-seconds missing");
+  const wasOn = !!t.state; // the user may have turned this on through Kit: it is switched back on at the end
   if (t.state) { await S("tweaksUndo", "clock-seconds"); } // start from a clean slate
   const base = (await S("tweaksList")).find((x) => x.id === "clock-seconds");
   if (base.changed) await S("tweaksUndo", "clock-seconds");
@@ -474,10 +479,14 @@ await check("Windows Tweaks: list 6 tweaks; toggle clock seconds → registry ch
     const expect = !base.state ? 1 : 0;
     if (regQuery(ADV, "ShowSecondsInSystemClock") !== "0x" + expect.toString(16)) throw new Error("registry not changed: " + regQuery(ADV, "ShowSecondsInSystemClock"));
   } finally {
-    const undone = (await S("tweaksUndo", "clock-seconds")).find((x) => x.id === "clock-seconds");
-    if (undone.changed) throw new Error("changed flag still set after undo");
-    const now = regQuery(ADV, "ShowSecondsInSystemClock");
-    if (now !== cleanRaw) throw new Error(`registry not restored: ${now} vs ${cleanRaw}`);
+    try {
+      const undone = (await S("tweaksUndo", "clock-seconds")).find((x) => x.id === "clock-seconds");
+      if (undone.changed) throw new Error("changed flag still set after undo");
+      const now = regQuery(ADV, "ShowSecondsInSystemClock");
+      if (now !== cleanRaw) throw new Error(`registry not restored: ${now} vs ${cleanRaw}`);
+    } finally {
+      if (wasOn) await S("tweaksSet", "clock-seconds", true); // put the user's own setting back
+    }
   }
   void rawBefore;
   return true;

@@ -15,25 +15,44 @@ pub(crate) fn read_json(name: &str) -> Option<serde_json::Value> {
     std::fs::read_to_string(kit_data().join(name)).ok().and_then(|s| serde_json::from_str(&s).ok())
 }
 
-pub(crate) fn write_json(name: &str, v: &serde_json::Value) {
+/// Saves state that an undo/restore depends on. Callers MUST abort the system change when this fails.
+pub(crate) fn write_json(name: &str, v: &serde_json::Value) -> Result<(), String> {
+    write_json_in(&kit_data(), name, v)
+}
+
+fn write_json_in(dir: &std::path::Path, name: &str, v: &serde_json::Value) -> Result<(), String> {
     // Write a temp file and swap it in, so a crash can't leave a half-written state file behind.
-    let dir = kit_data();
     let tmp = dir.join(format!("{name}.tmp"));
-    if std::fs::write(&tmp, v.to_string()).is_err() {
-        return;
-    }
+    std::fs::write(&tmp, v.to_string()).map_err(|e| format!("Could not save Kit's undo data ({e}); nothing was changed"))?;
     #[cfg(windows)]
-    unsafe {
+    {
         use windows::core::PCWSTR;
         use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
         let from = wide(&tmp.to_string_lossy());
         let to = wide(&dir.join(name).to_string_lossy());
-        let _ = MoveFileExW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr()), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+        if let Err(e) = unsafe { MoveFileExW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr()), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) } {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("Could not save Kit's undo data ({}); nothing was changed", e.message()));
+        }
     }
     #[cfg(not(windows))]
     {
-        let _ = std::fs::rename(&tmp, dir.join(name));
+        if let Err(e) = std::fs::rename(&tmp, dir.join(name)) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("Could not save Kit's undo data ({e}); nothing was changed"));
+        }
     }
+    Ok(())
+}
+
+/// Absolute path of a program in the Windows system folder. Bare names are never handed to ShellExecute,
+/// which would search the current directory first; a name that already has a path is returned as is.
+pub(crate) fn system_exe(program: &str) -> String {
+    if program.contains(['\\', '/']) {
+        return program.to_string();
+    }
+    let root = std::env::var("SystemRoot").or_else(|_| std::env::var("windir")).unwrap_or_else(|_| r"C:\Windows".into());
+    format!(r"{}\System32\{}", root.trim_end_matches('\\'), program)
 }
 
 pub(crate) fn wide(s: &str) -> Vec<u16> {
@@ -82,18 +101,21 @@ pub fn is_elevated() -> bool {
 pub(crate) fn run_elevated(program: &str, params: &str) -> Result<u32, String> {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
-    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
     use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
     use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    let exe = system_exe(program);
     let verb = wide("runas");
-    let file = wide(program);
+    let file = wide(&exe);
     let args = wide(params);
+    let cwd = wide(std::path::Path::new(&exe).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default().as_str());
     let mut info = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
         lpVerb: PCWSTR(verb.as_ptr()),
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: PCWSTR(args.as_ptr()),
+        lpDirectory: PCWSTR(cwd.as_ptr()),
         nShow: SW_HIDE.0,
         ..Default::default()
     };
@@ -107,12 +129,13 @@ pub(crate) fn run_elevated(program: &str, params: &str) -> Result<u32, String> {
         if info.hProcess.is_invalid() {
             return Err("The administrator helper did not start".into());
         }
-        let w = WaitForSingleObject(info.hProcess, INFINITE);
+        // The helpers (reg import, copy, taskkill) finish in moments; do not park a thread forever on a hung one.
+        let w = WaitForSingleObject(info.hProcess, 120_000);
         let mut code = 1u32;
         let got = GetExitCodeProcess(info.hProcess, &mut code).is_ok();
         let _ = CloseHandle(info.hProcess);
         if w != WAIT_OBJECT_0 || !got {
-            return Err("The administrator helper did not finish".into());
+            return Err("The administrator helper did not finish in time".into());
         }
         Ok(code)
     }
@@ -652,7 +675,7 @@ fn presentation_set_sync(on: bool) -> Result<PresentationStatus, String> {
         let prev_toasts = reg::get_dword(HKEY_CURRENT_USER, NOTIF_KEY, Some("NOC_GLOBAL_SETTING_TOASTS_ENABLED"));
         let state = serde_json::json!({ "icons": prev_icons, "toasts": prev_toasts });
         // Write the restore data first, so even a crash after this point can be undone on next start.
-        write_json(PRES_FILE, &state);
+        write_json(PRES_FILE, &state)?;
         let r1 = reg::set_dword(HKEY_CURRENT_USER, ADV_KEY, Some("HideIcons"), 1);
         let r2 = reg::set_dword(HKEY_CURRENT_USER, NOTIF_KEY, Some("NOC_GLOBAL_SETTING_TOASTS_ENABLED"), 0);
         if let Err(e) = r1.and(r2) {
@@ -1077,6 +1100,7 @@ pub async fn tweaks_set(id: String, on: bool) -> Result<Vec<TweakInfo>, String> 
 fn tweaks_set_sync(id: String, on: bool) -> Result<Vec<TweakInfo>, String> {
     let Some(t) = TWEAKS.iter().find(|t| t.id == id) else { return Err("Unknown tweak".into()) };
     let mut backup = read_json(TWEAKS_BACKUP).unwrap_or_else(|| serde_json::json!({}));
+    let mut added = false;
     if backup.get(&id).is_none() {
         // Remember the original value so Undo can put it back exactly.
         let orig = match t.value {
@@ -1087,17 +1111,28 @@ fn tweaks_set_sync(id: String, on: bool) -> Result<Vec<TweakInfo>, String> {
             None => serde_json::json!({ "exists": reg::exists(HKEY_CURRENT_USER, CLASSIC_KEY) }),
         };
         backup[&id] = orig;
-        write_json(TWEAKS_BACKUP, &backup);
+        write_json(TWEAKS_BACKUP, &backup)?;
+        added = true;
     }
-    match t.value {
-        Some(v) => reg::set_dword(HKEY_CURRENT_USER, ADV_KEY, Some(v), if on { t.on } else { t.off })?,
+    let changed: Result<(), String> = match t.value {
+        Some(v) => reg::set_dword(HKEY_CURRENT_USER, ADV_KEY, Some(v), if on { t.on } else { t.off }),
         None => {
             if on {
-                reg::set_string(HKEY_CURRENT_USER, CLASSIC_KEY, None, "")?;
+                reg::set_string(HKEY_CURRENT_USER, CLASSIC_KEY, None, "")
             } else {
-                reg::delete_tree(HKEY_CURRENT_USER, r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}")?;
+                reg::delete_tree(HKEY_CURRENT_USER, r"Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}")
             }
         }
+    };
+    if let Err(e) = changed {
+        if added {
+            // The tweak is unchanged, so it must not be listed as changed.
+            if let Some(o) = backup.as_object_mut() {
+                o.remove(&id);
+            }
+            let _ = write_json(TWEAKS_BACKUP, &backup);
+        }
+        return Err(e);
     }
     notify_shell();
     Ok(tweaks_info())
@@ -1131,7 +1166,7 @@ fn tweaks_undo_sync(id: String) -> Result<Vec<TweakInfo>, String> {
     if let Some(o) = backup.as_object_mut() {
         o.remove(&id);
     }
-    write_json(TWEAKS_BACKUP, &backup);
+    write_json(TWEAKS_BACKUP, &backup)?;
     notify_shell();
     Ok(tweaks_info())
 }
@@ -1145,9 +1180,13 @@ fn explorer_restart_sync() -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let script = r#"taskkill /F /IM explorer.exe >nul 2>&1 & start "" explorer.exe"#;
-        std::process::Command::new("cmd")
-            .args(["/C", script])
+        // Absolute paths, no cmd: nothing is resolved through the current directory or PATH.
+        let _ = std::process::Command::new(system_exe("taskkill.exe"))
+            .args(["/F", "/IM", "explorer.exe"])
+            .creation_flags(0x08000000)
+            .output();
+        let root = std::env::var("SystemRoot").or_else(|_| std::env::var("windir")).unwrap_or_else(|_| r"C:\Windows".into());
+        std::process::Command::new(format!(r"{}\explorer.exe", root.trim_end_matches('\\')))
             .creation_flags(0x08000000)
             .spawn()
             .map_err(|e| format!("Could not restart Explorer: {e}"))?;
@@ -1235,7 +1274,7 @@ fn mouse_set_sync(speed: Option<u32>, accel: Option<bool>, scroll_lines: Option<
                 // Remember the thresholds that were on, so switching pointer precision back on restores them.
                 if cur[1] != 0 || cur[2] != 0 {
                     backup["accel_on"] = serde_json::json!([cur[0], cur[1], cur[2]]);
-                    write_json("mouse-backup.json", &backup);
+                    write_json("mouse-backup.json", &backup)?;
                 }
                 let th = [0i32, 0, 0];
                 unsafe {
@@ -2238,6 +2277,12 @@ pub async fn startup_set(id: String, on: bool) -> Result<(), String> {
     blocking(move || startup_set_sync(id, on)).await?
 }
 
+/// A startup-folder entry is one file name: no separators, drive or parent references, so it cannot
+/// reach outside the Startup folder (or its KitDisabled subfolder).
+fn startup_file_name_ok(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['\\', '/', ':']) && std::path::Path::new(name).file_name() == Some(std::ffi::OsStr::new(name))
+}
+
 fn startup_set_sync(id: String, on: bool) -> Result<(), String> {
     if let Some(rest) = id.strip_prefix("reg|") {
         let parts: Vec<&str> = rest.splitn(3, '|').collect();
@@ -2266,6 +2311,9 @@ fn startup_set_sync(id: String, on: bool) -> Result<(), String> {
             return Err("Bad item".into());
         }
         let (scope, name) = (parts[0], parts[1]);
+        if !startup_file_name_ok(name) {
+            return Err("Bad item".into());
+        }
         if scope == "common" && !on {
             return Err("This item belongs to all users. Disabling it needs administrator rights.".into());
         }
@@ -2381,12 +2429,49 @@ mod tests {
         assert_eq!(parse_reg_id("folder|user|x.lnk"), None);
     }
 
+    /// AUD-033: a startup-folder item name is one file name.
+    #[test]
+    fn startup_names_cannot_escape_the_folder() {
+        assert!(startup_file_name_ok("App.lnk"));
+        assert!(startup_file_name_ok("My App (x86).lnk"));
+        for bad in ["", ".", "..", r"..\evil.lnk", "../evil.lnk", r"sub\a.lnk", r"C:\x.lnk", "C:x.lnk", "a:b"] {
+            assert!(!startup_file_name_ok(bad), "accepted {bad:?}");
+        }
+        assert!(startup_set_sync(r"folder|user|..\evil.lnk".into(), false).is_err());
+    }
+
+    /// AUD-035: a state file that cannot be written is an error, and a good write replaces the old one.
+    #[test]
+    fn write_json_reports_failure() {
+        let dir = std::env::temp_dir().join(format!("kit-wj-{}-{}", std::process::id(), now_ms()));
+        let v = serde_json::json!({ "a": 1 });
+        assert!(write_json_in(&dir, "x.json", &v).is_err(), "missing folder must be an error");
+        std::fs::create_dir_all(&dir).unwrap();
+        write_json_in(&dir, "x.json", &v).unwrap();
+        write_json_in(&dir, "x.json", &serde_json::json!({ "a": 2 })).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("x.json")).unwrap(), r#"{"a":2}"#);
+        // a directory squatting on the target name makes the swap fail
+        std::fs::create_dir_all(dir.join("y.json")).unwrap();
+        assert!(write_json_in(&dir, "y.json", &v).is_err());
+        assert!(!dir.join("y.json.tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// AUD-036: elevated helpers are started from the system folder by absolute path.
+    #[test]
+    fn elevated_programs_get_absolute_system_paths() {
+        let p = system_exe("reg.exe");
+        assert!(p.to_ascii_lowercase().ends_with(r"\system32\reg.exe"), "{p}");
+        assert!(std::path::Path::new(&p).is_absolute());
+        assert_eq!(system_exe(r"C:\x\y.exe"), r"C:\x\y.exe");
+    }
+
     #[test]
     fn reg_roundtrip_hkcu() {
         if !cfg!(windows) {
             return;
         }
-        let key = r"Software\Kit\SelfTest";
+        let key = &format!(r"Software\Kit\SelfTest\Reg-{}", std::process::id());
         reg::set_string(HKEY_CURRENT_USER, key, Some("a"), "hello").unwrap();
         assert_eq!(reg::get_string(HKEY_CURRENT_USER, key, Some("a")).as_deref(), Some("hello"));
         reg::set_dword(HKEY_CURRENT_USER, key, Some("d"), 7).unwrap();
@@ -2395,7 +2480,7 @@ mod tests {
         assert!(v.iter().any(|(n, x)| n == "a" && x == "hello"));
         reg::delete_value(HKEY_CURRENT_USER, key, "a").unwrap();
         assert!(reg::get_string(HKEY_CURRENT_USER, key, Some("a")).is_none());
-        let _ = reg::delete_tree(HKEY_CURRENT_USER, r"Software\Kit\SelfTest");
+        let _ = reg::delete_tree(HKEY_CURRENT_USER, key);
         assert!(!reg::exists(HKEY_CURRENT_USER, key));
     }
 }

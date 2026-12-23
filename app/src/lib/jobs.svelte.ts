@@ -1,7 +1,8 @@
 // Job queue. Jobs live here (not in the tool screens) so they keep running when you switch tools.
 import {
-  cancelProcess, exiftoolRun, fileSize, keepAwake, makeOutputDir, newProcId, removeFile, reveal, runProcess, tempDir, uniquePath, joinPath,
+  cancelProcess, exiftoolRun, fileSize, keepAwake, makeOutputDir, newProcId, recycle, removeFile, reveal, runProcess, tempDir, uniquePath, joinPath,
 } from "./backend";
+import { partialsToClean } from "./toolsafety";
 import { lastLines } from "./media";
 import { settings } from "./state.svelte";
 import type { InFile, Job, RunCtx, ToolDef } from "./types";
@@ -79,6 +80,15 @@ async function run(job: Job, tool: ToolDef, files: InFile[], opts: Record<string
     return;
   }
 
+  /** Output paths handed out by `ctx.out()` for the unit that is running; whatever is not a registered result when the unit fails is partial. */
+  let owned: string[] = [];
+  const discardPartials = async () => {
+    const stale = partialsToClean(owned, job.outputs);
+    owned = [];
+    if (!stale.length) return;
+    // Recycle Bin, never a permanent delete; a missing path is skipped by the command.
+    await recycle(stale).catch((e) => job.notes.push(`Could not remove unfinished output: ${e}`));
+  };
   const isCancelled = () => cancelFlags.get(job.id) === true;
   let unitIndex = 0;
   const units = tool.batch === "all" ? 1 : files.length;
@@ -102,6 +112,7 @@ async function run(job: Job, tool: ToolDef, files: InFile[], opts: Record<string
     },
     async out(name) {
       const p = await uniquePath(job.outDir, name);
+      if (job.outDir) owned.push(p);
       return p;
     },
     async tmp(name) {
@@ -177,13 +188,20 @@ async function run(job: Job, tool: ToolDef, files: InFile[], opts: Record<string
     if (tool.batch === "all") {
       job.files.forEach((f) => (f.status = "running"));
       job.statusText = `${tool.name}…`;
-      await tool.runAll!(files, ctx(null));
+      try {
+        await tool.runAll!(files, ctx(null));
+      } catch (e) {
+        await discardPartials();
+        throw e;
+      }
+      owned = [];
       job.files.forEach((f) => ((f.status = "done"), (f.progress = 1)));
     } else {
       for (let i = 0; i < files.length; i++) {
         if (isCancelled()) break;
         unitIndex = i;
         unitProgress = 0;
+        owned = [];
         const jf = job.files[i];
         jf.status = "running";
         job.statusText = files.length > 1 ? `${i + 1} of ${files.length}: ${files[i].name}` : files[i].name;
@@ -192,6 +210,7 @@ async function run(job: Job, tool: ToolDef, files: InFile[], opts: Record<string
           jf.status = "done";
           jf.progress = 1;
         } catch (e) {
+          await discardPartials();
           if (e instanceof Cancelled) {
             jf.status = "cancelled";
             break;

@@ -48,10 +48,20 @@
     if (idx >= files.length) idx = Math.max(0, files.length - 1);
   });
 
-  // Reset the sample window when the file changes.
+  // Reset the sample window when the file changes. Drop the previous file's metadata and result first, so
+  // the render effect waits for fresh metadata instead of using the old duration and sample window.
   $effect(() => {
     const f = file;
     if (!f) return;
+    meta = null;
+    beforeRevoke?.();
+    afterRevoke?.();
+    beforeRevoke = afterRevoke = null;
+    before = "";
+    after = "";
+    stats = "";
+    note = "";
+    err = "";
     let live = true;
     probe(f.path)
       .then((p) => {

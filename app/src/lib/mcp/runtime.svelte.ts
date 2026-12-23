@@ -10,6 +10,7 @@ import { TOOLS } from "../tools";
 import type { InFile, Job, ToolDef } from "../types";
 import { exposable, type Entry } from "./catalog";
 import { HEADLESS } from "./headless";
+import { serialQueue } from "./serial";
 import { McpServer, type Canon, type ClientInfo, type JobHandle, type JobOutcome, type LogEntry, type McpHost } from "./server";
 
 export interface Prompt {
@@ -73,7 +74,10 @@ const host: McpHost = {
       throw new Error(String(e));
     }
   },
-  listFiles: async (dir, limit) => (await invoke<{ path: string; size: number; is_dir: boolean }[]>("mcp_list_files", { dir, allowed: allowedFolders(), limit })).map((c) => ({ path: c.path, size: c.size, isDir: false })),
+  listFiles: async (dir, limit, accept) => {
+    const r = await invoke<{ files: { path: string; size: number; is_dir: boolean }[]; truncated: boolean }>("mcp_list_files", { dir, allowed: allowedFolders(), limit, accept });
+    return { files: r.files.map((c) => ({ path: c.path, size: c.size, isDir: false })), truncated: r.truncated };
+  },
   startJob: (tool: ToolDef, files: InFile[], opts, o): JobHandle => {
     const job = startJob(tool, files, opts, { outRoot: o.outRoot, origin: o.client });
     const done = new Promise<JobOutcome>((resolve) => {
@@ -129,11 +133,16 @@ async function attach() {
   return server;
 }
 
-/** (Re)start or stop the server to match Settings. Safe to call whenever a switch changes. */
-export async function applyMcp() {
+/** Start/stop requests run one after the other: two overlapping ones (port changed twice, HTTP toggled while starting) must not race on the pipe name and the port. */
+const queued = serialQueue();
+
+/** (Re)start or stop the server to match Settings. Safe to call whenever a switch changes; each call looks at the Settings as they are when its turn comes. */
+export const applyMcp = () => queued(applyNow);
+
+async function applyNow() {
   const s = settings.mcp;
   if (!s.enabled) {
-    await stopMcp();
+    await stopNow();
     return;
   }
   await attach();
@@ -145,7 +154,9 @@ export async function applyMcp() {
   }
 }
 
-export async function stopMcp() {
+export const stopMcp = () => queued(stopNow);
+
+async function stopNow() {
   server?.stop();
   await invoke("mcp_stop").catch(() => {});
   Object.assign(mcp, { running: false, pipe: "", httpPort: null, errors: [], clients: [] });

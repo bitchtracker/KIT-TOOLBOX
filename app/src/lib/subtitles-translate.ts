@@ -10,9 +10,9 @@ const EOL = /\r\n|\n|\r/;
 const ARROW = /^\s*(?:\d+:)?\d{1,2}:\d{1,2}(?:[.,]\d{1,3})?\s*-->\s*(?:\d+:)?\d{1,2}:\d{1,2}(?:[.,]\d{1,3})?/;
 
 /** Placeholder rule for SRT/VTT cue text: tags, ASS-style overrides some SRT files carry, entities, and the line breaks. */
-export const CUE_TOKEN = /<\/?[a-zA-Z][^>\n]*>|<\d{1,2}:\d{2}(?::\d{2})?[.,]\d{1,3}>|\{\\[^}\n]*\}|&(?:amp|lt|gt|nbsp|lrm|rlm);|[ \t]*(?:\r\n|\n|\r)[ \t]*/;
+export const CUE_TOKEN = /<\/?[a-zA-Z][^<>\n]*>|<\d{1,2}:\d{2}(?::\d{2})?[.,]\d{1,3}>|\{\\[^{}\n]*\}|&(?:amp|lt|gt|nbsp|lrm|rlm);|(?<![ \t])[ \t]*(?:\r\n|\n|\r)[ \t]*/;
 /** Placeholder rule for ASS text: override blocks `{...}` and \N \n \h. */
-export const ASS_TOKEN = /\{[^}]*\}|\\[Nnh]/;
+export const ASS_TOKEN = /\{[^{}]*\}|\\[Nnh]/;
 
 export function subFormat(name: string, text?: string): SubFormat | null {
   const e = /\.([a-z0-9]+)$/i.exec(name)?.[1].toLowerCase();

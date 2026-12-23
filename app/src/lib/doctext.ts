@@ -26,7 +26,31 @@ const BLOCK_CHARS = 3000;
 
 /** Collapse runs of blank lines and trailing spaces. */
 export function tidy(s: string): string {
-  return s.replace(/\r\n?/g, "\n").replace(/[ \t\u00a0]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  // trailing blanks are cut by hand: a regex rescans a long blank run from every start position
+  const lines = s.replace(/\r\n?/g, "\n").split("\n");
+  for (let k = 0; k < lines.length - 1; k++) {
+    const l = lines[k];
+    let e = l.length;
+    while (e > 0 && (l[e - 1] === " " || l[e - 1] === "\t" || l[e - 1] === "\u00a0")) e--;
+    if (e < l.length) lines[k] = l.slice(0, e);
+  }
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** Text of a Markdown ATX heading line (`## Title ##`), or null. Linear: the regex form backtracks over blank runs. */
+export function mdHeadingText(l: string): string | null {
+  let n = 0;
+  while (n < l.length && l[n] === "#") n++;
+  if (n < 1 || n > 6 || n >= l.length || !/\s/.test(l[n])) return null;
+  let b = n;
+  while (b < l.length && /\s/.test(l[b])) b++;
+  let e = l.length;
+  while (e > b && /\s/.test(l[e - 1])) e--;
+  if (e === b) return b - n >= 2 ? l[b - 1] : null; // "#" + blanks only: the last blank is the text
+  let t = e;
+  while (t > b && l[t - 1] === "#") t--;
+  while (t > b && /\s/.test(l[t - 1])) t--;
+  return t === b ? l[b] : l.slice(b, t);
 }
 
 /** Group paragraphs into blocks of about `BLOCK_CHARS`, labelled "Part n" (a single block is just "Text"). */
@@ -73,8 +97,8 @@ export function markdownSections(md: string): DocSection[] {
   let fence = false;
   for (const l of lines) {
     if (/^\s*(```|~~~)/.test(l)) fence = !fence;
-    const h = !fence ? /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(l) : null;
-    items.push(h ? { heading: h[1].replace(/[*_`]/g, ""), text: "" } : { text: l });
+    const h = !fence ? mdHeadingText(l) : null;
+    items.push(h !== null ? { heading: h.replace(/[*_`]/g, ""), text: "" } : { text: l });
   }
   const secs = headingSections(items);
   return secs.length > 1 || secs[0]?.label !== "Beginning" ? secs : blockSections(md);

@@ -376,6 +376,12 @@ export async function downloadEngineNow(allowUnverified = false) {
   const id = engineDialog.id;
   if (!id) return;
   const name = rowOf(id)?.name ?? id;
+  if (eng.installing[id]) {
+    // the background updater is on it already; a second install of the same engine would fight over its folder
+    Object.assign(engineDialog, { phase: "error", error: `${name} is being updated right now. Try again in a moment.` });
+    return;
+  }
+  eng.installing[id] = true;
   Object.assign(engineDialog, { phase: "working", step: "downloading", done: 0, total: 0, error: "" });
   const un = await listen<{ id: string; step: string; done: number; total: number }>("engine-progress", (e) => {
     if (e.payload.id !== id) return;
@@ -407,6 +413,7 @@ export async function downloadEngineNow(allowUnverified = false) {
     }
   } finally {
     un();
+    eng.installing[id] = false;
   }
 }
 

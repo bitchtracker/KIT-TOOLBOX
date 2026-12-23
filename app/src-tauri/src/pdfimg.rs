@@ -68,8 +68,29 @@ fn encode_jpeg(img: &DynamicImage, quality: u8) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Largest raw image (width x height x components) Kit decodes: a 512 MB cap, whatever the PDF claims.
+const MAX_IMAGE_BYTES: usize = 512 * 1024 * 1024;
+
+/// A positive Width/Height entry of an image dictionary (negative or huge values are not images Kit decodes).
+fn dimension(st: &Stream, key: &[u8]) -> Option<u32> {
+    let v = st.dict.get(key).ok()?.as_i64().ok()?;
+    u32::try_from(v).ok().filter(|&n| n > 0)
+}
+
+/// Raw byte size of a `w` x `h` image with `ncomp` 8-bit components; None on overflow or above the cap.
+fn raw_size(w: u32, h: u32, ncomp: u8) -> Option<usize> {
+    (w as usize).checked_mul(h as usize)?.checked_mul(ncomp as usize).filter(|&n| n <= MAX_IMAGE_BYTES)
+}
+
+/// Decode the stream's filters, giving up as soon as the output would pass `limit` bytes
+/// (a few KB of Flate data can claim to inflate to many GB).
+fn inflate_limited(st: &Stream, limit: usize) -> Option<Vec<u8>> {
+    st.decompressed_content_with_limit(limit).ok()
+}
+
 pub fn compress_pdf_images(input: &str, output: &str, quality: u8, max_dim: u32) -> Result<PdfImageStats, String> {
-    let mut doc = Document::load(input).map_err(|e| format!("Could not open the PDF: {e}"))?;
+    crate::fsops::reject_same(input, output)?;
+    let mut doc = load_bounded(input)?;
     if doc.is_encrypted() {
         return Err("This PDF is password-protected. Remove the password first.".into());
     }
@@ -92,19 +113,18 @@ pub fn compress_pdf_images(input: &str, output: &str, quality: u8, max_dim: u32)
             continue;
         }
         let Some(ncomp) = components(&doc, &stream) else { continue };
-        let w = stream.dict.get(b"Width").and_then(|o| o.as_i64()).unwrap_or(0) as u32;
-        let h = stream.dict.get(b"Height").and_then(|o| o.as_i64()).unwrap_or(0) as u32;
+        let (Some(w), Some(h)) = (dimension(&stream, b"Width"), dimension(&stream, b"Height")) else { continue };
         if w < 64 || h < 64 || (w as u64) * (h as u64) < 16_384 {
             continue;
         }
+        let Some(need) = raw_size(w, h, ncomp) else { continue };
         let f = filters(&stream);
         let old_len = stream.content.len();
         let decoded: Option<DynamicImage> = if f == [b"DCTDecode".to_vec()] {
             image::load_from_memory_with_format(&stream.content, image::ImageFormat::Jpeg).ok()
         } else if f == [b"FlateDecode".to_vec()] || f.is_empty() {
-            let raw = if f.is_empty() { Some(stream.content.clone()) } else { stream.decompressed_content().ok() };
+            let raw = if f.is_empty() { Some(stream.content.clone()) } else { inflate_limited(&stream, need) };
             raw.and_then(|raw| {
-                let need = (w as usize) * (h as usize) * ncomp as usize;
                 if raw.len() < need {
                     return None;
                 }
@@ -141,8 +161,20 @@ pub fn compress_pdf_images(input: &str, output: &str, quality: u8, max_dim: u32)
         s.allows_compression = false;
         doc.objects.insert(id, Object::Stream(s));
     }
-    doc.save(output).map_err(|e| format!("Could not write the PDF: {e}"))?;
+    let target = std::path::Path::new(output);
+    let tmp = crate::fsops::tmp_for(target);
+    if let Err(e) = doc.save(&tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("Could not write the PDF: {e}"));
+    }
+    crate::fsops::commit(&tmp, target)?;
     Ok(stats)
+}
+
+/// Load a PDF with every stream bounded while it loads (object/xref streams may not inflate past 256 MB).
+fn load_bounded(input: &str) -> Result<Document, String> {
+    let opts = lopdf::LoadOptions { max_decompressed_size: Some(lopdf::DEFAULT_MAX_DECOMPRESSED_SIZE), ..Default::default() };
+    Document::load_with_options(input, opts).map_err(|e| format!("Could not open the PDF: {e}"))
 }
 
 
@@ -157,7 +189,7 @@ pub struct ExtractStats {
 /// loss); 8-bit gray/RGB images are written as PNG. Soft masks and tiny images are skipped.
 pub fn extract_pdf_images(input: &str, out_dir: &str, min_size: u32) -> Result<ExtractStats, String> {
     use std::collections::{BTreeMap, HashSet};
-    let doc = Document::load(input).map_err(|e| format!("Could not open the PDF: {e}"))?;
+    let doc = load_bounded(input)?;
     if doc.is_encrypted() {
         return Err("This PDF is password-protected. Remove the password first.".into());
     }
@@ -196,8 +228,10 @@ pub fn extract_pdf_images(input: &str, out_dir: &str, min_size: u32) -> Result<E
     let mut counter: BTreeMap<u32, u32> = BTreeMap::new();
     for id in ids {
         let Ok(Object::Stream(st)) = doc.get_object(id) else { continue };
-        let w = st.dict.get(b"Width").and_then(|o| o.as_i64()).unwrap_or(0) as u32;
-        let h = st.dict.get(b"Height").and_then(|o| o.as_i64()).unwrap_or(0) as u32;
+        let (Some(w), Some(h)) = (dimension(st, b"Width"), dimension(st, b"Height")) else {
+            stats.skipped += 1;
+            continue;
+        };
         if w < min_size || h < min_size {
             stats.skipped += 1;
             continue;
@@ -216,15 +250,20 @@ pub fn extract_pdf_images(input: &str, out_dir: &str, min_size: u32) -> Result<E
             } else {
                 let mut tmp = st.clone();
                 tmp.dict.set("Filter", Object::Array(f[..f.len() - 1].iter().map(|n| Object::Name(n.clone())).collect()));
-                tmp.decompressed_content().ok()
+                inflate_limited(&tmp, MAX_IMAGE_BYTES)
             };
             (ext, data)
         } else {
             let bpc = st.dict.get(b"BitsPerComponent").and_then(|o| o.as_i64()).unwrap_or(8);
-            let raw = if f.is_empty() { Some(st.content.clone()) } else { st.decompressed_content().ok() };
+            let need = components(&doc, st).and_then(|c| raw_size(w, h, c));
+            let raw = match need {
+                _ if f.is_empty() => Some(st.content.clone()),
+                Some(n) => inflate_limited(st, n),
+                None => None,
+            };
             let png = match (components(&doc, st), raw, bpc) {
                 (Some(c), Some(raw), 8) => {
-                    let need = (w as usize) * (h as usize) * c as usize;
+                    let need = need.unwrap_or(usize::MAX);
                     if raw.len() < need {
                         None
                     } else {
@@ -245,12 +284,96 @@ pub fn extract_pdf_images(input: &str, out_dir: &str, min_size: u32) -> Result<E
         };
         match bytes {
             Some(b) if !b.is_empty() => {
-                let path = std::path::Path::new(out_dir).join(format!("{stem}.{ext}"));
-                std::fs::write(&path, b).map_err(|e| e.to_string())?;
+                // never replace what an earlier run (or the user) left in the folder: "name (2).ext" instead
+                let path = crate::unique_path_in(std::path::Path::new(out_dir), &format!("{stem}.{ext}"));
+                crate::fsops::write_atomic(&path, &b)?;
                 stats.saved.push(path.to_string_lossy().to_string());
             }
             _ => stats.skipped += 1,
         }
     }
     Ok(stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lopdf::dictionary;
+
+    fn pdf_with_image(w: i64, h: i64, data: Vec<u8>, compress: bool) -> Document {
+        let mut doc = Document::with_version("1.5");
+        let d = dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => w, "Height" => h,
+            "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
+        };
+        let mut st = Stream::new(d, data);
+        if compress {
+            st.compress().unwrap();
+        }
+        doc.add_object(st);
+        let pages = doc.add_object(dictionary! { "Type" => "Pages", "Kids" => Object::Array(vec![]), "Count" => 0 });
+        let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", root);
+        doc
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("kit-pdfimg-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// AUD-023: a stream that inflates far beyond what its dimensions allow is refused while inflating, not after.
+    #[test]
+    fn flate_bomb_is_refused_by_the_limit() {
+        let bomb = pdf_with_image(100, 100, vec![0u8; 64 << 20], true);
+        let st = bomb.objects.values().find_map(|o| o.as_stream().ok()).unwrap();
+        assert!(st.content.len() < 200_000, "test data should compress to a few KB");
+        assert!(inflate_limited(st, 100 * 100 * 3).is_none());
+        let honest = pdf_with_image(100, 100, vec![7u8; 100 * 100 * 3], true);
+        let st = honest.objects.values().find_map(|o| o.as_stream().ok()).unwrap();
+        assert_eq!(inflate_limited(st, 100 * 100 * 3).map(|v| v.len()), Some(30000));
+    }
+
+    /// AUD-023: hostile dimensions neither wrap nor panic.
+    #[test]
+    fn hostile_dimensions_are_rejected_without_overflow() {
+        assert_eq!(raw_size(u32::MAX, u32::MAX, 3), None);
+        assert_eq!(raw_size(20_000, 20_000, 3), None); // 1.2 GB
+        assert_eq!(raw_size(100, 100, 3), Some(30000));
+        let doc = pdf_with_image(-5, 4_000_000_000, vec![0; 16], false);
+        let st = doc.objects.values().find_map(|o| o.as_stream().ok()).unwrap();
+        assert_eq!(dimension(st, b"Width"), None);
+        let doc = pdf_with_image(100, 0, vec![0; 16], false);
+        let st = doc.objects.values().find_map(|o| o.as_stream().ok()).unwrap();
+        assert_eq!(dimension(st, b"Height"), None);
+    }
+
+    #[test]
+    fn compress_survives_a_bomb_and_never_overwrites_its_input() {
+        let d = scratch("compress");
+        let (inp, out) = (d.join("in.pdf"), d.join("out.pdf"));
+        pdf_with_image(8000, 8000, vec![0u8; 32 << 20], true).save(&inp).unwrap();
+        let st = compress_pdf_images(&inp.to_string_lossy(), &out.to_string_lossy(), 70, 0).unwrap();
+        assert_eq!((st.images, st.recompressed), (1, 0));
+        assert!(out.exists());
+        assert!(compress_pdf_images(&inp.to_string_lossy(), &inp.to_string_lossy(), 70, 0).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// AUD-021: extracting twice into one folder keeps the first run's files.
+    #[test]
+    fn extract_twice_keeps_earlier_images() {
+        let d = scratch("extract");
+        let inp = d.join("in.pdf");
+        pdf_with_image(100, 100, vec![9u8; 100 * 100 * 3], false).save(&inp).unwrap();
+        let out = d.join("images");
+        let first = extract_pdf_images(&inp.to_string_lossy(), &out.to_string_lossy(), 1).unwrap();
+        let second = extract_pdf_images(&inp.to_string_lossy(), &out.to_string_lossy(), 1).unwrap();
+        assert_eq!((first.saved.len(), second.saved.len()), (1, 1));
+        assert_ne!(first.saved[0], second.saved[0]);
+        assert!(std::path::Path::new(&first.saved[0]).exists() && std::path::Path::new(&second.saved[0]).exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

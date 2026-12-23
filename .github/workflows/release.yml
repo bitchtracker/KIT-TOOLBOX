@@ -1,6 +1,11 @@
-# Builds the Windows installer and the portable zip and attaches them to a GitHub Release when a version tag is pushed:
+# Builds the Windows installer and the portable zip and attaches them (with SHA256SUMS) to a GitHub Release when a version
+# tag is pushed:
 #   git tag v0.19.0 && git push origin v0.19.0
-# The tag must match the version in app/src-tauri/tauri.conf.json.
+# The tag must be on the default branch, and every version file must agree with it (tauri.conf.json, package.json and the
+# Cargo.toml of Kit and of kit-mcp).
+#
+# Every third-party action is pinned to a commit (the comment names the release it was taken from); update them on purpose.
+# The build job only reads the repository; only the publish job may write (create the release).
 name: Release
 
 on:
@@ -8,33 +13,48 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  windows:
+  build:
     runs-on: windows-latest
     defaults:
       run:
         shell: bash
         working-directory: app
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
 
-      - name: Tag matches the app version
+      - name: The tag is on the default branch and matches every version file
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          v=$(node -p "require('./src-tauri/tauri.conf.json').version")
-          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME does not match version $v"; exit 1; }
+          set -e
+          git branch -r --contains "$GITHUB_SHA" | grep -qx "  origin/$DEFAULT_BRANCH" || { echo "Tag $GITHUB_REF_NAME is not on $DEFAULT_BRANCH"; exit 1; }
+          want="${GITHUB_REF_NAME#v}"
+          cargo_version() { sed -n 's/^version *= *"\(.*\)"/\1/p' "$1" | head -n 1; }
+          for pair in \
+            "tauri.conf.json:$(node -p "require('./src-tauri/tauri.conf.json').version")" \
+            "package.json:$(node -p "require('./package.json').version")" \
+            "src-tauri/Cargo.toml:$(cargo_version src-tauri/Cargo.toml)" \
+            "kit-mcp/Cargo.toml:$(cargo_version kit-mcp/Cargo.toml)"; do
+            [ "${pair#*:}" = "$want" ] || { echo "${pair%%:*} says ${pair#*:}, the tag says $want"; exit 1; }
+          done
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: app/package-lock.json
 
-      # the ref of this action selects the Rust toolchain (it has no major-version tags)
-      - uses: dtolnay/rust-toolchain@stable
+      # the ref of this action selects the Rust toolchain (it has no version tags): the commit pins the action, `toolchain` the compiler channel
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
 
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: app/src-tauri
 
@@ -47,19 +67,33 @@ jobs:
       - name: Download and verify the bundled engines (ffmpeg, qpdf, 7-Zip, ExifTool, RNNoise model)
         run: bash scripts/fetch-engines.sh
 
-      - run: npm ci
+      # dependency install scripts do not run: the build needs none of them
+      - run: npm ci --ignore-scripts
 
       - name: Unit tests
-        run: |
-          set -e
-          for f in scripts/unit/*.test.ts; do
-            echo "== $f"
-            node "$f"
-          done
+        run: npm run test:unit
+
+      - name: Type-check the unit tests
+        run: npm run check:tests
 
       - name: Rust tests
         working-directory: app/src-tauri
         run: cargo test --lib
+
+      # cargo-deny 0.22.3 from its GitHub release, checked against a pinned SHA-256 before it runs.
+      # Banned/unknown sources block the release. Advisories and licences are reported but do not block it yet:
+      # they fail today (unmaintained `chrono` via lopdf, and licences to decide) and are tracked in the audit.
+      - name: Dependency policy (cargo deny)
+        working-directory: app/src-tauri
+        run: |
+          set -e
+          base="cargo-deny-0.22.3-x86_64-pc-windows-msvc"
+          curl -fsSL -o "$RUNNER_TEMP/cargo-deny.tgz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/$base.tar.gz"
+          echo "244ce1116e926a0c16dec32fffcaac92f6580c14768c8609c3be6861291d724c  $RUNNER_TEMP/cargo-deny.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/cargo-deny.tgz" -C "$RUNNER_TEMP"
+          deny="$RUNNER_TEMP/$base/cargo-deny.exe"
+          "$deny" check bans sources
+          "$deny" check advisories licenses || echo "::warning::cargo deny reports advisories or licences to review"
 
       - name: Build the installer
         run: npx tauri build
@@ -67,9 +101,41 @@ jobs:
       - name: Build the portable zip
         run: node scripts/build-portable.mjs
 
+      - name: Check the portable package contents
+        run: node scripts/portable-test.mjs --package-only
+
+      - name: Collect the release files
+        run: |
+          set -e
+          mkdir -p ../release-files
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe src-tauri/target/release/bundle/portable/*-portable.zip ../release-files/
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-files
+          path: release-files/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-files
+          path: release-files
+
+      # SHA256SUMS lets anyone check a download (`sha256sum -c SHA256SUMS`). The installer is not code-signed: that needs a
+      # certificate, which the project does not have yet (Windows SmartScreen will warn).
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" src-tauri/target/release/bundle/nsis/*-setup.exe src-tauri/target/release/bundle/portable/*-portable.zip \
-            --title "Kit ${GITHUB_REF_NAME#v}" --generate-notes
+          set -e
+          cd release-files
+          sha256sum *-setup.exe *-portable.zip > SHA256SUMS
+          cat SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --title "Kit ${GITHUB_REF_NAME#v}" --generate-notes *-setup.exe *-portable.zip SHA256SUMS

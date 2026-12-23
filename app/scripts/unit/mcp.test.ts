@@ -70,7 +70,7 @@ function fake(over: Partial<McpSettings> = {}): Fake {
       if (!c) throw new Error(`outside: ${p} is not inside an allowed folder.`);
       return c;
     },
-    listFiles: async () => [FILES["C:\\media\\a.mp4"], FILES["C:\\media\\b.mkv"], FILES["C:\\media\\notes.txt"]],
+    listFiles: async () => ({ files: [FILES["C:\\media\\a.mp4"], FILES["C:\\media\\b.mkv"], FILES["C:\\media\\notes.txt"]], truncated: false }),
     startJob: (tl, files, opts, o) => {
       f.started.push({ tool: tl.id, files: files.map((x) => x.path), opts, outRoot: o.outRoot });
       f.job.cancelled = false;
@@ -259,6 +259,31 @@ t("file tool: folders expand to the matching files; duplicates and wrong types h
   assert.equal(bad.result.isError, true);
   assert.match(bad.result.content[0].text, /does not accept this kind of file/);
   assert.equal(f.started.length, 1);
+});
+
+t("AUD-048: a folder whose listing is truncated fails the call instead of processing a subset; the accepted extensions reach the lister", async () => {
+  const f = fake();
+  const asked: { limit: number; accept: string[] }[] = [];
+  let truncated = true;
+  f.host.listFiles = async (_d, limit, accept) => {
+    asked.push({ limit, accept });
+    return { files: [FILES["C:\\media\\a.mp4"]], truncated };
+  };
+  f.server.open("pipe-1", "stdio");
+  const r = await call(f, "compress_video", { files: ["C:\\media"] });
+  assert.equal(r.result.isError, true);
+  assert.match(r.result.content[0].text, /more than 2000 matching files/);
+  assert.equal(f.started.length, 0, "nothing ran on a partial list");
+  assert.equal(asked[0].limit, 2000);
+  assert.ok(asked[0].accept.length > 0 && asked[0].accept.every((x) => !x.startsWith("*")), `the tool's own extensions are filtered in the walk: ${asked[0].accept}`);
+  truncated = false;
+  await call(f, "compress_video", { files: ["C:\\media"] }, 2);
+  assert.equal(f.started.length, 1);
+});
+
+t("AUD-088: drive roots and network paths in saved settings are dropped on load", () => {
+  const n = normalizeMcp({ allowedFolders: ["C:\\", "d:/", "\\\\server\\share", "C:\\media", "C:\\Users\\jdoe\\Documents"] });
+  assert.deepEqual(n.allowedFolders, ["C:\\media", "C:\\Users\\jdoe\\Documents"]);
 });
 
 t("file tool: argument errors are results the agent can read, and nothing runs", async () => {

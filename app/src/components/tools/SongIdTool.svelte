@@ -6,7 +6,7 @@
   import ToolHeader from "../ToolHeader.svelte";
   import {
     baseName, cancelProcess, engines, extOf, fileSize, listDir, makeDir, makeOutputDir, newProcId, readFile, removeFile, runCapture, runProcess,
-    songidAnalyze, songidCancel, songidLookup, songidOpen, songidRecognize, songidSample, stemOf, tempDir, uniquePath, writeFile, type SongIdTestHook,
+    songidAnalyze, songidArtwork, songidCancel, songidLookup, songidOpen, songidRecognize, songidSample, stemOf, tempDir, uniquePath, writeFile, type SongIdTestHook,
   } from "../../lib/backend";
   import { AUDIO_EXT, VIDEO_EXT, fmtBytes, lastLines, parseTime } from "../../lib/media";
   import { settings, toast } from "../../lib/state.svelte";
@@ -50,6 +50,21 @@
   type Phase = "idle" | "decoding" | "fingerprint" | "sending" | "details";
   let phase = $state<Phase>("idle");
   let result = $state<SongMatch | null>(null);
+  /** cover art by URL: fetched by Rust (fixed image hosts only), shown from a local blob */
+  let art = $state<Record<string, string>>({});
+  const artAsked = new Set<string>();
+  let leaving = false;
+  function loadArt(url: string | undefined) {
+    if (!url || artAsked.has(url)) return;
+    artAsked.add(url);
+    songidArtwork(newProcId("art"), url).then((bytes) => {
+      if (!leaving) art[url] = URL.createObjectURL(new Blob([bytes]));
+    }, () => {});
+  }
+  $effect(() => {
+    loadArt(result?.artwork);
+    for (const h of linkHits) loadArt(h.match.artwork);
+  });
   let detailsNote = $state("");
   let error = $state<SongIdError | null>(null);
   let opId = "";
@@ -180,6 +195,10 @@
 
   onDestroy(() => {
     if (busy) cancel();
+    // a link scan (yt-dlp, ffmpeg, a fingerprint request every few seconds) must not go on in the background
+    if (linkBusy || linkChecking) cancelLink();
+    leaving = true;
+    for (const u of Object.values(art)) URL.revokeObjectURL(u);
     if (waveId) void songidCancel(waveId);
     releasePreview();
     loadGen++;
@@ -397,9 +416,7 @@
     }
     savingCover = true;
     try {
-      const r = await fetch(m.artwork);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const bytes = new Uint8Array(await r.arrayBuffer());
+      const bytes = await songidArtwork(newProcId("art"), m.artwork);
       const dir = await makeOutputDir(settings.outputRoot);
       const safe = `${m.title} - ${m.artist}`.replace(/[\\/:*?"<>|]/g, "_").slice(0, 120).trim() || "cover";
       const path = await uniquePath(dir, `${safe} - cover.jpg`);
@@ -866,7 +883,7 @@
     {#if result}
       <section class="panel result" id="songid-result">
         <div class="art">
-          {#if result.artwork}<img src={result.artwork} alt={`Cover of ${result.title}`} referrerpolicy="no-referrer" onerror={(e) => ((e.target as HTMLImageElement).style.display = "none")} />{/if}
+          {#if result.artwork && art[result.artwork]}<img src={art[result.artwork]} alt={`Cover of ${result.title}`} referrerpolicy="no-referrer" onerror={(e) => ((e.target as HTMLImageElement).style.display = "none")} />{/if}
           <Icon name="music" size={40} />
         </div>
         <div class="info">
@@ -988,7 +1005,7 @@
           {#each linkHits as hit, hi (hi)}
             <section class="panel result link-result" data-index={hi}>
               <div class="art">
-                {#if hit.match.artwork}<img src={hit.match.artwork} alt={`Cover of ${hit.match.title}`} referrerpolicy="no-referrer" onerror={(e) => ((e.target as HTMLImageElement).style.display = "none")} />{/if}
+                {#if hit.match.artwork && art[hit.match.artwork]}<img src={art[hit.match.artwork]} alt={`Cover of ${hit.match.title}`} referrerpolicy="no-referrer" onerror={(e) => ((e.target as HTMLImageElement).style.display = "none")} />{/if}
                 <Icon name="music" size={40} />
               </div>
               <div class="info">

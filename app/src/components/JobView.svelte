@@ -3,6 +3,7 @@
   import { baseName, openPath, reveal } from "../lib/backend";
   import { cancelJob } from "../lib/jobs.svelte";
   import { fmtBytes } from "../lib/media";
+  import { isRunnableFile } from "../lib/openguard";
   import { toast } from "../lib/state.svelte";
   import type { Job } from "../lib/types";
 
@@ -93,7 +94,7 @@
           <div class="line">
             <Icon name="file" />
             <span class="grow cut" title={o}>{baseName(o)}</span>
-            <button onclick={() => openPath(o).catch((e) => toast(String(e)))}>Open</button>
+            {#if !isRunnableFile(o)}<button onclick={() => openPath(o).catch((e) => toast(String(e)))}>Open</button>{/if}
             <button onclick={() => reveal(o).catch((e) => toast(String(e)))}>Show in folder</button>
           </div>
         {/each}

@@ -24,6 +24,8 @@ const LINK_HOSTS: &[&str] = &[
 ];
 /// Hosts metadata lookups may query (keyless, read-only).
 const LOOKUP_HOSTS: &[&str] = &["itunes.apple.com"];
+/// Cover art is at most this large (bytes).
+const MAX_ARTWORK: usize = 8 * 1024 * 1024;
 /// Longest sample the UI may request (seconds); the service only needs ~3-12 s.
 const MAX_SAMPLE_SECS: f64 = 20.0;
 
@@ -232,6 +234,8 @@ async fn http(cancel: Arc<Notify>, method: &str, url: &str, json: Option<String>
     let op = (|| -> windows::core::Result<_> {
         let filter = HttpBaseProtocolFilter::new()?;
         filter.SetAllowUI(false)?;
+        // the host was checked for this URL only: a redirect (to anywhere) is an error, not something to follow
+        filter.SetAllowAutoRedirect(false)?;
         let cache = filter.CacheControl()?;
         cache.SetReadBehavior(HttpCacheReadBehavior::NoCache)?;
         cache.SetWriteBehavior(HttpCacheWriteBehavior::NoCache)?;
@@ -332,6 +336,93 @@ pub async fn songid_lookup(state: State<'_, Arc<SongId>>, id: String, url: Strin
     r
 }
 
+/// Cover art may only come from the recognition service's own image hosts (`images.shazam.com`, Apple's `*.mzstatic.com`).
+fn artwork_host_ok(host: &str) -> bool {
+    host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') && (host == "images.shazam.com" || host.strip_suffix(".mzstatic.com").is_some_and(|p| !p.is_empty() && !p.starts_with('.')))
+}
+
+#[cfg(windows)]
+async fn fetch_image(cancel: Arc<Notify>, url: &str, timeout: Duration) -> Result<Vec<u8>, String> {
+    use windows::core::HSTRING;
+    use windows::Foundation::Uri;
+    use windows::Storage::Streams::DataReader;
+    use windows::Web::Http::Filters::{HttpBaseProtocolFilter, HttpCacheReadBehavior, HttpCacheWriteBehavior, HttpCookieUsageBehavior};
+    use windows::Web::Http::HttpClient;
+    let started = std::time::Instant::now();
+    let op = (|| -> windows::core::Result<_> {
+        let filter = HttpBaseProtocolFilter::new()?;
+        filter.SetAllowUI(false)?;
+        // the artwork host was checked for this URL only: a redirect (to anywhere) is an error, not something to follow
+        filter.SetAllowAutoRedirect(false)?;
+        let cache = filter.CacheControl()?;
+        cache.SetReadBehavior(HttpCacheReadBehavior::NoCache)?;
+        cache.SetWriteBehavior(HttpCacheWriteBehavior::NoCache)?;
+        filter.SetCookieUsageBehavior(HttpCookieUsageBehavior::NoCookies)?;
+        let client = HttpClient::Create(&filter)?;
+        client.DefaultRequestHeaders()?.UserAgent()?.TryParseAdd(&HSTRING::from(USER_AGENT))?;
+        client.GetAsync(&Uri::CreateUri(&HSTRING::from(url))?)
+    })()
+    .map_err(|e| map_http_error(&e))?;
+    let handle = op.clone();
+    let mut task = tokio::task::spawn_blocking(move || op.get());
+    let resp = tokio::select! {
+        r = &mut task => r.map_err(|e| format!("network: {e}"))?.map_err(|e| map_http_error(&e))?,
+        _ = cancel.notified() => { let _ = handle.Cancel(); return Err("cancelled: Cancelled.".into()); }
+        _ = tokio::time::sleep(timeout) => { let _ = handle.Cancel(); return Err("timeout: The cover art did not arrive in time.".into()); }
+    };
+    // (WinRT objects are not `Send`: they are dropped before the next await)
+    let read = {
+        let status = resp.StatusCode().map_err(|e| map_http_error(&e))?.0;
+        if !(200..300).contains(&status) {
+            return Err(format!("network: The cover art request failed (HTTP {status})."));
+        }
+        let content = resp.Content().map_err(|e| map_http_error(&e))?;
+        if let Ok(len) = content.Headers().and_then(|h| h.ContentLength()).and_then(|r| r.Value()) {
+            if len > MAX_ARTWORK as u64 {
+                return Err("network: The cover art is too large.".into());
+            }
+        }
+        content.ReadAsBufferAsync().map_err(|e| map_http_error(&e))?
+    };
+    drop(resp);
+    let rhandle = read.clone();
+    let left = timeout.saturating_sub(started.elapsed()).max(Duration::from_secs(1));
+    // the IBuffer is not `Send`: it is turned into bytes on the blocking thread
+    let mut rtask = tokio::task::spawn_blocking(move || -> windows::core::Result<Vec<u8>> {
+        let buf = read.get()?;
+        let reader = DataReader::FromBuffer(&buf)?;
+        let mut bytes = vec![0u8; reader.UnconsumedBufferLength()? as usize];
+        reader.ReadBytes(&mut bytes)?;
+        Ok(bytes)
+    });
+    let bytes = tokio::select! {
+        r = &mut rtask => r.map_err(|e| format!("network: {e}"))?.map_err(|e| map_http_error(&e))?,
+        _ = cancel.notified() => { let _ = rhandle.Cancel(); return Err("cancelled: Cancelled.".into()); }
+        _ = tokio::time::sleep(left) => { let _ = rhandle.Cancel(); return Err("timeout: The cover art did not arrive in time.".into()); }
+    };
+    if bytes.len() > MAX_ARTWORK {
+        return Err("network: The cover art is too large.".into());
+    }
+    Ok(bytes)
+}
+
+#[cfg(not(windows))]
+async fn fetch_image(_: Arc<Notify>, _: &str, _: Duration) -> Result<Vec<u8>, String> {
+    Err("network: Online recognition is only available on Windows.".into())
+}
+
+/// The cover art of a result (JPEG/PNG bytes), fetched here so that the webview never contacts the image host itself.
+#[tauri::command]
+pub async fn songid_artwork(state: State<'_, Arc<SongId>>, id: String, url: String) -> Result<tauri::ipc::Response, String> {
+    if !host_of(&url).is_some_and(artwork_host_ok) {
+        return Err("network: artwork host not allowed".into());
+    }
+    let cancel = state.token(&id);
+    let r = fetch_image(cancel, &url, Duration::from_secs(15)).await;
+    state.done(&id);
+    r.map(tauri::ipc::Response::new)
+}
+
 /// Open a result link (Shazam, Apple Music, Spotify, Deezer, YouTube) in the default browser.
 #[tauri::command]
 pub fn songid_open(url: String) -> Result<(), String> {
@@ -352,5 +443,26 @@ mod tests {
         assert_eq!(host_of("https://evil.com@music.apple.com/"), None);
         assert_eq!(host_of("https://music.apple.com:444/"), None);
         assert_eq!(host_of("file:///C:/x"), None);
+    }
+
+    #[test]
+    fn artwork_hosts() {
+        for ok in ["https://is1-ssl.mzstatic.com/image/thumb/Music/a.jpg", "https://images.shazam.com/coverart/x.jpg", "https://a.b.mzstatic.com/x"] {
+            assert!(host_of(ok).is_some_and(artwork_host_ok), "{ok}");
+        }
+        for bad in [
+            "http://is1-ssl.mzstatic.com/a.jpg",
+            "https://mzstatic.com/a.jpg",
+            "https://evil.example/a.jpg",
+            "https://images.shazam.com.evil.example/a.jpg",
+            "https://is1-ssl.mzstatic.com.evil.example/a.jpg",
+            "https://notmzstatic.com/a.jpg",
+            "https://evil.example\\.mzstatic.com/a.jpg",
+            "https://images.shazam.com@evil.example/a.jpg",
+            "https://images.shazam.com:8443/a.jpg",
+            "https://.mzstatic.com/a.jpg",
+        ] {
+            assert!(!host_of(bad).is_some_and(artwork_host_ok), "{bad}");
+        }
     }
 }

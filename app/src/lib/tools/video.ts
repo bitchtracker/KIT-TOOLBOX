@@ -1,4 +1,5 @@
-import { baseName, joinPath, stemOf, extOf, writeText, makeDir, fileSize } from "../backend";
+import { imageSeqPattern, reverseProblem } from "../toolsafety";
+import { baseName, stemOf, extOf, writeText, makeDir, fileSize } from "../backend";
 import { outName } from "../jobs.svelte";
 import { probe, parseTime, atempoChain, fmtTime, fmtBytes, VIDEO_EXT } from "../media";
 import { encoderOption, chooseEncoder } from "../encoder.svelte";
@@ -464,10 +465,12 @@ export const videoTools: ToolDef[] = [
     accept: VIDEO_EXT,
     batch: "each",
     keywords: "backwards rewind",
-    note: "Reversing keeps the whole clip in memory. Best for clips under a minute or two.",
+    note: "Reversing keeps the whole clip in memory as raw frames. Clips that would need more than about 2 GB are refused; cut them shorter first.",
     options: [{ key: "audio", label: "Reverse the sound too", type: "switch", default: true }, encoderOption()],
     async runEach(f, ctx) {
       const p = await probe(f.path);
+      const tooBig = reverseProblem(p);
+      if (tooBig) throw new Error(tooBig);
       const withAudio = ctx.opts.audio && p.hasAudio;
       const out = await ctx.out(outName(f, "-reversed", keepExt(f)));
       await runVideoEncode(ctx, ctx.opts, "h264", (enc) => ["-i", f.path, "-map", "0:v:0", ...(withAudio ? ["-map", "0:a:0", "-af", "areverse", ...aac("192k")] : ["-an"]),
@@ -607,7 +610,7 @@ export const videoTools: ToolDef[] = [
         : ctx.opts.mode === "count" ? [`fps=${Number(ctx.opts.count) / Math.max(p.duration, 0.1)}`] : [];
       const q = ctx.opts.format === "jpg" ? ["-q:v", "2"] : [];
       await ctx.ffmpeg(["-i", f.path, "-map", "0:v:0", ...(vf.length ? ["-vf", vf.join(",")] : []), "-fps_mode", "vfr", ...q,
-        joinPath(dir, `frame-%05d.${ctx.opts.format}`)], p.duration);
+        imageSeqPattern(dir, `frame-%05d.${ctx.opts.format}`)], p.duration);
       ctx.addOutput(dir);
     },
     network: "none",

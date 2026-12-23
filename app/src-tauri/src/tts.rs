@@ -111,8 +111,13 @@ pub async fn tts_win_synth(id: String, voice: String, rate: f64, text: String, o
             r = &mut task => r.map_err(|e| e.to_string())??,
             _ = notify.notified() => { let _ = handle.Cancel(); return Err("cancelled: Cancelled.".to_string()); }
         };
-        tokio::fs::write(&out, &bytes).await.map_err(|e| format!("Could not write {out}: {e}"))?;
-        Ok(bytes.len() as u64)
+        let len = bytes.len() as u64;
+        let target = out.clone();
+        tokio::task::spawn_blocking(move || crate::fsops::write_atomic(std::path::Path::new(&target), &bytes))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("Could not write {out}: {e}"))?;
+        Ok(len)
     }
     .await;
     cancels().lock().unwrap().remove(&id);

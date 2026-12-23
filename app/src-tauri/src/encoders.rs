@@ -107,41 +107,115 @@ fn driver_signature() -> String {
     String::new()
 }
 
-async fn test_encoder(ffmpeg: &PathBuf, id: &str) -> bool {
+/// Outcome of one test encode. Only `Works` and `Unsupported` are facts about the machine;
+/// `Unknown` (timeout, ffmpeg could not start, killed) says nothing and must not be remembered.
+#[derive(Debug, PartialEq, Clone, Copy)]
+enum Probe {
+    Works,
+    Unsupported,
+    Unknown,
+}
+
+async fn test_encoder(ffmpeg: &PathBuf, id: &str) -> Probe {
     let mut cmd: Command = crate::base_command(ffmpeg);
     cmd.args([
         "-hide_banner", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=256x256:r=30",
         "-frames:v", "15", "-pix_fmt", "yuv420p", "-c:v", id, "-f", "null", "NUL",
     ]);
-    let Ok(mut child) = cmd.spawn() else { return false };
+    let Ok(mut child) = cmd.spawn() else { return Probe::Unknown };
     match tokio::time::timeout(Duration::from_secs(12), child.wait()).await {
-        Ok(Ok(status)) => status.success(),
+        Ok(Ok(status)) => probe_from_exit(status.code()),
         _ => {
             let _ = child.kill().await;
-            false
+            Probe::Unknown
         }
     }
 }
 
-/// Detect working hardware encoders (cached; forced re-test with `force`, automatic when the driver changed).
+/// ffmpeg exits 0 when the encoder ran; any other exit code after a clean start means it is not usable here.
+/// No exit code (the process was terminated) tells us nothing.
+fn probe_from_exit(code: Option<i32>) -> Probe {
+    match code {
+        Some(0) => Probe::Works,
+        Some(_) => Probe::Unsupported,
+        None => Probe::Unknown,
+    }
+}
+
+/// What the cache is valid for: the GPU driver versions plus the ffmpeg build that ran the tests.
+fn cache_key(driver: &str, ffmpeg: &std::path::Path) -> String {
+    let meta = std::fs::metadata(ffmpeg).ok();
+    let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+    let modified = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("{driver}|{}|{len}|{modified}", ffmpeg.display())
+}
+
+/// Only a run where every probe gave a clear answer may be written to the cache.
+fn cacheable(results: &[Probe]) -> bool {
+    !results.contains(&Probe::Unknown)
+}
+
+static DETECT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Detect working hardware encoders (cached; forced re-test with `force`, automatic when the driver or ffmpeg changed).
 #[tauri::command]
-pub async fn video_encoders(app: AppHandle, force: bool) -> Result<EncoderInfo, String> {
-    let driver = driver_signature();
+pub async fn video_encoders(app: AppHandle, procs: tauri::State<'_, std::sync::Arc<crate::Procs>>, force: bool) -> Result<EncoderInfo, String> {
+    let ffmpeg = crate::resolve_program(&app, "ffmpeg")?;
+    let key = cache_key(&driver_signature(), &ffmpeg);
+    let _one_at_a_time = DETECT_LOCK.lock().await; // concurrent callers wait and then reuse the fresh cache
     if !force {
         if let Some(c) = read_cache() {
-            if c.driver == driver && c.tested_at > 0 {
+            if c.driver == key && c.tested_at > 0 {
                 return Ok(c);
             }
         }
     }
-    let ffmpeg = crate::resolve_program(&app, "ffmpeg")?;
+    let _running = crate::ProgramGuard::new(&procs, "ffmpeg");
     let mut encoders = Vec::new();
+    let mut results = Vec::new();
     for (id, label, codec, vendor) in CANDIDATES {
-        if test_encoder(&ffmpeg, id).await {
+        let r = test_encoder(&ffmpeg, id).await;
+        results.push(r);
+        if r == Probe::Works {
             encoders.push(Encoder { id: id.to_string(), label: label.to_string(), codec: codec.to_string(), vendor: vendor.to_string() });
         }
     }
-    let info = EncoderInfo { driver, encoders, tested_at: now_ms() };
-    write_cache(&info);
+    let info = EncoderInfo { driver: key, encoders, tested_at: now_ms() };
+    if cacheable(&results) {
+        write_cache(&info);
+    }
     Ok(info)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// AUD-026: a timeout / killed / failed-to-start test is not "encoder missing" and must not be cached.
+    #[test]
+    fn only_clear_answers_are_cached() {
+        assert_eq!(probe_from_exit(Some(0)), Probe::Works);
+        assert_eq!(probe_from_exit(Some(1)), Probe::Unsupported);
+        assert_eq!(probe_from_exit(None), Probe::Unknown);
+        assert!(cacheable(&[Probe::Works, Probe::Unsupported]));
+        assert!(!cacheable(&[Probe::Unsupported, Probe::Unknown]));
+    }
+
+    /// AUD-026: a different ffmpeg build or driver invalidates the cache.
+    #[test]
+    fn cache_key_changes_with_driver_and_ffmpeg() {
+        let d = std::env::temp_dir().join(format!("kit-enc-key-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("ffmpeg.exe");
+        std::fs::write(&f, b"one").unwrap();
+        let a = cache_key("drv1", &f);
+        assert_ne!(a, cache_key("drv2", &f));
+        std::fs::write(&f, b"another build").unwrap();
+        assert_ne!(a, cache_key("drv1", &f));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

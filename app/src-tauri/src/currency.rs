@@ -215,6 +215,8 @@ pub(crate) async fn http_get(cancel: Arc<Notify>, url: &str, timeout: Duration, 
     let op = (|| -> windows::core::Result<_> {
         let filter = HttpBaseProtocolFilter::new()?;
         filter.SetAllowUI(false)?;
+        // the host was checked for this URL only: a redirect (to anywhere) is an error, not something to follow
+        filter.SetAllowAutoRedirect(false)?;
         let cache = filter.CacheControl()?;
         cache.SetReadBehavior(HttpCacheReadBehavior::NoCache)?;
         cache.SetWriteBehavior(HttpCacheWriteBehavior::NoCache)?;

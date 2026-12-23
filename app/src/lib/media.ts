@@ -1,5 +1,5 @@
 // Media helpers: ffprobe parsing, time parsing/formatting, ffmpeg progress.
-import { runCapture } from "./backend";
+import { fileSize, runCapture } from "./backend";
 
 export interface Probe {
   duration: number;
@@ -23,17 +23,24 @@ export interface Probe {
   hasAlpha: boolean;
 }
 
-const probeCache = new Map<string, Promise<Probe>>();
+const probeCache = new Map<string, { size: number; p: Promise<Probe> }>();
 
-export function probe(path: string): Promise<Probe> {
-  let p = probeCache.get(path);
-  if (!p) {
-    p = doProbe(path);
-    probeCache.set(path, p);
-    p.catch(() => probeCache.delete(path));
-  }
+/** Probe a file. Results are reused while the path and file size are unchanged; a replaced or rewritten file is probed again. */
+export async function probe(path: string): Promise<Probe> {
+  const size = await fileSize(path).catch(() => -1);
+  const hit = probeCache.get(path);
+  if (hit && hit.size === size) return hit.p;
+  const p = doProbe(path);
+  const entry = { size, p };
+  probeCache.set(path, entry);
+  p.catch(() => {
+    if (probeCache.get(path) === entry) probeCache.delete(path);
+  });
   return p;
 }
+
+/** Forget what is known about a file (call after a tool overwrote it in place). */
+export const forgetProbe = (path: string) => probeCache.delete(path);
 
 async function doProbe(path: string): Promise<Probe> {
   const r = await runCapture("ffprobe", [

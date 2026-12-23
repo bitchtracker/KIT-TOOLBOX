@@ -6,11 +6,13 @@
   import { onDrop } from "../../lib/toolkit";
   import { fmtBytes } from "../../lib/media";
   import { settings, toast } from "../../lib/state.svelte";
+  import { sizeCandidates } from "../../lib/dupes";
 
   let folders = $state<string[]>([]);
   let minKb = $state(1);
   let scanning = $state(false);
   let cancel = false;
+  let stopped = $state(false); // the last scan was stopped: its results are partial
   let progress = $state({ done: 0, total: 0, phase: "" });
   let groups = $state<{ hash: string; size: number; files: FileEntry[] }[]>([]);
   let selected = $state<Record<string, boolean>>({});
@@ -33,6 +35,7 @@
   async function scan() {
     scanning = true;
     cancel = false;
+    stopped = false;
     groups = [];
     selected = {};
     confirm = false;
@@ -40,9 +43,7 @@
     try {
       const all = await expandPaths(folders);
       scannedCount = all.length;
-      const bySize = new Map<number, FileEntry[]>();
-      for (const f of all) if (f.size >= minKb * 1024) bySize.set(f.size, [...(bySize.get(f.size) ?? []), f]);
-      const candidates = [...bySize.values()].filter((g) => g.length > 1).flat();
+      const candidates = sizeCandidates(all, minKb * 1024);
       progress = { done: 0, total: candidates.length, phase: "Comparing contents…" };
       const byHash = new Map<string, FileEntry[]>();
       let skipped = 0;
@@ -54,12 +55,15 @@
           // Never group on a missing hash: an unreadable file must not look identical to another.
           if (!h || !/^[0-9a-f]{64}$/.test(h)) throw new Error("no hash");
           const k = `${f.size}:${h}`;
-          byHash.set(k, [...(byHash.get(k) ?? []), f]);
+          const g = byHash.get(k);
+          if (g) g.push(f);
+          else byHash.set(k, [f]);
         } catch {
           skipped++;
         }
         progress.done++;
       }
+      stopped = cancel;
       groups = [...byHash.entries()].filter(([, g]) => g.length > 1).map(([k, g]) => ({ hash: k, size: g[0].size, files: g })).sort((a, b) => b.size * (b.files.length - 1) - a.size * (a.files.length - 1));
       skippedCount = skipped;
       applyRule();
@@ -114,6 +118,7 @@
   const reviewRoot = () => `${settings.outputRoot}\\Removed duplicates\\${new Date().toISOString().slice(0, 10)}`;
 
   async function remove() {
+    if (stopped) return toast("The scan was stopped, so the list is incomplete. Scan again to remove duplicates.");
     if (allSelectedGroup) return toast("Every copy of a file is selected. Keep at least one.");
     if (!confirm) return (confirm = true);
     try {
@@ -182,11 +187,11 @@
     <small>{progress.phase} {progress.total ? `${progress.done} / ${progress.total}` : ""}</small>
   {:else if scannedCount}
     <div class="bar">
-      <small id="dup-summary">{scannedCount} files checked · <b>{groups.length}</b> sets of duplicates · {fmtBytes(wasted)} in extra copies{#if skippedCount} · <span class="warn">{skippedCount} unreadable files skipped</span>{/if}</small>
+      <small id="dup-summary">{#if stopped}<span class="warn">Stopped: partial results.</span> {/if}{scannedCount} files {stopped ? "found" : "checked"} · <b>{groups.length}</b> sets of duplicates · {fmtBytes(wasted)} in extra copies{#if skippedCount} · <span class="warn">{skippedCount} unreadable files skipped</span>{/if}</small>
       {#if groups.length}
         <div class="flex">
           <div class="inline-opts"><label>Keep <select bind:value={keepRule} onchange={applyRule}><option value="shortest">shortest path</option><option value="longest">longest path</option><option value="alpha">first A–Z</option></select></label></div>
-          <button id="dup-delete" class:danger={confirm} disabled={!chosen.length} onclick={remove}>{confirm ? `Click again to confirm (${chosen.length} files)` : binOff.length ? `Remove ${chosen.length} files (${fmtBytes(freed)})` : `Move ${chosen.length} to Recycle Bin (${fmtBytes(freed)})`}</button>
+          <button id="dup-delete" class:danger={confirm} disabled={!chosen.length || stopped} onclick={remove}>{confirm ? `Click again to confirm (${chosen.length} files)` : binOff.length ? `Remove ${chosen.length} files (${fmtBytes(freed)})` : `Move ${chosen.length} to Recycle Bin (${fmtBytes(freed)})`}</button>
         </div>
       {/if}
     </div>

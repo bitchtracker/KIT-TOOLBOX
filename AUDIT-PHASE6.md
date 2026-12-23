@@ -269,6 +269,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: S
 - also reported as: UB-05
 - reviewer id: RC-04
+- **Status: fixed (6G, Medium round)**, test/notes: rustfs.test.ts; Rust `open_url_accepts_only_web_addresses`, `open_path_refuses_runnable_files`
 
 ### AUD-020 | Medium | `remove_file` permanently deletes any file on disk and swallows every error
 
@@ -278,6 +279,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Only allow files under the kit temp folder (same lexical check as folders, and canonicalised), or route other paths to `recycle`. Return the real error when the file exists and could not be removed.
 - effort: S
 - reviewer id: RC-05
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `remove_file_never_hard_deletes_outside_the_kit_temp_folder`
 
 ### AUD-021 | Medium | Writers overwrite existing files silently and non-atomically (originals-never-modified depends entirely on the UI)
 
@@ -287,6 +289,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Provide one `write_new`/`finish_output` helper: write to `<out>.kit-tmp`, fsync, then `rename` only if the target does not exist (`create_new` for the final name, or ask the UI for a `unique_path`). Reject `output == input` (canonical compare). Track files created by `append_file` in a session set.
 - effort: M
 - reviewer id: RC-06
+- **Status: fixed (6G, Medium round)**, test/notes: Rust fsops tests (`split_refuses_to_replace_earlier_parts`, `atomic_write_replaces_whole_and_cleans_up`, …). Note: `write_file`/`write_text` still replace an existing target atomically on purpose; overwrite protection stays with `unique_path` and the output≠input check
 
 ### AUD-022 | Medium | Process cancel can kill an unrelated process (PID reuse), a held pipe hangs a job forever, children outlive Kit
 
@@ -296,6 +299,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Remove `pids`/`programs` entries immediately after `child.wait()`; bound the pump joins (e.g. 2 s) and abort them; put children in a Job Object with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and kill via the job instead of `taskkill`; clean up on every exit path.
 - effort: M
 - reviewer id: RC-07
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `jobobj::tests` (job object kills the tree); the 5 s reader drain timeout is untested
 
 ### AUD-023 | Medium | Decompression bomb in a PDF aborts the whole app (Compress / Extract PDF images)
 
@@ -305,6 +309,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Use `decompressed_content_with_limit(need)` where `need = w*h*ncomp` is computed with `checked_mul` and capped (for example 512 MB), validate `w`/`h` as positive before casting, and set `LoadOptions::max_decompressed_size`.
 - effort: S
 - reviewer id: RC-08
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `flate_bomb_is_refused_by_the_limit`, `hostile_dimensions_are_rejected_without_overflow`
 
 ### AUD-024 | Medium | `read_text` can read past the end of the clipboard buffer (crash)
 
@@ -314,6 +319,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: `let units = GlobalSize(h) / 2;` and stop at `min(units, 4_000_000)`.
 - effort: S
 - reviewer id: RC-09
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `clipboard_text_stops_at_nul_or_block_end`
 
 ### AUD-025 | Medium | Clipboard images with `BI_BITFIELDS` (common for 32-bit screenshots) are mis-parsed or dropped
 
@@ -323,6 +329,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Add the mask bytes (12, or 16 for compression 6) to `offset` when `header_size == 40` and compression is 3 or 6; handle `header_size` 52/56 the same way.
 - effort: S
 - reviewer id: RC-10
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `bitfields_dib_decodes_with_the_masks_skipped`
 
 ### AUD-026 | Medium | Hardware-encoder detection caches false negatives for good
 
@@ -332,6 +339,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Distinguish timeout/spawn errors from a clean "unknown encoder" exit; do not cache on those (or cache with a short TTL); add the ffmpeg engine version to the key; serialise concurrent calls.
 - effort: S
 - reviewer id: RC-11
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `only_clear_answers_are_cached`, `cache_key_changes_with_driver_and_ffmpeg`
 
 ### AUD-027 | Medium | Folder/file expansion silently skips OneDrive/Dropbox on-demand files and anything deeper than 8 levels, and has no size cap
 
@@ -341,6 +349,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Only skip `IO_REPARSE_TAG_SYMLINK`/`MOUNT_POINT` (that is what `is_symlink()` returns); never skip a path the user dropped explicitly; return a `truncated` flag for depth/count limits.
 - effort: S
 - reviewer id: RC-12
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `expansion_reports_limits_and_never_skips_the_dropped_path`
 
 ### AUD-028 | Medium | `unique_path` is check-then-use: two jobs get the same output path (and ffmpeg `-y` overwrites); after 10000 tries it returns an existing file
 
@@ -351,6 +360,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: M
 - also reported as: TL-15
 - reviewer id: RC-14
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `two_callers_never_get_the_same_output_path` (was ignored), `numbering_continues_past_ten_thousand`
 
 ### AUD-029 | Medium | `html_to_pdf` prints browser error pages as if they were the page, shares Kit's WebView2 profile with remote content, and cannot be cancelled
 
@@ -360,6 +370,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Track `NavigationCompleted.IsSuccess`/HTTP status (via `with_webview` and `add_NavigationCompleted`) and return an error; build the window with `.incognito(true)`; add a cancel hook; `create_dir_all(parent(out))`.
 - effort: M
 - reviewer id: RC-15
+- **Status: PARTLY fixed (6G, Medium round)**, test/notes: Rust: incognito window, load errors / HTTP >= 400 reported instead of printing the error page (compile-checked only, needs a live WebView2). NOT FIXED: cancel hook (needs a new command)
 
 ### AUD-030 | Medium | `move_path` can overwrite the destination (`rename` replaces on Windows), clobbers a temp name, and leaves duplicates on partial failure
 
@@ -369,6 +380,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Create the destination with `create_new` for the copy path; use `MoveFileExW` without `MOVEFILE_REPLACE_EXISTING` for the rename; take the cross-device path only for `ERROR_NOT_SAME_DEVICE`; use a unique temp name; clean up the copy if the delete fails.
 - effort: S
 - reviewer id: RC-16
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `move_never_replaces_an_existing_destination`, `copy_fallback_refuses_an_existing_destination`
 
 ### AUD-031 | Medium | Programs run outside `run_process` are not registered in `Procs.programs`, so engine updates do not wait for them
 
@@ -379,6 +391,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: S
 - also reported as: RM-06
 - reviewer id: RC-22
+- **Status: fixed (6G, Medium round)**, test/notes: no unit test (needs running app and engines)
 
 ### AUD-032 | Medium | ports guard fails open when the image path cannot be read; elevated taskkill then hits critical processes
 
@@ -388,6 +401,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Deny when the name is unknown (fail closed). Also check the toolhelp exe name for the PID, and pass the expected name/creation time from the UI and compare it before killing.
 - effort: S
 - reviewer id: RS-05
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `ports::tests::guard_fails_closed`
 
 ### AUD-033 | Medium | startup_set folder items: file name is not validated (path traversal in rename)
 
@@ -397,6 +411,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Require `name` to be a single path component (`Path::new(name).file_name() == Some(name)`, no `\`, `/`, `:`).
 - effort: S
 - reviewer id: RS-06
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `system::tests::startup_names_cannot_escape_the_folder`
 
 ### AUD-034 | Medium | explorer_restart: same cmd quoting bug, and `start` may restart a planted explorer.exe
 
@@ -406,6 +421,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Spawn `taskkill.exe` and `%SystemRoot%\explorer.exe` directly with absolute paths, no cmd.
 - effort: S
 - reviewer id: RS-08
+- **Status: fixed (6G, Medium round)**, test/notes: untested (needs a live shell): runs taskkill.exe and explorer.exe by absolute path, no cmd
 
 ### AUD-035 | Medium | write_json swallows all errors, so "undoable" state can be silently missing
 
@@ -415,6 +431,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Return `Result`, abort the system change when the backup/restore file cannot be written, and remove the backup entry when the change fails.
 - effort: S
 - reviewer id: RS-09
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `system::tests::write_json_reports_failure`
 
 ### AUD-036 | Medium | Elevated programs are started by bare name through ShellExecute (search-path planting)
 
@@ -423,6 +440,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Use absolute `%SystemRoot%\System32\...` paths. Use a finite wait.
 - effort: S
 - reviewer id: RS-10
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `system::tests::elevated_programs_get_absolute_system_paths`
 
 ### AUD-037 | Medium | Flaky/colliding registry self-tests
 
@@ -431,6 +449,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Use unique roots (e.g. `SelfTest\Reg-<pid>`) per test.
 - effort: S
 - reviewer id: RS-11
+- **Status: fixed (6G, Medium round)**, test/notes: self-tests use per-process registry keys; flakiness was timing-dependent, a clean run does not prove it gone
 
 ### AUD-038 | Medium | Spectrogram/Waveform decode reports success for a truncated or failed decode
 
@@ -440,6 +459,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Keep `code` and the last stderr lines; when `code != 0` and `frames > 0`, return them in `OpenInfo` (e.g. `warning`) and show a banner. Treat `Err(_)` from `read` as an error, not EOF.
 - effort: S
 - reviewer id: RM-04
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `partial_decode_is_reported`
 
 ### AUD-039 | Medium | Concurrent installs of the same engine race on the shared version folder and cancel token
 
@@ -449,6 +469,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: A per-engine `Mutex`/in-flight set in `Engines`: reject a second `engine_install` with "already running". Create `dest` only via atomic rename; on failure delete only what this call created. Use a unique work dir (pid + counter).
 - effort: S
 - reviewer id: RM-05
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `one_install_per_engine`; install flow itself not run
 
 ### AUD-040 | Medium | Storage scan: 2M-record cap drops whole directories nondeterministically and understates totals; very large memory use
 
@@ -458,6 +479,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Store `(name, parent)` only and rebuild paths lazily (or in `build_tree`). On reaching the cap, keep counting sizes without storing nodes (aggregate into the parent) and return `truncated: true`.
 - effort: M
 - reviewer id: RM-07
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `record_limit_keeps_totals_complete_and_flags_truncation`, `paths_are_rebuilt_from_names`; memory use not measured
 
 ### AUD-041 | Medium | Stale-PCM sweep can delete another running Kit instance's live temp file
 
@@ -467,6 +489,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Put the process id in the file name (`kit-audioviz-<pid>-<id>.pcm`) and sweep only files whose pid is dead, or a lock file per file.
 - effort: S
 - reviewer id: RM-08
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `sweep_leaves_files_of_running_instances`, `pcm_names_carry_the_owner_pid`
 
 ### AUD-042 | Medium | Decoded PCM temp file has no size/free-space limit
 
@@ -476,6 +499,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Before decoding compare probed duration × bytes/s against free space on the temp drive, cap frames (e.g. refuse above a configurable limit), or lower the rate.
 - effort: S
 - reviewer id: RM-09
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `pcm_limits`
 
 ### AUD-043 | Medium | Old "pending" engine versions are never pruned and can make the installer fail with "already installed"
 
@@ -485,6 +509,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: On a successful `engine_install` delete every other non-active, non-previous version of that engine. Make `pending` deterministic (highest/ newest), or return all pendings. Make `engine_install` of an already tested identical version return success.
 - effort: S
 - reviewer id: RM-10
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `pending_is_deterministic_and_newest`, `install_prunes_superseded_versions`
 
 ### AUD-044 | Medium | `"csp": null`: any script injected into the main webview gets Kit's whole command surface
 
@@ -498,6 +523,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: M
 - also reported as: TS-14, RC-13
 - reviewer id: RN-03
+- **Status: fixed (6G, Medium round)**, test/notes: mcpnet.test.ts (policy shape); NOT verified in the running app by the author, see the verification note in the 6G release notes. The per-command AppManifest ACL was not added
 
 ### AUD-045 | Medium | Stored credentials are not bound to a host. Webview code can add an attacker server and send any secret to it
 
@@ -511,6 +537,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Bind each credential name to an allowed host set in Rust (for example `openai` → api.openai.com, `deepl` → api(-free).deepl.com), and keep `mcp-http-token` out of `ai_*` entirely. Ignore `ai_set_servers` for credentials unless the user confirmed the pair in a native dialog. Restrict `ai_key_hint` to known names.
 - effort: M
 - reviewer id: RN-04
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `ai::tests` (credential names and host binding), ainet.test.ts. Behaviour change: pointing the LLM server at a new address makes its saved key unusable until re-entered
 
 ### AUD-046 | Medium | `pct_decode` panics on a multi-byte character after `%`, and the OAuth wait then hangs
 
@@ -523,6 +550,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Decode on bytes (`b[i+1..i+3]` into `from_utf8`/`hex_val`) or use `str::get(i+1..i+3)`. Un-ignore the test. Also add `.catch` handling or a timeout in the frontend wait.
 - effort: S
 - reviewer id: RN-05
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `oauth::tests` (was ignored, now passing)
 
 ### AUD-047 | Medium | `mcp_list_files` can loop forever on a junction cycle and returns duplicates
 
@@ -532,6 +560,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Keep a `HashSet` of visited canonical directories. Canonicalise the allowed list once. Run the walk with a time or entry cap and a cancel signal.
 - effort: S
 - reviewer id: RN-09
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `listing_survives_a_junction_cycle`
 
 ### AUD-048 | Medium | Folders with more than 2000 entries are silently truncated before the extension filter, so the agent gets partial results without notice
 
@@ -541,6 +570,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Filter by accepted extension inside the walk. When the limit is exceeded return an explicit "truncated" signal and fail the call (the server already has the message text for that case).
 - effort: S
 - reviewer id: RN-10
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `listing_filters_inside_the_walk_and_reports_truncation`, mcp.test.ts
 
 ### AUD-049 | Medium | Restarting the MCP server races with itself: concurrent `mcp_start`, or start right after stop, can leave both transports dead
 
@@ -552,6 +582,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Serialise `mcp_start`/`mcp_stop` with an async mutex in `Mcp`. In `mcp_stop`, wait for the accept tasks to finish (join handles) before returning. Serialise `applyMcp` in the frontend.
 - effort: M
 - reviewer id: RN-11
+- **Status: fixed (6G, Medium round)**, test/notes: mcpnet.test.ts (serial queue); Rust side untested (needs a live AppHandle)
 
 ### AUD-050 | Medium | `kit-mcp.exe` connects to the pipe without verifying the server and lets it impersonate the user
 
@@ -561,6 +592,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Open with `FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`. After connecting, check `GetNamedPipeServerProcessId` and that the process token's SID equals the current user (or the exe path equals Kit). Create the server pipe with `FILE_FLAG_FIRST_PIPE_INSTANCE` (done) and surface the squatting error in the UI (it is shown).
 - effort: M
 - reviewer id: RN-12
+- **Status: fixed (6G, Medium round)**, test/notes: kit-mcp `cargo test` (same-user pid check, in-process pipe)
 
 ### AUD-051 | Medium | Cloud/other-API text responses are corrupted when a multi-byte character is split between read chunks
 
@@ -570,6 +602,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Collect `Vec<u8>` and decode once at the end (`String::from_utf8_lossy`), or share the carry helper from `ai_http`. In the helper, use `error_len()` to drop or replace invalid bytes instead of stalling.
 - effort: S
 - reviewer id: RN-14
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `ai::tests`
 
 ### AUD-052 | Medium | Redirects are followed to any host: allow-lists apply to the first URL only, and credentials may follow
 
@@ -579,6 +612,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Set `filter.SetAllowAutoRedirect(false)` for API calls and handle redirects manually: re-check `allowed()`, and drop key headers when the host changes. Require `sha256` in `ai_model_download`.
 - effort: M
 - reviewer id: RN-15
+- **Status: fixed (6G, Medium round)**, test/notes: stricter than asked on three paths: `currency.rs`, `songid.rs`, `netspeed.rs` now refuse all redirects instead of re-checking each hop (behaviour change if a service ever redirects); API calls re-check every hop and drop credentials on host change. Rust `ai::tests`
 
 ### AUD-053 | Medium | Release workflow: unpinned third-party actions, no tests, no checksums or signing, with `contents: write`
 
@@ -589,6 +623,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: M
 - also reported as: TS-08
 - reviewer id: RN-16
+- **Status: PARTLY fixed (6G, Medium round)**, test/notes: release.yml: actions pinned to SHAs, read-only build job and a separate publish job, version/branch checks, cargo-deny (bans+sources block), SHA256SUMS. STILL OPEN: installer is unsigned (needs a certificate); `choco install unzip` and the `stable` Rust channel are not version-pinned; advisories/licenses only warn until the owner decides on `chrono` and MPL-2.0
 
 ### AUD-054 | Medium | Recorder state machine has no try/finally and can stay stuck in `recording` / `finishing`
 
@@ -598,6 +633,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Wrap the body in try/catch/finally that resets `rec.status`/`rec.kind`, restores the window, shows the error, and removes empty temp files.
 - effort: S
 - reviewer id: LS-03
+- **Status: fixed (6G, Medium round)**, test/notes: not testable in node (Svelte runes + Tauri APIs)
 
 ### AUD-055 | Medium | Mid-stream errors from AI providers are swallowed, and the answer comes back truncated without notice
 
@@ -607,6 +643,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: In the stream handlers record the error in a local variable instead of throwing, and rethrow after `await tp.stream(...)` returns. Also treat a 200 body with an `error` field and empty text as an error.
 - effort: S
 - reviewer id: LS-08
+- **Status: fixed (6G, Medium round)**, test/notes: ainet.test.ts
 
 ### AUD-056 | Medium | Starting a second model download while one is running makes the old download resolve the new dialog with the wrong model path
 
@@ -617,6 +654,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: S
 - also reported as: RN-21
 - reviewer id: LS-09
+- **Status: fixed (6G, Medium round)**, test/notes: ainet.test.ts (`createSerial`)
 
 ### AUD-057 | Medium | A failing startup call leaves a blank window with no error
 
@@ -625,6 +663,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: try/catch around the init sequence, mount anyway with a fallback output root, and show an error banner.
 - effort: S
 - reviewer id: LS-10
+- **Status: fixed (6G, Medium round)**, test/notes: ainet.test.ts (`runStartup`)
 
 ### AUD-058 | Medium | Song Identifier fetches artwork URLs from arbitrary https hosts directly in the webview (bypasses the Rust allow-list); no CSP
 
@@ -633,6 +672,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Restrict artwork to a fixed host allow-list (`is1-ssl.mzstatic.com`, `*.mzstatic.com`, `images.shazam.com`) or fetch it through a Rust command, and set a restrictive CSP in tauri.conf.json.
 - effort: S
 - reviewer id: LS-11
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `artwork_hosts`, mcpnet.test.ts. The yt-dlp link thumbnail in Song ID is still an https image (CSP `img-src https:`)
 
 ### AUD-059 | Medium | HTML minifier turns non-breaking spaces into plain spaces (and trims them)
 
@@ -642,6 +682,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: collapse only `[ \t\r\n\f]+`.
 - effort: S
 - reviewer id: PA-04
+- **Status: fixed (6G, Medium round)**, test/notes: parsers2.test.ts
 
 ### AUD-060 | Medium | Subtitles in legacy encodings are decoded as Windows-1252 without notice (mojibake written into new files)
 
@@ -651,6 +692,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: return the detected encoding and offer an encoding picker (or detect using byte statistics, e.g. a chardet-like heuristic); for the fallback show a "decoded as Windows-1252" notice; detect UTF-16 without BOM by NUL pattern.
 - effort: M
 - reviewer id: PA-05
+- **Status: fixed (6G, Medium round)**, test/notes: parsers2.test.ts (UTF-8/CP1251, UTF-16, Greek); Hebrew, Arabic and CJK detection untested; detection plus a notice, no encoding picker
 
 ### AUD-061 | Medium | Mock Data regex-pattern parser is O(n²) on `{` and throws RangeError on deep or wide patterns; the pattern comes from imported schema files
 
@@ -660,6 +702,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: keep an index into the code-point array and test the `{n,m}` shape with a sticky regex on the original string instead of slicing; cap pattern length (for example 2,000), group depth (for example 50) and the number of alternatives; cap column count in `sanitizeSchema`.
 - effort: S
 - reviewer id: PA-06
+- **Status: fixed (6G, Medium round)**, test/notes: parsers2.test.ts
 
 ### AUD-062 | Medium | Extractor: quadratic URL trimming and phone regex freeze the UI on pasted garbage
 
@@ -669,6 +712,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: count parentheses once and strip in one pass; bound the phone run (`{5,30}`) or scan manually; run extraction on bounded line lengths.
 - effort: S
 - reviewer id: PA-07
+- **Status: fixed (6G, Medium round)**, test/notes: parsers2.test.ts
 
 ### AUD-063 | Medium | Whitespace-run regexes are quadratic (document tidy, translation tokens), so one crafted line hangs the UI
 
@@ -678,6 +722,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: write `tidy` as a line pass (`split("\n").map(l=>l.replace(/[ \t\u00a0]+$/,""))` is still quadratic on a single run, so use a manual trailing-space trim), anchor the token regexes with a possessive-style lookahead or a manual scan, cap line length before regex work, and process in a worker.
 - effort: M
 - reviewer id: PA-08
+- **Status: fixed (6G, Medium round)**, test/notes: parsers2.test.ts
 
 ### AUD-064 | Medium | Time & Date calculator reports "ok" with NaN or out-of-range dates, and business-day counts can run for minutes
 
@@ -687,6 +732,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: after the loop reject non-finite or out-of-range results (`|v| > 8.64e15`, years 1..9999) with an error message; cap `n` (for example 3,650,000 business days) or compute whole weeks arithmetically.
 - effort: S
 - reviewer id: PA-09
+- **Status: fixed (6G, Medium round)**, test/notes: parsers2.test.ts
 
 ### AUD-065 | Medium | `probe()` caches results per path forever, so files changed or replaced during a session use stale metadata
 
@@ -696,6 +742,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: key by path + size + mtime (stat), or drop the entry when a job finishes or when files are re-added.
 - effort: S
 - reviewer id: PA-10
+- **Status: PARTLY fixed (6G, Medium round)**, test/notes: cache keyed by path+size, `forgetProbe` added; a replacement file of the same size is still not detected (no mtime command in the backend). Untested
 
 ### AUD-066 | Medium | ONNX client keeps a dead model after the worker crashes ("Model is not loaded" until restart)
 
@@ -705,6 +752,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: clear `cache` in `onerror`, or have `Model.run` reopen when the worker reports an unknown key; reference-count sessions before evicting.
 - effort: S
 - reviewer id: PA-11
+- **Status: fixed (6G, Medium round)**, test/notes: untested (needs a Worker)
 
 ### AUD-067 | Medium | XML→JSON converts version-like text to numbers
 
@@ -714,6 +762,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: default `parseTagValue/parseAttributeValue` to false (strings) or offer an "infer types" option that is off by default.
 - effort: S
 - reviewer id: PA-12
+- **Status: fixed (6G, Medium round)**, test/notes: already fixed by the AUD-014 work (`2.10`, `+5`, `1e3` stay text); numbers that print back exactly still become numbers, existing tests pin that
 
 ### AUD-068 | Medium | File Type Detector reports "extension doesn't match" for ordinary text files, and "fix" saves a copy as `.txt`
 
@@ -723,6 +772,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: for generic text results return `alt` = "any text extension" (a flag such as `generic: true`) and skip the mismatch warning/fix; same for XML (`.xsd/.xsl/.wsdl`) and `.xhtml`.
 - effort: S
 - reviewer id: PA-13
+- **Status: fixed (6G, Medium round)**, test/notes: parsers2.test.ts
 
 ### AUD-069 | Medium | Blur Faces for video can skip the last sampled frame(s) (race between `listDir` and process end)
 
@@ -731,6 +781,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: read `finished` before listing (`const finished = res !== null; const names = …`), or list once more after `await running` and process what remains.
 - effort: S
 - reviewer id: PA-14
+- **Status: fixed (6G, Medium round)**, test/notes: untested (timing race)
 
 ### AUD-070 | Medium | Blur Faces video output keeps the source's container metadata (GPS, creation time, device)
 
@@ -739,6 +790,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: add `-map_metadata -1 -map_chapters -1` (or an option "keep metadata", default off) to both `attempt()` argument lists.
 - effort: S
 - reviewer id: PA-15
+- **Status: fixed (6G, Medium round)**, test/notes: untested
 
 ### AUD-071 | Medium | Metadata editor lets the user add `System:`/`File:` tags such as `FileName` or `Directory`, which rename or move the original
 
@@ -748,6 +800,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: in `validateChange` reject groups `System`, `File` (except the names in `FILE_WRITABLE`), `ExifTool`, `Composite` and the tags `FileName`, `Directory`, `HardLink`, `SymLink`, `TestName`.
 - effort: S
 - reviewer id: PA-16
+- **Status: fixed (6G, Medium round)**, test/notes: rustfs.test.ts (`lockedTag`)
 
 ### AUD-072 | Medium | Failed or cancelled jobs leave partial/corrupt outputs in the output folder, listed as nothing but still on disk
 
@@ -757,6 +810,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: let `ctx.out()` register the path in a per-job "owned outputs" list; in `run()` delete every registered output (file or dir) that is not in `job.outputs` when the unit fails/cancels (or write to `tmp` and `movePath` on success).
 - effort: M
 - reviewer id: TL-02
+- **Status: fixed (6G, Medium round)**, test/notes: tools-a.test.ts (`partialsToClean`); the runner moves leftovers to the Recycle Bin; runner itself untested
 
 ### AUD-073 | Medium | Extract Frames and GIF Tools "Split into frames" fail (and leave a stray file) when the video name contains `%`
 
@@ -766,6 +820,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: escape `%` as `%%` in the directory part of the pattern (or write frames into a `%`-free tmp dir and move). Same helper for gif-tools.
 - effort: S
 - reviewer id: TL-03
+- **Status: fixed (6G, Medium round)**, test/notes: tools-a.test.ts, checked with real ffmpeg
 
 ### AUD-074 | Medium | Markdown to PDF: denylist HTML sanitiser, no CSP, remote content fetched although registered `network: "none"`
 
@@ -775,6 +830,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: add `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: file:; style-src 'unsafe-inline'">` to the template (template is ours, so it holds even if the sanitiser is bypassed) and use a real sanitiser (DOMPurify) with a URL-scheme allow-list; if remote images are a feature, mark the tool `optional` and make it opt-in.
 - effort: M
 - reviewer id: TL-04
+- **Status: fixed (6G, Medium round)**, test/notes: tools-b.test.ts. Behaviour change: remote and absolute-path images and active HTML in Markdown are no longer rendered
 
 ### AUD-075 | Medium | Compress Images may hand back the original with all metadata (GPS) and swallows the failure
 
@@ -784,6 +840,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: for non-jpg/png/webp use ExifTool (same path as remove-metadata) or fail/notify; if `stripMetadata` throws, say "metadata could not be removed" in a note (and mark the file result partial); use a native copy command instead of read/write via IPC.
 - effort: S
 - reviewer id: TL-05
+- **Status: fixed (6G, Medium round)**, test/notes: logic is in Svelte-coupled tool code, untested
 
 ### AUD-076 | Medium | Add Page Numbers and Watermark PDF ignore page rotation and CropBox
 
@@ -793,6 +850,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: take `page.getRotation()` and `getCropBox()` into account (translate/rotate the drawing matrix like `stampPdf` in pdfedit.ts does).
 - effort: M
 - reviewer id: TL-06
+- **Status: fixed (6G, Medium round)**, test/notes: tools-b.test.ts
 
 ### AUD-077 | Medium | Organize PDF and Redact PDF copy pages one at a time: shared fonts/images are duplicated per page
 
@@ -802,6 +860,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: call `copyPages(doc, indices)` once per source document, then `addPage` in the desired order and apply rotation afterwards (same for redactPdf's unboxed pages).
 - effort: S
 - reviewer id: TL-07
+- **Status: fixed (6G, Medium round)**, test/notes: tools-b.test.ts
 
 ### AUD-078 | Medium | Redact PDF boxes for found text are estimated by character count, so partial text can stay visible; hits split across text runs or rotated text are missed
 
@@ -812,6 +871,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: M
 - also reported as: UB-03
 - reviewer id: TL-08
+- **Status: fixed (6G, Medium round)**, test/notes: tools-b.test.ts. Boxes are still estimates (canvas font may differ from the embedded one); the panel tells the user to check each box
 
 ### AUD-079 | Medium | Passwords are passed on the command line (visible to other local processes)
 
@@ -821,6 +881,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: qpdf: `--password-file`/`@argsfile` in a temp file with restricted ACL, deleted afterwards; 7-Zip has no password file option, so feed the password through stdin (`-p` without value prompts on a console) or document the limitation.
 - effort: M
 - reviewer id: TL-09
+- **Status: PARTLY fixed (6G, Medium round)**, test/notes: qpdf passwords no longer on the command line (argsfile / password file). NOT FIXED: 7-Zip `-p` passwords (7-Zip has no password file, and `ctx.exec` has no stdin); the Encrypt note now warns about it
 
 ### AUD-080 | Medium | Encrypt Files → Decrypt fails whenever the archive contains a folder and the output folder is on another drive
 
@@ -830,6 +891,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: extract straight into a `ctx.out()` folder (7z `-o`), or implement a recursive copy+delete fallback in `move_path`.
 - effort: S
 - reviewer id: TL-10
+- **Status: fixed (6G, Medium round)**, test/notes: untested (needs filesystem and Tauri commands)
 
 ### AUD-081 | Medium | Resize/Crop/Rotate/Convert Images silently drop all metadata (and re-encode JPEG with fixed 92-94 quality)
 
@@ -838,6 +900,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: say so in the notes, or copy tags back with ExifTool (`-tagsFromFile`) and keep the profile; offer a "keep metadata" switch.
 - effort: M
 - reviewer id: TL-11
+- **Status: fixed (6G, Medium round)**, test/notes: notes only: tools now say the output is re-encoded and carries no metadata; no keep-metadata switch
 
 ### AUD-082 | Medium | Unzip Files / Archive Converter have no size or ratio limit (zip bomb fills the temp or output drive)
 
@@ -847,6 +910,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: run `7z l -slt` first, sum `Size`, compare with free space (and a sane cap/ratio), refuse or ask.
 - effort: M
 - reviewer id: TL-12
+- **Status: fixed (6G, Medium round)**, test/notes: tools-a.test.ts, tools-b.test.ts (`7z l` size/ratio guard; free-space check only on the Archive Converter path)
 
 ### AUD-083 | Medium | Watermark PDF replaces unsupported characters with `?` without telling the user
 
@@ -856,6 +920,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: reject with the same message as `fillForm`, or embed a Unicode font (fontkit + Segoe UI/Arial from C:\Windows\Fonts).
 - effort: S
 - reviewer id: TL-13
+- **Status: fixed (6G, Medium round)**, test/notes: tools-b.test.ts
 
 ### AUD-084 | Medium | Reverse Video / Boomerang have no size guard (ffmpeg `reverse` buffers all decoded frames)
 
@@ -864,6 +929,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: estimate `duration*fps*w*h*1.5` (yuv420p) from `probe()` and refuse above e.g. 2 GB with a message, or reverse in segments.
 - effort: S
 - reviewer id: TL-14
+- **Status: fixed (6G, Medium round)**, test/notes: tools-a.test.ts
 
 ### AUD-085 | Medium | Compress Images preview revokes the "before" image URL when the original is kept
 
@@ -873,6 +939,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Don't alias. Either keep a `keptOriginal` flag and render `before.url` for the after side without storing it in `after`, or make `revokeAfter()` skip when `after === before`.
 - effort: S
 - reviewer id: UA-01
+- **Status: fixed (6G, Medium round)**, test/notes: ui1.test.ts (`afterSide`)
 
 ### AUD-086 | Medium | Preview panels show the previous file's result against the new file
 
@@ -884,6 +951,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: In the file-change effect, clear `after`, `stats`, `afterSize`, `keptOriginal`, `err` (revoking URLs), and set `meta = null` before probing so the render effect waits for fresh metadata.
 - effort: S
 - reviewer id: UA-04
+- **Status: fixed (6G, Medium round)**, test/notes: component effect ordering, untested
 
 ### AUD-087 | Medium | Markup editor throws away annotations on paste/drop/Open without asking; Save/Copy failures are silent
 
@@ -893,6 +961,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: If `shapes.length`, ask before replacing (or keep the old state as one undo entry). Wrap save/copy in try/catch with `toast(...)`.
 - effort: S
 - reviewer id: UA-05
+- **Status: fixed (6G, Medium round)**, test/notes: ui1.test.ts (prompt/message text only)
 
 ### AUD-088 | Medium | Allowed-folder picker accepts any folder, including drive roots, the profile and Kit's own data folder
 
@@ -902,6 +971,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Reject or warn (confirm dialog) for drive roots, `%USERPROFILE%`, `%APPDATA%`/`%LOCALAPPDATA%`, Kit's data dir, system folders and UNC paths. Show the resolved folder in the confirmation.
 - effort: S
 - reviewer id: UA-06
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `folders_that_must_not_be_allowed`, mcp.test.ts
 
 ### AUD-089 | Medium | Window Close button has no guard while jobs run or a recording is active
 
@@ -911,6 +981,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Intercept the close request. If `jobs` has a running entry or `rec.status === "recording"`, show a confirmation (Stop and save / Keep running / Cancel).
 - effort: M
 - reviewer id: UA-07
+- **Status: fixed (6G, Medium round)**, test/notes: ui1.test.ts (`closePrompts`); handler untested
 
 ### AUD-090 | Medium | "Open" on job results shell-executes any output file type
 
@@ -920,6 +991,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: In the UI, show "Show in folder" instead of Open for executable/script extensions (and have `open_path` refuse them, with an explicit "Run anyway" path if wanted).
 - effort: S
 - reviewer id: UA-08
+- **Status: fixed (6G, Medium round)**, test/notes: Rust `open_path_refuses_runnable_files`, rustfs.test.ts
 
 ### AUD-091 | Medium | Environment Variables: saving one scope silently discards unsaved edits in the other scope; system saves have no confirmation when elevated
 
@@ -929,6 +1001,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Reload only the saved scope (or keep the other scope's draft). Ask before Refresh or load when `changes.user.length || changes.system.length`. Always confirm system-scope writes.
 - effort: S
 - reviewer id: UB-04
+- **Status: fixed (6G, Medium round)**, test/notes: ui1.test.ts (`applyRead`, `systemSaveQuestion`)
 
 ### AUD-092 | Medium | Auto Blur: "Stop" does nothing for photo batches, and files with zero detections are saved as "blurred" without any warning
 
@@ -940,6 +1013,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Keep a `cancelled` flag checked per item in `run()`, set by Stop. Count files with zero hidden regions and warn (or skip) in the summary toast ("3 files had nothing to hide").
 - effort: S
 - reviewer id: UB-06
+- **Status: fixed (6G, Medium round)**, test/notes: ui2.test.ts (`batchSummary`); Stop/skip logic untested
 
 ### AUD-093 | Medium | Song ID link scan keeps running after you leave the tool
 
@@ -949,6 +1023,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: In `onDestroy` call `cancelLink()` (and `linkReset` for checks in flight).
 - effort: S
 - reviewer id: UB-07
+- **Status: fixed (6G, Medium round)**, test/notes: untested (component lifecycle)
 
 ### AUD-094 | Medium | Duplicates: overlapping folders create false duplicates and block removal; Stop returns partial results as if complete
 
@@ -962,6 +1037,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: De-duplicate paths case-insensitively (and canonicalise) before grouping. Use `push` into the map's array. Show "Stopped: partial results" and disable removal on partial scans. Pass a cancel to `hashFile`.
 - effort: S
 - reviewer id: UB-08
+- **Status: PARTLY fixed (6G, Medium round)**, test/notes: ui2.test.ts (`sizeCandidates`); overlapping folders and Stop-as-partial fixed. NOT FIXED: aborting the hash of the file in flight (no cancel hook in `native.rs`), hard links/symlinks still count as duplicates
 
 ### AUD-095 | Medium | Regex tester freezes the whole app on catastrophic patterns (same for the Diff tool and SQL tab)
 
@@ -971,6 +1047,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Run regex evaluation in a worker with a timeout (terminate on overrun) and run on explicit action or debounce. Run sql.js in a worker with a terminate-able Run button and a Cancel. Cap diff size or move it to a worker.
 - effort: M
 - reviewer id: UB-09
+- **Status: fixed (6G, Medium round)**, test/notes: ui2.test.ts + ui2.worker.ts (catastrophic regex, endless recursive CTE stopped)
 
 ### AUD-096 | Medium | Remove Background / Auto Blur keep every decoded image and its blob URL alive (unbounded memory on big batches)
 
@@ -980,6 +1057,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Load and release per item during batch export (decode, process, `revokeObjectURL`, drop). Keep only the selected item's data. Revoke on remove/clear/destroy.
 - effort: M
 - reviewer id: UB-12
+- **Status: fixed (6G, Medium round)**, test/notes: the blob-URL part of the finding was wrong (already revoked on load); the real leak, decoded images kept per batch item, is fixed; untestable in node
 
 ### AUD-097 | Medium | Spectrogram: looping a tiny selection schedules hundreds of thousands of audio nodes and hangs the UI
 
@@ -989,6 +1067,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: Require a minimum loop length (e.g. 20 ms), and in `pump` concatenate the loop range repeatedly into one buffer of at least `CHUNK` frames before scheduling.
 - effort: S
 - reviewer id: UB-13
+- **Status: fixed (6G, Medium round)**, test/notes: ui2.test.ts (`looplan`)
 
 ### AUD-098 | Medium | Release packaging copies whatever is in src-tauri/bin (a developer build can ship yt-dlp.exe and stray binaries)
 
@@ -998,6 +1077,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: list the resources explicitly (or have both builds fail when `bin/` has an unexpected file); run `portable-test`'s package assertions as a step in release.yml.
 - effort: S
 - reviewer id: TS-07
+- **Status: fixed (6G, Medium round)**, test/notes: scripts-hygiene.test.ts; not verified with a real `tauri build`
 
 ### AUD-099 | Medium | Unit suites have no runner, are not in CI and are not type-checked
 
@@ -1007,6 +1087,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: add `"test": "node --test scripts/unit/"` (or a small loop), add `engines.node >= 22.18`, include `scripts/unit` in a second tsconfig for svelte-check/tsc, run it in CI.
 - effort: S
 - reviewer id: TS-09
+- **Status: fixed (6G, Medium round)**, test/notes: `npm run test:unit`, `npm run check:tests`; release.yml runs both
 
 ### AUD-100 | Medium | E2E scripts mutate the developer's real app state and are not crash-safe
 
@@ -1016,6 +1097,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: wrap the body in try/finally (and register SIGINT), time-box `runTool`/`send`, require `KIT_DATA_DIR`/a test profile like the engine tests do.
 - effort: M
 - reviewer id: TS-10
+- **Status: fixed (6G, Medium round)**, test/notes: scripts-hygiene.test.ts; no isolated app profile (Kit has no data-dir override); scripts not run
 
 ### AUD-101 | Medium | Tests delete the user's installed AI models and download real ones
 
@@ -1024,6 +1106,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: point `KIT_MODELS_DIR`/data dir at `test/out`, mark network tests, skip them unless `--online`.
 - effort: M
 - reviewer id: TS-11
+- **Status: fixed (6G, Medium round)**, test/notes: scripts-hygiene.test.ts; AI test scripts need `KIT_MODELS_DIR` (debug builds) and `--online`
 
 ### AUD-102 | Medium | mcp-test rotates the user's real MCP HTTP token and never restores it
 
@@ -1032,6 +1115,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: save and restore the token (or use a throwaway profile), pick a free port, assert the junction is gone before deleting.
 - effort: S
 - reviewer id: TS-12
+- **Status: fixed (6G, Medium round)**, test/notes: mcp-test skips token rotation unless `--rotate-token`
 
 ### AUD-103 | Medium | system-test restores the clipboard by pasting it into a PowerShell here-string
 
@@ -1041,6 +1125,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: save/restore with `Get-Clipboard`/`Set-Clipboard` through a temp file or the Win32 API (or skip when the clipboard is not plain text); snapshot and restore the tweak state.
 - effort: S
 - reviewer id: TS-13
+- **Status: fixed (6G, Medium round)**, test/notes: scripts-hygiene.test.ts (`clip-snapshot.mjs`)
 
 ### AUD-104 | Low | Win32 magic numbers instead of named `windows` constants (project rule)
 

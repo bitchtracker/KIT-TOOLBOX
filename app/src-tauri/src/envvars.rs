@@ -502,8 +502,9 @@ mod tests {
     fn write_backup_restore_on_selftest_key() {
         use crate::system::reg;
         use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-        let root = r"Software\Kit\SelfTest\EnvTest";
-        let dir = std::env::temp_dir().join(format!("kit-envtest-{}", crate::system::now_ms()));
+        // unique per process, so no other self-test can delete this tree
+        let root = &format!(r"Software\Kit\SelfTest\EnvTest-{}", std::process::id());
+        let dir = std::env::temp_dir().join(format!("kit-envtest-{}-{}", std::process::id(), crate::system::now_ms()));
         let l = imp::test_loc(root, dir.clone());
         let _ = reg::delete_tree(HKEY_CURRENT_USER, root);
 

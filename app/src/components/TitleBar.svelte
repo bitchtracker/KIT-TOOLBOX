@@ -2,8 +2,10 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import Icon from "./Icon.svelte";
   import { ui } from "../lib/state.svelte";
-  import { jobs } from "../lib/jobs.svelte";
+  import { ask } from "@tauri-apps/plugin-dialog";
+  import { cancelJob, jobs } from "../lib/jobs.svelte";
   import { elapsed, rec, stopRecording } from "../lib/recorder.svelte";
+  import { closePrompts } from "../lib/closeguard";
 
   const win = getCurrentWindow();
   let maximized = $state(false);
@@ -13,6 +15,35 @@
     if (rec.status !== "recording") return;
     const t = setInterval(() => (now = Date.now()), 500);
     return () => clearInterval(t);
+  });
+
+  // Close (button, Alt+F4, taskbar): confirm first while jobs run or a recording is active.
+  let closeConfirmed = false;
+  let closeAsking = false;
+  $effect(() => {
+    const un = win.onCloseRequested(async (ev) => {
+      if (closeConfirmed) return;
+      ev.preventDefault();
+      if (closeAsking) return;
+      closeAsking = true;
+      try {
+        for (const p of closePrompts(running, rec.status === "recording")) {
+          if (!(await ask(p.message, { title: "Kit", kind: "warning", okLabel: p.okLabel, cancelLabel: p.cancelLabel }))) return;
+        }
+        if (rec.status === "recording") {
+          await stopRecording();
+          for (let i = 0; i < 120 && (rec.status as string) !== "idle"; i++) await new Promise((r) => setTimeout(r, 100));
+        }
+        await Promise.all(jobs.filter((j) => j.status === "running").map((j) => cancelJob(j.id).catch(() => {})));
+        closeConfirmed = true;
+        await win.close();
+      } finally {
+        closeAsking = false;
+      }
+    });
+    return () => {
+      un.then((f) => f());
+    };
   });
 
   $effect(() => {

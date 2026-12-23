@@ -13,6 +13,8 @@ export interface OpenInfo {
   rms: number[];
   clips: Clip[];
   clip_total: number;
+  /** Set when ffmpeg failed part-way: only the first `frames` frames could be decoded. */
+  warning: string | null;
 }
 export interface RangeStats { frames: number; peak: number[]; rms: number[]; clips: number }
 export interface VizProgress { id: string; frames: number; clips: number }

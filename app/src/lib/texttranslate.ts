@@ -4,15 +4,15 @@
 // Pure functions (no app imports) so they can be unit-tested with plain node.
 import { SkeletonBuilder, type Skeleton } from "./translate-core.ts";
 
-export const TXT_TOKEN = /https?:\/\/[^\s<>"')\]]+|[\w.+-]+@[\w-]+\.[\w.-]+|[ \t]*(?:\r\n|\n|\r)[ \t]*/;
+export const TXT_TOKEN = /https?:\/\/[^\s<>"')\]]+|[\w.+-]+@[\w-]+\.[\w.-]+|(?<![ \t])[ \t]*(?:\r\n|\n|\r)[ \t]*/;
 
 export const MD_TOKEN = new RegExp(
   [
     "(`+)(?!`)[\\s\\S]*?[^`]\\1(?!`)", // inline code
-    "\\]\\([^)\\n]*\\)", // link / image target
-    "\\]\\[[^\\]\\n]*\\]", // reference link label
-    "<\\/?[a-zA-Z][^>\\n]*>", // HTML tag
-    "<(?:https?|mailto):[^>\\n]+>", // autolink
+    "\\]\\([^)\\n]{0,500}\\)", // link / image target
+    "\\]\\[[^\\]\\n]{0,200}\\]", // reference link label
+    "<\\/?[a-zA-Z][^<>\\n]{0,500}>", // HTML tag
+    "<(?:https?|mailto):[^<>\\n]{1,500}>", // autolink
     "https?:\\/\\/[^\\s<>\"')\\]]+", // bare URL
     "\\[\\^[^\\]\\n]+\\]", // footnote reference
     "\\*{1,3}|~~", // emphasis marks
@@ -21,7 +21,7 @@ export const MD_TOKEN = new RegExp(
     "\\\\(?=\\r?\\n)", // backslash line break
     ":[a-z_][a-z0-9_+-]*:", // :emoji:
     "&(?:[a-zA-Z]+|#\\d+|#x[0-9a-fA-F]+);", // entities
-    "[ \\t]*(?:\\r\\n|\\n|\\r)[ \\t]*", // line break inside a paragraph
+    "(?<![ \\t])[ \\t]*(?:\\r\\n|\\n|\\r)[ \\t]*", // line break inside a paragraph
   ].join("|"),
 );
 
@@ -85,7 +85,24 @@ const FENCE = /^\s*(`{3,}|~{3,})/;
 const HR = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const REFDEF = /^\s{0,3}\[[^\]\n]+\]:\s/;
 const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
-const HEADING = /^(\s{0,3}#{1,6}\s+)(.*?)(\s+#+\s*)?$/;
+/** ATX heading: [prefix incl. marks, text, closing marks] or null. Linear (a regex backtracks over blank runs). */
+function parseHeading(line: string): [string, string, string] | null {
+  let a = 0;
+  while (a < 3 && a < line.length && /\s/.test(line[a])) a++;
+  let n = a;
+  while (n < line.length && line[n] === "#") n++;
+  if (n - a < 1 || n - a > 6 || n >= line.length || !/\s/.test(line[n])) return null;
+  let b = n;
+  while (b < line.length && /\s/.test(line[b])) b++;
+  let e = line.length;
+  while (e > b && /\s/.test(line[e - 1])) e--;
+  let t = e;
+  while (t > b && line[t - 1] === "#") t--;
+  let p = t;
+  while (p > b && /\s/.test(line[p - 1])) p--;
+  if (t < e && p < t && p > b) return [line.slice(0, b), line.slice(b, p), line.slice(p)];
+  return [line.slice(0, b), line.slice(b), ""];
+}
 const PREFIX = /^(\s*(?:>\s?)*)(?:((?:[-*+]|\d{1,9}[.)])\s+)(\[[ xX]\]\s+)?)?/;
 
 /** Markdown: keep code, front matter, tables' structure, heading and list marks; translate the prose. */
@@ -144,7 +161,7 @@ export function skeletonMd(text: string): Skeleton {
     }
     const isPlain = pre[0].trim() === "" && pre[0] === (/^\s*/.exec(line)![0]);
     // lazy continuation of the open paragraph
-    if (pend !== null && isPlain && !/^\s*\|/.test(line) && !HEADING.test(line)) {
+    if (pend !== null && isPlain && !/^\s*\|/.test(line) && !parseHeading(line)) {
       pend += pendEol + line;
       pendEol = eol;
       prevBlank = false;
@@ -178,11 +195,11 @@ export function skeletonMd(text: string): Skeleton {
       prevBlank = false;
       continue;
     }
-    const h = HEADING.exec(line);
+    const h = parseHeading(line);
     if (h) {
-      b.lit(h[1]);
-      b.unit(h[2]);
-      b.lit((h[3] ?? "") + eol);
+      b.lit(h[0]);
+      b.unit(h[1]);
+      b.lit(h[2] + eol);
       prevBlank = false;
       continue;
     }

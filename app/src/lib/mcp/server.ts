@@ -68,7 +68,8 @@ export interface McpHost {
   settings(): McpSettings;
   /** resolves a path; throws Error("outside: …") unless it is inside an allowed folder (or Kit's output folder) */
   canonical(path: string): Promise<Canon>;
-  listFiles(dir: string, limit: number): Promise<Canon[]>;
+  /** Files below `dir` whose extension is in `accept` (empty or "*" = all); `truncated` = there are more than `limit` of them or the folder was too big to scan. */
+  listFiles(dir: string, limit: number, accept: string[]): Promise<{ files: Canon[]; truncated: boolean }>;
   startJob(tool: ToolDef, files: InFile[], opts: Record<string, unknown>, o: { outRoot?: string; client: string }): JobHandle;
   /** `canAlways`: the client can be told apart safely, so "always" may be offered for this connection (see `canTrust`). */
   confirm(req: { client: string; tool: string; title: string; files: number; reason: "first" | "batch"; canAlways: boolean }): Promise<"once" | "always" | "deny">;
@@ -340,7 +341,9 @@ export class McpServer {
     for (const p of args.files as string[]) {
       const c = await this.resolve(p);
       if (c.isDir) {
-        for (const f of await this.host.listFiles(c.path, 2000)) if (wanted(f.path)) add(f);
+        const listing = await this.host.listFiles(c.path, 2000, accept);
+        if (listing.truncated) throw new UserError(`${c.path} holds more than 2000 matching files (or is too large to scan completely), so Kit would process only part of it. Use a smaller folder, or split the work.`);
+        for (const f of listing.files) if (wanted(f.path)) add(f);
       } else if (!wanted(c.path)) throw new UserError(`${tool.name} does not accept this kind of file: ${c.path} (accepted: ${accept.join(", ")}).`);
       else add(c);
       if (files.length > 2000) throw new UserError("More than 2000 files: use fewer, or split the work.");

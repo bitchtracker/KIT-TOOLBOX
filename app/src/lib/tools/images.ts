@@ -2,7 +2,7 @@ import { baseName, extOf, stemOf, readFile, writeFile, writeText, fileSize, move
 import { parseExiftoolJson, parseWriteResult, READ_ARGS } from "../exiftoolview";
 import { buildPresetArgs, HASH_ARGS, planStrip, readProblem, PRESETS, STRIP_EXT, summarizeStrip, verifyStrip, type Preset, type StripResult } from "../metastrip";
 import { outName } from "../jobs.svelte";
-import { probe, IMAGE_EXT } from "../media";
+import { probe, fmtBytes, IMAGE_EXT } from "../media";
 import CompressImagesPreview from "../../components/CompressImagesPreview.svelte";
 import type { InFile, RunCtx, ToolDef, Choice } from "../types";
 
@@ -54,6 +54,9 @@ function friendlyExifError(e: string) {
   if (/Permission denied|Error renaming|Error creating/i.test(e)) return `Windows denied access to the file or folder (${e}).`;
   return e;
 }
+
+/** Shown by the tools that re-encode through ffmpeg: it writes a clean file, no EXIF or colour profile is carried over. */
+const REENCODE_NOTE = "The new file is re-encoded and carries no metadata: date taken, camera, copyright and the embedded colour profile are not kept.";
 
 export const QUALITY = { small: 60, balanced: 78, high: 90 } as Record<string, number>;
 
@@ -107,10 +110,11 @@ export const imageTools: ToolDef[] = [
       }
       const after = await fileSize(out);
       if (after >= f.size && normExt(extOf(f.name)) === fmt && !m) {
-        // Already smaller than we can make it: keep the original pixels, but still drop metadata if possible.
-        await writeFile(out, await readFile(f.path));
-        if (["jpg", "png", "webp"].includes(fmt)) await stripMetadata(f.path, out).catch(() => {});
-        ctx.note(`${f.name} was already well compressed. Kept the original image.`);
+        // Not smaller than the original: keep the original pixels, but only when its metadata can be stripped
+        // without re-encoding (jpg/png/webp). Otherwise the re-encoded file (already metadata-free) is the result.
+        const stripped = ["jpg", "png", "webp"].includes(fmt) && (await stripMetadata(f.path, out).then(() => true, () => false));
+        if (stripped) ctx.note(`${f.name} was already well compressed. Kept the original image without its location and camera data.`);
+        else ctx.note(`${f.name} could not be made smaller; the re-encoded copy (${fmtBytes(after)} vs ${fmtBytes(f.size)}) is kept because it carries no location or camera data.`);
       }
       ctx.addOutput(out);
     },
@@ -133,7 +137,7 @@ export const imageTools: ToolDef[] = [
         { value: "avif", label: "AVIF" }, { value: "tiff", label: "TIFF" }, { value: "bmp", label: "BMP" }] },
       { key: "quality", label: "Quality", type: "number", default: 90, min: 10, max: 100, step: 5, suffix: "%", show: (o) => ["jpg", "webp", "avif"].includes(o.format) },
     ],
-    note: "Transparent areas become white in JPEG and BMP. Animated GIFs use their first frame.",
+    note: `Transparent areas become white in JPEG and BMP. Animated GIFs use their first frame. ${REENCODE_NOTE}`,
     async runEach(f, ctx) {
       const fmt = ctx.opts.format as string;
       const out = await ctx.out(outName(f, normExt(extOf(f.name)) === fmt ? "-converted" : "", fmt));
@@ -153,6 +157,7 @@ export const imageTools: ToolDef[] = [
     accept: STILL_EXT,
     batch: "each",
     keywords: "scale smaller dimensions pixels thumbnail",
+    note: REENCODE_NOTE,
     options: [
       { key: "mode", label: "Resize by", type: "seg", default: "long", choices: [
         { value: "pct", label: "Percent" }, { value: "long", label: "Longest side" }, { value: "box", label: "Width × height" }] },
@@ -199,6 +204,7 @@ export const imageTools: ToolDef[] = [
     accept: STILL_EXT,
     batch: "each",
     keywords: "square 1:1 aspect ratio cut",
+    note: REENCODE_NOTE,
     options: [
       { key: "aspect", label: "Aspect ratio", type: "select", default: "1:1", choices: [
         { value: "1:1", label: "1:1 – square" }, { value: "4:5", label: "4:5 – portrait" }, { value: "3:2", label: "3:2" }, { value: "2:3", label: "2:3" },
@@ -239,6 +245,7 @@ export const imageTools: ToolDef[] = [
     accept: STILL_EXT,
     batch: "each",
     keywords: "turn flip mirror orientation",
+    note: REENCODE_NOTE,
     options: [
       { key: "rot", label: "Rotation", type: "seg", default: "cw", choices: [
         { value: "cw", label: "90° right" }, { value: "ccw", label: "90° left" }, { value: "180", label: "180°" },

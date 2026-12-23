@@ -1,10 +1,10 @@
 <script lang="ts">
   import { hit, kbText } from "../lib/keys.svelte";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { ask, open } from "@tauri-apps/plugin-dialog";
   import Icon from "./Icon.svelte";
   import { baseName, reveal, stemOf } from "../lib/backend";
   import { copyCanvas, defaultTextSize, detectMatchColor, imageFromClipboardEvent, loadImagePath, renderMarkup, saveCanvas, textBox, textSize, type Shape, type ShapeKind } from "../lib/imaging";
-  import { anchorOf, anchorShift, clampFont, fmtDeg, fmtSize, FONT_MAX, FONT_MIN, handleAt, hitRotatedBox, isResizeId, normDeg, pinnedShift, resizeCursor, resizeFromDrag, rotateFromDrag, selectionOverlay, boxCenter, type Pt, type Rect, type ResizeId } from "../lib/markup";
+  import { failMessage, replaceQuestion, anchorOf, anchorShift, clampFont, fmtDeg, fmtSize, FONT_MAX, FONT_MIN, handleAt, hitRotatedBox, isResizeId, normDeg, pinnedShift, resizeCursor, resizeFromDrag, rotateFromDrag, selectionOverlay, boxCenter, type Pt, type Rect, type ResizeId } from "../lib/markup";
   import { toast } from "../lib/state.svelte";
   import { onDrop } from "../lib/toolkit";
 
@@ -68,11 +68,24 @@
     name = initialName || "image";
     reset(initial);
   }
+  let replacing = false;
+  /** Swap in a new image; asks first when that would throw away annotations. */
+  async function replaceImage(i: HTMLImageElement, nm: string) {
+    if (replacing) return;
+    replacing = true;
+    try {
+      const q = replaceQuestion(shapes.length);
+      if (q && !(await ask(q, { title: "Kit", kind: "warning", okLabel: "Replace", cancelLabel: "Keep editing" }))) return;
+      name = nm;
+      reset(i);
+    } finally {
+      replacing = false;
+    }
+  }
   async function loadPath(p: string) {
     try {
       const i = await loadImagePath(p);
-      name = stemOf(baseName(p));
-      reset(i);
+      await replaceImage(i, stemOf(baseName(p)));
     } catch (e) {
       toast(String(e instanceof Error ? e.message : e));
     }
@@ -85,7 +98,7 @@
   async function onPaste(e: ClipboardEvent) {
     if (textAt) return;
     const i = await imageFromClipboardEvent(e);
-    if (i) { name = "screenshot"; reset(i); }
+    if (i) await replaceImage(i, "screenshot");
   }
 
   /** Every change goes through here so it can be undone. */
@@ -420,13 +433,24 @@
   }
   async function save() {
     if (!img) return;
-    const p = await saveCanvas(exportCanvas(), `${name}-${redact ? "redacted" : "annotated"}`, fmt);
+    let p: string;
+    try {
+      p = await saveCanvas(exportCanvas(), `${name}-${redact ? "redacted" : "annotated"}`, fmt);
+    } catch (e) {
+      toast(failMessage("save the image", e));
+      return;
+    }
     toast(`Saved ${baseName(p)}`);
-    await reveal(p);
+    await reveal(p).catch(() => {});
   }
   async function copy() {
     if (!img) return;
-    await copyCanvas(exportCanvas());
+    try {
+      await copyCanvas(exportCanvas());
+    } catch (e) {
+      toast(failMessage("copy the image", e));
+      return;
+    }
     toast("Image copied. Paste it anywhere with Ctrl+V");
   }
 </script>

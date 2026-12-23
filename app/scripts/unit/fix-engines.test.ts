@@ -47,9 +47,9 @@ const wf = readFileSync(resolve(app, "../.github/workflows/release.yml"), "utf8"
 check("release workflow runs the verifying script", wf.includes("scripts/fetch-engines.sh") && !wf.includes("--update-manifest"));
 check("release workflow runs unit and Rust tests before building", (() => {
   const b = wf.indexOf("tauri build");
-  return wf.indexOf("scripts/unit/") > 0 && wf.indexOf("scripts/unit/") < b && wf.indexOf("cargo test") > 0 && wf.indexOf("cargo test") < b;
+  return wf.indexOf("test:unit") > 0 && wf.indexOf("test:unit") < b && wf.indexOf("cargo test") > 0 && wf.indexOf("cargo test") < b;
 })());
-check("release actions are pinned to a major tag", [...wf.matchAll(/uses:\s*(\S+)/g)].every((m) => /@(v\d+|stable)$/.test(m[1])));
+check("release actions are pinned to a commit SHA", [...wf.matchAll(/uses:\s*(\S+)/g)].every((m) => /@[0-9a-f]{40}$/.test(m[1])));
 
 // the manifest matches the engines present on this machine (skipped on a clean checkout)
 const bin = join(app, "src-tauri/bin");

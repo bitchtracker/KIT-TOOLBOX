@@ -91,10 +91,24 @@ function validDate(y: number, m: number, d: number): boolean {
   return d <= days;
 }
 
+const URL_TAIL = ".,;:!?'\"]}>";
+/** Drop trailing punctuation, then unbalanced ")" (one pass: the parentheses are counted once). */
 const trimUrl = (u: string) => {
-  let s = u.replace(/[.,;:!?'"\]}>]+$/, "");
-  while (s.endsWith(")") && (s.match(/\(/g)?.length ?? 0) < (s.match(/\)/g)?.length ?? 0)) s = s.slice(0, -1).replace(/[.,;:!?'"\]}>]+$/, "");
-  return s;
+  const stripTail = (e: number) => {
+    while (e > 0 && URL_TAIL.includes(u[e - 1])) e--;
+    return e;
+  };
+  let end = stripTail(u.length);
+  let open = 0, close = 0;
+  for (let i = 0; i < end; i++) {
+    if (u[i] === "(") open++;
+    else if (u[i] === ")") close++;
+  }
+  while (end > 0 && u[end - 1] === ")" && open < close) {
+    close--;
+    end = stripTail(end - 1);
+  }
+  return u.slice(0, end);
 };
 
 const all = (re: RegExp, text: string) => Array.from(text.matchAll(re), (m) => m);
@@ -121,10 +135,22 @@ function findCards(text: string): string[] {
   return out;
 }
 
+const PHONE_RUN_MAX = 60;
+
 function findPhones(text: string): string[] {
   const out: string[] = [];
-  const re = /(?<![\w+.\/:-])(?:\+|00)?\(?\d[\d \t().\/-]{5,}\d(?![\w.\/:-]*\w)/g;
+  // The run is capped: with an open-ended {5,} the look-ahead rescans the whole run for every backtrack step.
+  const re = new RegExp(`(?<![\\w+.\\/:-])(?:\\+|00)?\\(?\\d[\\d \\t().\\/-]{5,${PHONE_RUN_MAX}}\\d(?![\\w.\\/:-]*\\w)`, "g");
+  let deadUntil = 0; // a run longer than any phone number: nothing inside it counts
   for (const m of all(re, text)) {
+    const at = m.index ?? 0;
+    if (at < deadUntil) continue;
+    if (m[0].length > PHONE_RUN_MAX) {
+      let e = at + m[0].length;
+      while (e < text.length && /[\d \t().\/-]/.test(text[e])) e++;
+      deadUntil = e;
+      continue;
+    }
     const raw = m[0].trim();
     const digits = raw.replace(/\D/g, "");
     if (digits.length < 7 || digits.length > 15) continue;

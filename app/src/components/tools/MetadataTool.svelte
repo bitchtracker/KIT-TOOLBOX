@@ -6,7 +6,7 @@
   import Icon from "../Icon.svelte";
   import ToolHeader from "../ToolHeader.svelte";
   import ExifViewerTool from "./ExifViewerTool.svelte";
-  import { baseName, exiftoolRun, extOf, listDir, makeOutputDir, openPath, pathExists, removeFile, reveal, stemOf, uniquePath } from "../../lib/backend";
+  import { baseName, exiftoolRun, extOf, listDir, makeOutputDir, openWebUrl, pathExists, removeFile, reveal, stemOf, uniquePath } from "../../lib/backend";
   import { loadImagePath } from "../../lib/imaging";
   import { settings, toast } from "../../lib/state.svelte";
   import { copyText, onDrop, saveAndShow } from "../../lib/toolkit";
@@ -287,7 +287,7 @@
         {#if gps}
           <div class="gps" id="exif-gps">
             <span class="grow"><b>Location</b> <span class="mono" data-key="Latitude">{gps.lat}</span>, <span class="mono" data-key="Longitude">{gps.lon}</span>{#if gps.alt !== null} · {Math.round(gps.alt)} m{/if}</span>
-            <button onclick={() => openPath(gps!.url).catch((e) => toast(String(e)))} id="exif-map"><Icon name="globe" />OpenStreetMap (online)</button>
+            <button onclick={() => openWebUrl(gps!.url).catch((e) => toast(String(e)))} id="exif-map"><Icon name="globe" />OpenStreetMap (online)</button>
           </div>
         {/if}
       </div>

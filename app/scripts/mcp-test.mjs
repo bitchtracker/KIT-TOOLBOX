@@ -6,10 +6,10 @@
 import { spawn, spawnSync } from "node:child_process";
 import net from "node:net";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { connect, restoreSettings, useTestSettings } from "./cdp.mjs";
+import { connect, freePort, restoreSettings, useTestSettings } from "./cdp.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, "test", "out");
@@ -32,6 +32,15 @@ const q = (s) => `document.querySelector(${J(s)})`;
 // ---- folders: one the agent may use, one it may not (outside Kit's output folder too)
 const ALLOWED = join(OUT, "mcp-allowed");
 const OUTSIDE = mkdtempSync(join(tmpdir(), "kit-mcp-outside-"));
+const JUNCTION = join(ALLOWED, "jump");
+/** Remove the junction without following it; true when it is gone (a recursive delete must never run through it). */
+const dropJunction = () => {
+  if (existsSync(JUNCTION) || lstatOrNull(JUNCTION)) spawnSync("cmd", ["/c", "rmdir", JUNCTION]);
+  return !existsSync(JUNCTION) && !lstatOrNull(JUNCTION);
+};
+function lstatOrNull(p) { try { return lstatSync(p); } catch { return null; } }
+// a junction left by an aborted earlier run points outside the folder: unlink it first, and stop if that fails
+if (!dropJunction()) throw new Error(`could not remove the old junction ${JUNCTION}; delete it by hand (rmdir, not del /s) and rerun`);
 rmSync(ALLOWED, { recursive: true, force: true });
 mkdirSync(ALLOWED, { recursive: true });
 for (const f of ["video1.mp4", "photo-rotated.jpg", "doc.pdf", "doc3.pdf", "doc.txt"]) copyFileSync(join(ROOT, "test", "fixtures", f), join(ALLOWED, f));
@@ -40,7 +49,6 @@ const mk = spawnSync(join(ROOT, "src-tauri", "bin", "ffmpeg.exe"), ["-hide_banne
 if (mk.status !== 0) throw new Error("could not make the long test clip: " + mk.stderr.slice(-300));
 writeFileSync(join(OUTSIDE, "secret.txt"), "top secret");
 copyFileSync(join(ROOT, "test", "fixtures", "photo-rotated.jpg"), join(OUTSIDE, "secret.jpg"));
-const JUNCTION = join(ALLOWED, "jump");
 spawnSync("cmd", ["/c", "mklink", "/J", JUNCTION, OUTSIDE]);
 
 // ---- a minimal stdio MCP client around the real kit-mcp.exe
@@ -71,11 +79,15 @@ class Stdio {
 const text = (r) => r?.result?.content?.[0]?.text ?? J(r);
 
 const prev = await useTestSettings(k, OUT);
+// the HTTP token lives in Windows Credential Manager and cannot be put back from here, so rotating it is opt-in
+const ROTATE_TOKEN = process.argv.includes("--rotate-token");
+let rotated = false;
+const HTTP_PORT = await freePort();
 const snap = await ev(`JSON.stringify({ mcp: ${S}.mcp, log: localStorage.getItem("kit.mcp.log.v1"), ai: ${S}.ai.signedIn })`).then(JSON.parse);
 let stdio, stdio2;
 try {
   // ================================================================ off by default
-  await ev(`(async () => { ${S}.mcp = ${J({ ...snap.mcp, enabled: false, http: { enabled: false, port: 39877 } })}; await ${M}.stopMcp(); ${M}.clearLog(); return 1; })()`);
+  await ev(`(async () => { ${S}.mcp = ${J({ ...snap.mcp, enabled: false, http: { enabled: false, port: HTTP_PORT } })}; await ${M}.stopMcp(); ${M}.clearLog(); return 1; })()`);
   check("default: MCP is off (no pipe) and the settings say so", await ev(`${S}.mcp.enabled === false && ${M}.mcp.running === false`));
   const off = spawn(EXE, [], { stdio: ["pipe", "pipe", "ignore"] });
   const offAnswer = new Promise((res) => off.stdout.once("data", (d) => res(JSON.parse(String(d).split("\n")[0]))));
@@ -228,7 +240,7 @@ try {
   stdio.end();
 
   // ================================================================ HTTP
-  const PORT = 39877;
+  const PORT = HTTP_PORT;
   await ev(`(async () => { ${S}.mcp.http = { enabled: true, port: ${PORT} }; await ${M}.applyMcp(); return 1; })()`);
   check("HTTP endpoint is listening on 127.0.0.1", await waitFor(`${M}.mcp.httpPort === ${PORT}`));
   const token = await ev(`${M}.mcpToken(false)`);
@@ -269,10 +281,14 @@ try {
   ac.abort();
   check("HTTP: closing the stream cancels the job", await waitFor(`window.__kit.jobs.at(-1)?.status === "cancelled"`, 20000));
   // token rotation
-  const newToken = await ev(`${M}.mcpToken(true)`);
-  check("a new token replaces the old one", newToken !== token && newToken.length >= 32 && (await post(rpcb(1, "tools/list", {}))).status === 401);
-  const withNew = await fetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${newToken}` }, body: J(rpcb(1, "tools/list", {})) });
-  check("…and the new one works", withNew.status === 200);
+  let newToken = token;
+  if (ROTATE_TOKEN) {
+    rotated = true;
+    newToken = await ev(`${M}.mcpToken(true)`);
+    check("a new token replaces the old one", newToken !== token && newToken.length >= 32 && (await post(rpcb(1, "tools/list", {}))).status === 401);
+    const withNew = await fetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${newToken}` }, body: J(rpcb(1, "tools/list", {})) });
+    check("…and the new one works", withNew.status === 200);
+  } else console.log("SKIP token rotation: it would replace the real token in Credential Manager (run with --rotate-token to include it)");
   await ev(`window.__kit.state.nav.view = "settings"`);
   await waitFor(q("#mcp-token"));
   await ev(`${q("#settings-mcp")}.scrollIntoView(); ${q("#mcp-http")}.scrollIntoView()`);
@@ -294,9 +310,11 @@ try {
   try { stdio?.end(); stdio2?.end(); } catch {}
   await ev(`(async () => { ${S}.mcp = ${J(snap.mcp)}; await ${M}.applyMcp(); const l = ${J(snap.log)}; if (l === null) localStorage.removeItem("kit.mcp.log.v1"); else localStorage.setItem("kit.mcp.log.v1", l); window.__kit.state.saveSettings(); window.__kit.state.nav.view = "home"; return 1; })()`).catch(() => {});
   await restoreSettings(k, prev).catch(() => {});
-  spawnSync("cmd", ["/c", "rmdir", JUNCTION]);
-  rmSync(OUTSIDE, { recursive: true, force: true });
-  rmSync(ALLOWED, { recursive: true, force: true });
+  if (dropJunction()) {
+    rmSync(OUTSIDE, { recursive: true, force: true });
+    rmSync(ALLOWED, { recursive: true, force: true });
+  } else console.log(`WARNING: the junction ${JUNCTION} is still there; nothing was deleted. Remove it with rmdir.`);
+  if (rotated) console.log("NOTE: the MCP HTTP token was rotated. Copy the new one from Settings → MCP server into every agent that uses the HTTP endpoint.");
   k.close();
 }
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -5,7 +5,8 @@
 // Kit writes then goes to Kit\data\ (see src-tauri/src/paths.rs). The zip is made with the bundled 7-Zip.
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { resourceMatches } from "./bundle-match.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const TAURI = join(ROOT, "src-tauri");
@@ -24,7 +25,7 @@ rmSync(zip, { force: true });
 mkdirSync(dest, { recursive: true });
 copyFileSync(exe, join(dest, "kit.exe"));
 
-// the same files the installer copies: "bin/*.exe": "bin/", "bin/exiftool_files/": "bin/exiftool_files/"
+// the same files the installer copies (an explicit allow-list, so a developer's yt-dlp.exe or stray file in bin\ never ships): "bin/ff*.exe": "bin/", "bin/exiftool_files/": "bin/exiftool_files/"
 let n = 0;
 for (const [src, to] of Object.entries(conf.bundle.resources)) {
   const target = join(dest, to);
@@ -35,10 +36,16 @@ for (const [src, to] of Object.entries(conf.bundle.resources)) {
   }
   const slash = src.lastIndexOf("/");
   const dir = join(TAURI, src.slice(0, slash));
-  const re = new RegExp(`^${src.slice(slash + 1).replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`);
+  if (!src.includes("*")) {
+    // a single file: the target is its full path inside the package, like Tauri maps it
+    mkdirSync(dirname(join(dest, to)), { recursive: true });
+    copyFileSync(join(TAURI, src), join(dest, to));
+    n++;
+    continue;
+  }
   mkdirSync(target, { recursive: true });
   for (const f of readdirSync(dir)) {
-    if (re.test(f) && statSync(join(dir, f)).isFile()) {
+    if (resourceMatches(src, f) && statSync(join(dir, f)).isFile()) {
       copyFileSync(join(dir, f), join(target, f));
       n++;
     }

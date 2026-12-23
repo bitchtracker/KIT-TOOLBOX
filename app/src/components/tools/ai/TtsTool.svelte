@@ -9,7 +9,7 @@
   import { PIPER_ENGINE_ID, piperVoices } from "../../../lib/aimodels/tts.models";
   import { baseName, readFile, readText, reveal, runCapture } from "../../../lib/backend";
   import { handOff } from "../../../lib/handoff";
-  import { decodeSubtitle } from "../../../lib/subtitles";
+  import { decodeSubtitleWithInfo, subtitleDecodeNotice } from "../../../lib/subtitles";
   import { saveSettings, settings, toast } from "../../../lib/state.svelte";
   import { onDrop } from "../../../lib/toolkit";
   import { MAX_SEMITONES, MAX_SPEEDUPS, TTS_BITRATES, TTS_FORMATS, countSpeakable, docxXmlToText, resultStem, speechCues, stripMarkdown, type SpeechCue, type TtsFormat } from "../../../lib/tts";
@@ -91,7 +91,10 @@
     const ext = path.split(".").pop()?.toLowerCase() ?? "";
     try {
       if (ext === "srt" || ext === "vtt") {
-        const cues = speechCues(decodeSubtitle(await readFile(path)));
+        const decoded = decodeSubtitleWithInfo(await readFile(path));
+        const cues = speechCues(decoded.text);
+        const notice = subtitleDecodeNotice(decoded);
+        if (notice) toast(notice);
         if (!cues.length) throw new Error("No subtitle text found in this file.");
         srt = cues;
         timed = true;

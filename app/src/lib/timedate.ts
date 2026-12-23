@@ -147,6 +147,9 @@ export function businessDays(a: number, b: number, isHoliday?: HolidayLookup, we
 }
 export const isBusinessDay = (n: number, isHoliday?: HolidayLookup, weekend: number[] = DEFAULT_WEEKEND) => !weekend.includes(weekdayOfDay(n)) && !isHoliday?.(n);
 /** Move n business days from a day (the start day itself is not counted; n may be negative; 0 = same day). */
+export const MAX_BUSINESS_DAYS = 3_650_000;
+/** A finite instant whose calendar year is 1..9999. */
+export const inCalcRange = (ms: number) => Number.isFinite(ms) && Math.abs(ms) <= 8.64e15 && new Date(ms).getUTCFullYear() >= 1 && new Date(ms).getUTCFullYear() <= 9999;
 export function addBusinessDays(day: number, n: number, isHoliday?: HolidayLookup, weekend: number[] = DEFAULT_WEEKEND): number {
   if (weekend.length >= 7) return day;
   const step = n < 0 ? -1 : 1;
@@ -731,6 +734,7 @@ export function parseCalc(text: string, now: number, isHoliday?: HolidayLookup, 
   for (const t of terms) {
     const n = t.sign * t.n;
     const whole = Number.isInteger(t.n);
+    if (t.unit === "bd" && Math.abs(n) > MAX_BUSINESS_DAYS) return { ok: false, error: `Business days can be counted up to ${MAX_BUSINESS_DAYS.toLocaleString("en-US")} at a time.` };
     if ((t.unit === "y" || t.unit === "mo" || t.unit === "bd") && !whole) return { ok: false, error: `Use whole numbers for ${UNIT_NAME[t.unit][1]}.` };
     switch (t.unit) {
       case "y": v = addMonths(v, n * 12); break;
@@ -746,6 +750,7 @@ export function parseCalc(text: string, now: number, isHoliday?: HolidayLookup, 
       case "mi": v += Math.round(n * MIN); break;
       case "s": v += Math.round(n * 1000); break;
     }
+    if (!inCalcRange(v)) return { ok: false, error: "That date is outside the years 1 to 9999." };
     steps.push(`${n < 0 ? "−" : "+"} ${t.n} ${UNIT_NAME[t.unit][t.n === 1 ? 0 : 1]}`);
   }
   const hasTime = base.hasTime || timeUnits || v % DAY !== 0;

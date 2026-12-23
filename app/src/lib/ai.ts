@@ -422,15 +422,21 @@ export class Provider {
       const j = parseJson(r);
       if (j === undefined) throw new AiError("protocol", `${this.cfg.who} sent an answer that is not JSON.`);
       text = str(at(j, "choices", 0, "message", "content")) ?? str(at(j, "choices", 0, "text")) ?? "";
+      if (!text && isObj(j) && j.error) throw new AiError("http", `${this.cfg.who}: ${errorText(JSON.stringify(j))}`);
       finish = str(at(j, "choices", 0, "finish_reason"));
       tokens = num(at(j, "usage", "completion_tokens")) ?? 0;
     } else {
       const sse = new SseParser();
+      // A stream error arrives inside the transport's event callback, where a throw would be lost: remember it and raise it once the stream ends.
+      let streamError: AiError | undefined;
       const handle = (ev: SseEvent) => {
-        if (ev.data === "[DONE]") return;
+        if (streamError || ev.data === "[DONE]") return;
         const j = parseJson(ev.data);
         if (!isObj(j)) return;
-        if (j.error) throw new AiError("http", `${this.cfg.who}: ${errorText(JSON.stringify(j))}`);
+        if (j.error) {
+          streamError = new AiError("http", `${this.cfg.who}: ${errorText(JSON.stringify(j))}`);
+          return;
+        }
         const piece = str(at(j, "choices", 0, "delta", "content")) ?? str(at(j, "choices", 0, "text")) ?? "";
         if (piece) {
           text += piece;
@@ -447,6 +453,7 @@ export class Provider {
       }
       this.check(res);
       sse.end().forEach(handle);
+      if (streamError) throw streamError;
     }
     const ms = Date.now() - started;
     if (!tokens) tokens = Math.max(1, Math.round(text.length / 4));
@@ -467,15 +474,22 @@ export class Provider {
     if (!stream) {
       const r = this.check(await this.req({ method: "POST", url, body, signal: o.signal, timeoutMs: o.timeoutMs ?? 300_000 }));
       const j = parseJson(r);
+      if (j === undefined) throw new AiError("protocol", `${this.cfg.who} sent an answer that is not JSON.`);
+      if (at(j, "type") === "error" || (isObj(j) && j.error)) throw new AiError("http", `${this.cfg.who}: ${str(at(j, "error", "message")) ?? errorText(JSON.stringify(j))}`);
       text = arr(at(j, "content")).filter((b) => at(b, "type") === "text").map((b) => str(at(b, "text")) ?? "").join("");
       finish = str(at(j, "stop_reason"));
       tokens = num(at(j, "usage", "output_tokens")) ?? 0;
     } else {
       const sse = new SseParser();
+      let streamError: AiError | undefined;
       const handle = (ev: SseEvent) => {
+        if (streamError) return;
         const j = parseJson(ev.data);
         const type = at(j, "type");
-        if (type === "error") throw new AiError("http", `${this.cfg.who}: ${str(at(j, "error", "message")) ?? "error"}`);
+        if (type === "error") {
+          streamError = new AiError("http", `${this.cfg.who}: ${str(at(j, "error", "message")) ?? "error"}`);
+          return;
+        }
         if (type === "content_block_delta" && at(j, "delta", "type") === "text_delta") {
           const piece = str(at(j, "delta", "text")) ?? "";
           text += piece;
@@ -493,6 +507,7 @@ export class Provider {
       }
       this.check(res);
       sse.end().forEach(handle);
+      if (streamError) throw streamError;
     }
     const ms = Date.now() - started;
     if (!tokens) tokens = Math.max(1, Math.round(text.length / 4));

@@ -6,7 +6,7 @@
   import { DOC_EXT, deeplErrorText, estimateDocChars, langName, type DocStatus } from "../../../lib/deepl";
   import { expandPaths, extOf, makeOutputDir, readFile, reveal, uniquePath, writeText } from "../../../lib/backend";
   import { fmtBytes } from "../../../lib/media";
-  import { decodeSubtitle } from "../../../lib/subtitles";
+  import { decodeSubtitleWithInfo, subtitleDecodeNotice } from "../../../lib/subtitles";
   import { applyPlan, assemble, plan, type Plan, type Skeleton } from "../../../lib/translate-core";
   import { skeletonFor, subFormat, tokenFor, withLang } from "../../../lib/subtitles-translate";
   import { skeletonText, textFormat, textToken } from "../../../lib/texttranslate";
@@ -72,7 +72,8 @@
         } else {
           const bytes = await readFile(f.path);
           it.bom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
-          const text = decodeSubtitle(bytes);
+          const decoded = decodeSubtitleWithInfo(bytes);
+          const text = decoded.text;
           if (it.kind === "subs") {
             const fmt = subFormat(f.name, text);
             if (!fmt) throw new Error("not a subtitle file");
@@ -86,6 +87,7 @@
             it.unit = "paragraphs";
           }
           it.chars = it.pl.chars;
+          it.msg = subtitleDecodeNotice(decoded);
           if (!it.pl.unique.length) it.msg = "Nothing to translate in this file.";
         }
       } catch (e) {

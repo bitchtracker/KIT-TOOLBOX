@@ -5,6 +5,7 @@ import { extOf, stemOf, joinPath, readFile, writeFile, writeText, makeDir, fileS
 import { outName } from "../jobs.svelte";
 import { probe, IMAGE_EXT, lastLines } from "../media";
 import CompressPdfPreview from "../../components/CompressPdfPreview.svelte";
+import { pageFrame, winAnsiSafe } from "../pdfpure";
 import type { InFile, RunCtx, ToolDef } from "../types";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -65,8 +66,7 @@ export async function loadPdfLib(path: string) {
   }
 }
 
-/** Replace characters that the built-in Helvetica (WinAnsi) can't draw. */
-const winAnsi = (s: string) => s.replace(/[^\x20-\x7e\xa0-\xff€–—‘’“”•…™]/g, "?");
+const WATERMARK_CHARSET_ERROR = "The watermark contains characters the built-in PDF font can't show (only Latin text and common symbols are supported).";
 
 export async function loadPdfJs(path: string) {
   const data = await readFile(path);
@@ -247,11 +247,14 @@ export const pdfTools: ToolDef[] = [
     async runEach(f, ctx) {
       const owner = crypto.getRandomValues(new Uint8Array(18)).reduce((s, b) => s + b.toString(16).padStart(2, "0"), "");
       const out = await ctx.out(outName(f, "-protected", "pdf"));
-      await qpdf(ctx, [
+      // The passwords go through a qpdf @argument file (in the job's temp folder, deleted after the job)
+      // so they never appear on a process command line.
+      const argFile = await ctx.tmp("qpdf-args.txt");
+      await writeText(argFile, [
         "--encrypt", `--user-password=${ctx.opts.pw}`, `--owner-password=${owner}`, "--bits=256",
         `--print=${ctx.opts.print ? "full" : "none"}`, `--extract=${ctx.opts.copy ? "y" : "n"}`, `--modify=${ctx.opts.edit ? "all" : "none"}`, "--",
-        f.path, out,
-      ]);
+      ].join("\n"));
+      await qpdf(ctx, [`@${argFile}`, f.path, out]);
       ctx.addOutput(out);
     },
     network: "none",
@@ -270,7 +273,15 @@ export const pdfTools: ToolDef[] = [
     options: [{ key: "pw", label: "Password", type: "password", default: "", placeholder: "leave empty if it opens without one" }],
     async runEach(f, ctx) {
       const out = await ctx.out(outName(f, "-unlocked", "pdf"));
-      await qpdf(ctx, [`--password=${ctx.opts.pw ?? ""}`, "--decrypt", f.path, out]);
+      const pw = String(ctx.opts.pw ?? "");
+      let pwArg = "--password=";
+      if (pw) {
+        // password in a temp file, not on the command line
+        const pwFile = await ctx.tmp("qpdf-password.txt");
+        await writeText(pwFile, pw);
+        pwArg = `--password-file=${pwFile}`;
+      }
+      await qpdf(ctx, [pwArg, "--decrypt", f.path, out]);
       ctx.addOutput(out);
     },
     network: "none",
@@ -296,22 +307,26 @@ export const pdfTools: ToolDef[] = [
         { value: "gray", label: "Gray" }, { value: "red", label: "Red" }, { value: "blue", label: "Blue" }, { value: "black", label: "Black" }] },
       { key: "pages", label: "Pages", type: "text", default: "", placeholder: "all pages, or e.g. 1, 3-5" },
     ],
-    validate: (_f, o) => (String(o.text ?? "").trim() ? null : "Enter the watermark text."),
+    validate: (_f, o) => (!String(o.text ?? "").trim() ? "Enter the watermark text." : !winAnsiSafe(String(o.text)) ? WATERMARK_CHARSET_ERROR : null),
     async runEach(f, ctx) {
       const doc = await loadPdfLib(f.path);
       const font = await doc.embedFont(StandardFonts.HelveticaBold);
-      const text = winAnsi(String(ctx.opts.text));
+      const text = String(ctx.opts.text).replace(/\s+/g, " ").trim();
+      if (!winAnsiSafe(text)) throw new Error(WATERMARK_CHARSET_ERROR);
       const color = { gray: rgb(0.5, 0.5, 0.5), red: rgb(0.85, 0.1, 0.1), blue: rgb(0.1, 0.25, 0.8), black: rgb(0, 0, 0) }[ctx.opts.color as string]!;
       const opacity = Number(ctx.opts.opacity) / 100;
       const pages = doc.getPages();
       const sel = new Set(parsePages(ctx.opts.pages, pages.length));
       pages.forEach((page, i) => {
         if (!sel.has(i + 1)) return;
-        const { width, height } = page.getSize();
+        // draw in the page as displayed: CropBox origin and /Rotate taken into account
+        const frame = pageFrame(page);
+        const { width, height } = frame;
         if (ctx.opts.layout === "footer") {
           const size = 10;
           const w = font.widthOfTextAtSize(text, size);
-          page.drawText(text, { x: (width - w) / 2, y: 18, size, font, color, opacity });
+          const at = frame.toUser((width - w) / 2, 18);
+          page.drawText(text, { x: at.x, y: at.y, size, font, color, opacity, rotate: degrees(at.angle) });
         } else {
           const diag = ctx.opts.layout === "diagonal";
           let size = Number(ctx.opts.size) || 60;
@@ -322,7 +337,8 @@ export const pdfTools: ToolDef[] = [
           const a = diag ? Math.atan2(height, width) : 0;
           const x = width / 2 - (Math.cos(a) * w) / 2 + (Math.sin(a) * h) / 2;
           const y = height / 2 - (Math.sin(a) * w) / 2 - (Math.cos(a) * h) / 2;
-          page.drawText(text, { x, y, size, font, color, opacity, rotate: degrees((a * 180) / Math.PI) });
+          const at = frame.toUser(x, y, (a * 180) / Math.PI);
+          page.drawText(text, { x: at.x, y: at.y, size, font, color, opacity, rotate: degrees(at.angle) });
         }
         ctx.progress((i + 1) / pages.length);
       });
@@ -365,13 +381,15 @@ export const pdfTools: ToolDef[] = [
         if (i < skip) return;
         const n = i - skip + start;
         const label = { n: `${n}`, page: `Page ${n}`, nN: `${n} / ${total}`, pageof: `Page ${n} of ${total}` }[ctx.opts.format as string]!;
-        const { width, height } = page.getSize();
+        const frame = pageFrame(page);
+        const { width, height } = frame;
         const w = font.widthOfTextAtSize(label, size);
         const pos = ctx.opts.pos as string;
         const margin = 28;
         const x = pos[1] === "l" ? margin : pos[1] === "r" ? width - margin - w : (width - w) / 2;
         const y = pos[0] === "t" ? height - margin : margin - size / 2;
-        page.drawText(label, { x, y, size, font, color: rgb(0.2, 0.2, 0.2) });
+        const at = frame.toUser(x, y);
+        page.drawText(label, { x: at.x, y: at.y, size, font, color: rgb(0.2, 0.2, 0.2), rotate: degrees(at.angle) });
       });
       const out = await ctx.out(outName(f, "-numbered", "pdf"));
       await writeFile(out, await doc.save());

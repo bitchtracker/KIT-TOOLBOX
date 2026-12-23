@@ -30,6 +30,89 @@ const MAX_RATE: u32 = 96_000;
 const MAX_RAW_FRAMES: u64 = 4 << 20;
 const MAX_REPLY_BYTES: usize = 64 << 20;
 const PCM_PREFIX: &str = "kit-audioviz-";
+/// The decoded copy may not grow beyond this (about 5.8 h of 96 kHz stereo).
+const MAX_PCM_BYTES: u64 = 8 << 30;
+/// Decoding stops when the temp drive has less free space than this left.
+const MIN_FREE_BYTES: u64 = 2 << 30;
+
+/// Why decoding must stop now, if it must: the file got too big, or the temp drive is nearly full.
+fn pcm_limit_error(written: u64, free: Option<u64>) -> Option<String> {
+    if written > MAX_PCM_BYTES {
+        return Some(format!("This audio is too long to analyse: the decoded copy would exceed {} GB.", MAX_PCM_BYTES >> 30));
+    }
+    match free {
+        Some(f) if f < MIN_FREE_BYTES => Some("Not enough free disk space on the temp drive to decode this audio.".to_string()),
+        _ => None,
+    }
+}
+
+/// Free bytes on the drive that holds `dir` (None when unknown).
+#[cfg(windows)]
+fn free_bytes(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let w: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut free = 0u64;
+    unsafe { GetDiskFreeSpaceExW(PCWSTR(w.as_ptr()), Some(&mut free), None, None) }.ok()?;
+    Some(free)
+}
+
+#[cfg(not(windows))]
+fn free_bytes(_dir: &Path) -> Option<u64> {
+    None
+}
+
+/// Note for the user when ffmpeg died part-way through but some audio was decoded.
+fn decode_warning(code: i32, frames: u64, stderr: &str) -> Option<String> {
+    if code == 0 || frames == 0 {
+        return None;
+    }
+    let why = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("");
+    Some(if why.is_empty() { format!("ffmpeg stopped with exit code {code}.") } else { format!("ffmpeg reported: {why}") })
+}
+
+/// `kit-audioviz-<pid>-<id>.pcm`: the pid tells other Kit instances whom the file belongs to.
+fn pcm_file_name(pid: u32, id: &str) -> String {
+    format!("{PCM_PREFIX}{pid}-{id}.pcm")
+}
+
+/// Split a temp file name into (owner pid, session id). Names from before the pid was added give `None` for the pid.
+fn parse_pcm_name(name: &str) -> Option<(Option<u32>, &str)> {
+    let rest = name.strip_prefix(PCM_PREFIX)?.strip_suffix(".pcm")?;
+    if let Some((p, id)) = rest.split_once('-') {
+        if !p.is_empty() && !id.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) {
+            if let Ok(pid) = p.parse() {
+                return Some((Some(pid), id));
+            }
+        }
+    }
+    Some((None, rest))
+}
+
+/// Is a process with this id still running? (Unknown counts as running.)
+#[cfg(windows)]
+fn pid_alive(pid: u32) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, STILL_ACTIVE};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            Ok(h) => {
+                let mut code = 0u32;
+                let alive = GetExitCodeProcess(h, &mut code).map_or(true, |_| code == STILL_ACTIVE.0 as u32);
+                let _ = CloseHandle(h);
+                alive
+            }
+            // no such process: it is gone; any other failure (access denied) means it exists
+            Err(e) => e.code() != ERROR_INVALID_PARAMETER.to_hresult(),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn pid_alive(_pid: u32) -> bool {
+    true
+}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -351,7 +434,8 @@ struct Progress<'a> {
     clips: u64,
 }
 
-fn decode(app: &AppHandle, id: &str, h: &Handle, ffmpeg: &Path, path: &str, track: u32, rate: u32, channels: usize) -> Result<(), String> {
+/// Returns a warning when only part of the file could be decoded.
+fn decode(app: &AppHandle, id: &str, h: &Handle, ffmpeg: &Path, path: &str, track: u32, rate: u32, channels: usize) -> Result<Option<String>, String> {
     let mut cmd = std::process::Command::new(ffmpeg);
     #[cfg(windows)]
     {
@@ -384,8 +468,11 @@ fn decode(app: &AppHandle, id: &str, h: &Handle, ffmpeg: &Path, path: &str, trac
     let mut fill = 0usize;
     let mut pcm = Vec::with_capacity(buf.len() / 2);
     let mut last = Instant::now();
-    let mut io_err: Option<String> = None;
-    loop {
+    let mut written = 0u64;
+    let pcm_dir = pcm_path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut last_space = Instant::now();
+    let mut io_err = pcm_limit_error(0, free_bytes(&pcm_dir));
+    while io_err.is_none() {
         if h.cancel.load(Ordering::SeqCst) {
             break;
         }
@@ -393,7 +480,10 @@ fn decode(app: &AppHandle, id: &str, h: &Handle, ffmpeg: &Path, path: &str, trac
             Ok(0) => break,
             Ok(n) => n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => break,
+            Err(e) => {
+                io_err = Some(format!("Could not read the decoded audio from ffmpeg: {e}"));
+                break;
+            }
         };
         fill += n;
         let whole = fill / fb * fb;
@@ -403,6 +493,17 @@ fn decode(app: &AppHandle, id: &str, h: &Handle, ffmpeg: &Path, path: &str, trac
         fill -= whole;
         if let Err(e) = w.write_all(&pcm) {
             io_err = Some(format!("Could not write the temporary file (is the disk full?): {e}"));
+            break;
+        }
+        written += pcm.len() as u64 * 2;
+        let space = if last_space.elapsed() >= Duration::from_secs(1) {
+            last_space = Instant::now();
+            free_bytes(&pcm_dir)
+        } else {
+            None
+        };
+        if let Some(e) = pcm_limit_error(written, space) {
+            io_err = Some(e);
             break;
         }
         if last.elapsed() >= Duration::from_millis(150) {
@@ -444,10 +545,11 @@ fn decode(app: &AppHandle, id: &str, h: &Handle, ffmpeg: &Path, path: &str, trac
             format!("ffmpeg could not decode the audio of this file: {why}")
         });
     }
+    let warning = decode_warning(code, s.pyr.frames, &stderr);
     let p = Progress { id, frames: s.pyr.frames, clips: s.clip_total };
     drop(s);
     let _ = app.emit("audioviz-progress", p);
-    Ok(())
+    Ok(warning)
 }
 
 fn pcm_dir() -> Result<PathBuf, String> {
@@ -456,15 +558,26 @@ fn pcm_dir() -> Result<PathBuf, String> {
     Ok(d)
 }
 
-/// Delete PCM files of sessions that no longer exist (e.g. after a crash).
-fn sweep_stale(dir: &Path, live: &HashMap<String, Arc<Handle>>) {
+/// Delete PCM files whose owner is gone: this process's files without a live session, and files of other Kit
+/// instances whose process has exited. Files of running instances are never touched. Files from before the pid was
+/// part of the name are removed once they are a day old.
+fn sweep_stale(dir: &Path, live: &HashMap<String, Arc<Handle>>, own_pid: u32, alive: &dyn Fn(u32) -> bool) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
-        if let Some(id) = name.strip_prefix(PCM_PREFIX).and_then(|n| n.strip_suffix(".pcm")) {
-            if !live.contains_key(id) {
-                let _ = std::fs::remove_file(e.path());
-            }
+        let stale = match parse_pcm_name(&name) {
+            None => false,
+            Some((Some(pid), id)) if pid == own_pid => !live.contains_key(id),
+            Some((Some(pid), _)) => !alive(pid),
+            Some((None, _)) => e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > Duration::from_secs(24 * 3600)),
+        };
+        if stale {
+            let _ = std::fs::remove_file(e.path());
         }
     }
 }
@@ -480,6 +593,8 @@ pub struct OpenInfo {
     rms: Vec<f32>,
     clips: Vec<Clip>,
     clip_total: u64,
+    /// Set when ffmpeg failed part-way: only the first `frames` frames are analysed.
+    warning: Option<String>,
 }
 
 /// Decode track `track` (0-based among the audio streams) of `path` at `rate` Hz with 1 or 2 channels.
@@ -495,7 +610,7 @@ pub async fn audioviz_open(app: AppHandle, id: String, path: String, track: u32,
     let rate = rate.clamp(8000, MAX_RATE);
     let dir = pcm_dir()?;
     let h = Arc::new(Handle {
-        sess: Mutex::new(Session::new(channels, dir.join(format!("{PCM_PREFIX}{id}.pcm")))),
+        sess: Mutex::new(Session::new(channels, dir.join(pcm_file_name(std::process::id(), &id)))),
         cancel: AtomicBool::new(false),
         child: Mutex::new(None),
     });
@@ -504,7 +619,7 @@ pub async fn audioviz_open(app: AppHandle, id: String, path: String, track: u32,
         if m.contains_key(&id) {
             return Err("This session is already open.".into());
         }
-        sweep_stale(&dir, &m);
+        sweep_stale(&dir, &m, std::process::id(), &pid_alive);
         m.insert(id.clone(), h.clone());
     }
     let (h2, id2) = (h.clone(), id.clone());
@@ -512,15 +627,18 @@ pub async fn audioviz_open(app: AppHandle, id: String, path: String, track: u32,
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r);
-    if let Err(e) = res {
-        let mut m = lock(&SESSIONS);
-        if m.get(&id).is_some_and(|x| Arc::ptr_eq(x, &h)) {
-            m.remove(&id);
+    let warning = match res {
+        Ok(w) => w,
+        Err(e) => {
+            let mut m = lock(&SESSIONS);
+            if m.get(&id).is_some_and(|x| Arc::ptr_eq(x, &h)) {
+                m.remove(&id);
+            }
+            drop(m);
+            let _ = std::fs::remove_file(&lock(&h.sess).pcm);
+            return Err(e);
         }
-        drop(m);
-        let _ = std::fs::remove_file(&lock(&h.sess).pcm);
-        return Err(e);
-    }
+    };
     let s = lock(&h.sess);
     let n = s.pyr.frames.max(1) as f64;
     Ok(OpenInfo {
@@ -532,6 +650,7 @@ pub async fn audioviz_open(app: AppHandle, id: String, path: String, track: u32,
         rms: s.sumsq[..s.lanes].iter().map(|q| (q / n).sqrt() as f32).collect(),
         clips: s.clips.clone(),
         clip_total: s.clip_total,
+        warning,
     })
 }
 
@@ -923,5 +1042,71 @@ mod tests {
         assert_eq!(st.peak.len(), 1);
         assert!((st.rms[0] - 0.25).abs() < 1e-4);
         let _ = std::fs::remove_file(&lock(&h.sess).pcm);
+    }
+    #[test]
+    fn partial_decode_is_reported() {
+        assert_eq!(decode_warning(0, 100, "x"), None);
+        assert_eq!(decode_warning(1, 0, "x"), None, "no frames is a hard error elsewhere");
+        let w = decode_warning(1, 100, "noise\n  Invalid data found \n\n").unwrap();
+        assert!(w.contains("Invalid data found"));
+        assert!(decode_warning(-1, 5, "").unwrap().contains("-1"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn own_process_is_alive_and_exited_one_is_not() {
+        assert!(pid_alive(std::process::id()));
+        let mut c = std::process::Command::new("cmd").args(["/C", "exit 0"]).spawn().unwrap();
+        let pid = c.id();
+        c.wait().unwrap();
+        assert!(!pid_alive(pid));
+    }
+
+    #[test]
+    fn pcm_limits() {
+        assert_eq!(pcm_limit_error(1000, Some(MIN_FREE_BYTES)), None);
+        assert_eq!(pcm_limit_error(1000, None), None);
+        assert!(pcm_limit_error(MAX_PCM_BYTES + 1, None).unwrap().contains("too long"));
+        assert!(pcm_limit_error(0, Some(MIN_FREE_BYTES - 1)).unwrap().contains("free disk space"));
+    }
+
+    #[test]
+    fn pcm_names_carry_the_owner_pid() {
+        let n = pcm_file_name(4242, "v1abc-2");
+        assert_eq!(parse_pcm_name(&n), Some((Some(4242), "v1abc-2")));
+        assert_eq!(parse_pcm_name("kit-audioviz-v1abc2.pcm"), Some((None, "v1abc2")));
+        assert_eq!(parse_pcm_name("other.pcm"), None);
+    }
+
+    #[test]
+    fn sweep_leaves_files_of_running_instances() {
+        let dir = std::env::temp_dir().join(format!("kit-audioviz-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let own = 100;
+        let mk = |name: String| {
+            std::fs::write(dir.join(&name), b"x").unwrap();
+            name
+        };
+        let mine_live = mk(pcm_file_name(own, "live"));
+        let mine_dead = mk(pcm_file_name(own, "gone"));
+        let other_running = mk(pcm_file_name(200, "a"));
+        let other_dead = mk(pcm_file_name(300, "a"));
+        let legacy_new = mk(format!("{PCM_PREFIX}vlegacy.pcm"));
+        let unrelated = mk("notes.txt".to_string());
+        let mut live = HashMap::new();
+        live.insert(
+            "live".to_string(),
+            Arc::new(Handle { sess: Mutex::new(Session::new(2, dir.join(&mine_live))), cancel: AtomicBool::new(false), child: Mutex::new(None) }),
+        );
+        sweep_stale(&dir, &live, own, &|pid| pid == 200);
+        let there = |n: &str| dir.join(n).exists();
+        assert!(there(&mine_live));
+        assert!(!there(&mine_dead));
+        assert!(there(&other_running), "another running Kit instance's file must survive");
+        assert!(!there(&other_dead));
+        assert!(there(&legacy_new), "fresh files without a pid are left alone");
+        assert!(there(&unrelated));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

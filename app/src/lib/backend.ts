@@ -63,7 +63,12 @@ export const runCapture = async (program: string, args: string[]) => {
   return invoke<ProcResult>("run_capture", { program, args });
 };
 export const cancelProcess = (id: string) => invoke<void>("cancel_process", { id });
-export const expandPaths = (paths: string[]) => invoke<FileEntry[]>("expand_paths", { paths });
+/** Files below the given paths (folders are expanded). A folder tree too big or too deep to list in full is announced, not cut silently. */
+export const expandPaths = async (paths: string[]): Promise<FileEntry[]> => {
+  const r = await invoke<{ files: FileEntry[]; truncated: boolean }>("expand_paths", { paths });
+  if (r.truncated) void import("./state.svelte").then((m) => m.toast("That folder is very large or deeply nested: only part of it was loaded."));
+  return r.files;
+};
 export const readText = (path: string) => invoke<string>("read_text", { path });
 export const writeText = (path: string, text: string) => invoke<void>("write_text", { path, text });
 export const fileSize = (path: string) => invoke<number>("file_size", { path });
@@ -75,6 +80,8 @@ export const makeOutputDir = (root: string) => invoke<string>("make_output_dir",
 export const uniquePath = (dir: string, name: string) => invoke<string>("unique_path", { dir, name });
 export const reveal = (path: string) => invoke<void>("reveal", { path });
 export const openPath = (path: string) => invoke<void>("open_path", { path });
+/** Open any web address (http/https only) in the default browser; `openUrl` below is limited to Kit's help-link hosts. */
+export const openWebUrl = (url: string) => invoke<void>("open_url", { url });
 export const keepAwake = (on: boolean) => invoke<void>("keep_awake", { on });
 export const engines = () => invoke<{ bin_dir: string; ffmpeg_dir: string; soffice: string | null }>("engines");
 export const ocrImage = (path: string, lang?: string) =>
@@ -127,6 +134,10 @@ export async function songidSample(id: string, path: string, start: number, dura
 export const songidRecognize = (id: string, signature: string, sampleMs: number, test?: SongIdTestHook) =>
   invoke<HttpReply>("songid_recognize", { id, signature, sampleMs, test: test ?? null });
 export const songidLookup = (id: string, url: string) => invoke<HttpReply>("songid_lookup", { id, url });
+/** Cover art through Rust (fixed image hosts only), so the webview never contacts the image host itself. */
+export async function songidArtwork(id: string, url: string): Promise<Uint8Array<ArrayBuffer>> {
+  return new Uint8Array(await invoke<ArrayBuffer>("songid_artwork", { id, url }));
+}
 export const songidOpen = (url: string) => invoke<void>("songid_open", { url });
 export const songidCancel = (id: string) => invoke<void>("songid_cancel", { id });
 

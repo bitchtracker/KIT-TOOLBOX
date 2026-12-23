@@ -200,6 +200,7 @@ fn orientation_only_exif(o: u16) -> Vec<u8> {
 /// Returns a short description of what was removed.
 pub fn strip_metadata(input: &str, output: &str) -> Result<String, String> {
     use img_parts::{jpeg::Jpeg, png::Png, webp::WebP, Bytes, ImageEXIF, ImageICC};
+    crate::fsops::reject_same(input, output)?;
     let data = std::fs::read(input).map_err(|e| e.to_string())?;
     let lower = input.to_lowercase();
     let bytes = Bytes::from(data);
@@ -267,19 +268,27 @@ pub fn strip_metadata(input: &str, output: &str) -> Result<String, String> {
     } else {
         return Err("unsupported format for lossless stripping".into());
     }
-    std::fs::write(output, out).map_err(|e| e.to_string())?;
+    crate::fsops::write_atomic(std::path::Path::new(output), &out)?;
     Ok(if removed.is_empty() { "no metadata found".into() } else { format!("removed {}", removed.join(", ")) })
 }
 
 /// Lossless PNG optimisation (oxipng).
 pub fn optimize_png(input: &str, output: &str, level: u8, strip: bool) -> Result<(), String> {
+    crate::fsops::reject_same(input, output)?;
     let mut opts = oxipng::Options::from_preset(level.min(6));
     if strip {
         opts.strip = oxipng::StripChunks::Safe;
     }
+    // written next to the target under a temporary name, then renamed: a failure never leaves a half-written PNG
+    let target = std::path::Path::new(output);
+    let tmp = crate::fsops::tmp_for(target);
     let inp = oxipng::InFile::Path(input.into());
-    let out = oxipng::OutFile::Path { path: Some(output.into()), preserve_attrs: false };
-    oxipng::optimize(&inp, &out, &opts).map_err(|e| e.to_string())
+    let out = oxipng::OutFile::Path { path: Some(tmp.clone()), preserve_attrs: false };
+    if let Err(e) = oxipng::optimize(&inp, &out, &opts) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    crate::fsops::commit(&tmp, target)
 }
 
 #[derive(Serialize, Clone)]

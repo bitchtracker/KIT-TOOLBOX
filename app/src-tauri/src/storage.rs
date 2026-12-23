@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
+use std::ffi::OsString;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -72,13 +73,20 @@ struct ScanProgress {
     bytes: u64,
 }
 
+/// One scanned entry. Full paths are not stored (they cost more than everything else together); they are rebuilt
+/// from the names when a folder is read and when the display tree is built.
 struct NodeRec {
-    name: String,
-    path: String,
+    name: OsString,
     size: u64,
     dir: bool,
     parent: usize,
-    children: Vec<usize>,
+    /// the entries of a folder are consecutive records `first .. first + count`
+    first: usize,
+    count: usize,
+    /// entries below this folder that were counted (sizes included in `size`) but not recorded, because the
+    /// record limit was reached; `hidden_bytes` is their total size
+    hidden: u64,
+    hidden_bytes: u64,
 }
 
 const MAX_RECORDS: usize = 2_000_000;
@@ -87,58 +95,106 @@ const MAX_RECORDS: usize = 2_000_000;
 pub async fn storage_scan(app: AppHandle, id: String, root: String, max_nodes: Option<usize>) -> Result<StorageResult, String> {
     let cancel = cancel_token(&id);
     let max_nodes = max_nodes.unwrap_or(60_000).clamp(100, 500_000);
-    let r = tokio::task::spawn_blocking(move || scan_tree(&app, &root, cancel, max_nodes))
-        .await
-        .map_err(|e| e.to_string())?;
+    let r = tokio::task::spawn_blocking(move || {
+        let progress = |scanned: u64, bytes: u64| {
+            let _ = app.emit("sys-storage", ScanProgress { scanned, bytes });
+        };
+        scan_tree(&root, &cancel, max_nodes, MAX_RECORDS, &progress)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
     cancel_done(&id);
     r
 }
 
-fn scan_tree(app: &AppHandle, root: &str, cancel: Arc<AtomicBool>, max_nodes: usize) -> Result<StorageResult, String> {
+/// Shared state of one scan.
+struct Scan<'a> {
+    nodes: Mutex<Vec<NodeRec>>,
+    queue: Mutex<VecDeque<usize>>,
+    pending: AtomicUsize,
+    cancel: &'a AtomicBool,
+    scanned: AtomicU64,
+    bytes: AtomicU64,
+    files: AtomicU64,
+    dirs: AtomicU64,
+    errors: AtomicU64,
+    last_emit: Mutex<Instant>,
+    progress: &'a (dyn Fn(u64, u64) + Sync),
+    root: PathBuf,
+    /// most entries kept as records; beyond that entries are only counted into their folder
+    max_records: usize,
+}
+
+fn is_reparse(m: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = m;
+        false
+    }
+}
+
+/// Path of record `idx`, rebuilt from the names up to the root.
+fn node_path(v: &[NodeRec], idx: usize, root: &Path) -> PathBuf {
+    let mut names = Vec::new();
+    let mut i = idx;
+    while i != 0 {
+        names.push(&v[i].name);
+        i = v[i].parent;
+    }
+    let mut p = root.to_path_buf();
+    for n in names.iter().rev() {
+        p.push(n);
+    }
+    p
+}
+
+fn scan_tree(root: &str, cancel: &AtomicBool, max_nodes: usize, max_records: usize, progress: &(dyn Fn(u64, u64) + Sync)) -> Result<StorageResult, String> {
     let root_path = PathBuf::from(root);
     let meta = std::fs::metadata(&root_path).map_err(|e| format!("{root}: {e}"))?;
     if !meta.is_dir() {
         return Err(format!("{root} is not a folder"));
     }
-    let root_name = root_path
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| root.to_string());
+    let root_name = root_path.file_name().map(|s| s.to_os_string()).unwrap_or_else(|| root.into());
     let started = Instant::now();
-    let nodes = Arc::new(Mutex::new(vec![NodeRec {
-        name: root_name,
-        path: root_path.to_string_lossy().to_string(),
-        size: 0,
-        dir: true,
-        parent: usize::MAX,
-        children: Vec::new(),
-    }]));
-    let queue: Arc<Mutex<VecDeque<usize>>> = Arc::new(Mutex::new(VecDeque::from([0usize])));
-    let pending = AtomicUsize::new(1);
-    let scanned = AtomicU64::new(0);
-    let bytes = AtomicU64::new(0);
-    let errors = AtomicU64::new(0);
-    let files = AtomicU64::new(0);
-    let dirs = AtomicU64::new(0);
-    let last_emit = Mutex::new(Instant::now());
+    let sc = Scan {
+        nodes: Mutex::new(vec![NodeRec { name: root_name, size: 0, dir: true, parent: usize::MAX, first: 0, count: 0, hidden: 0, hidden_bytes: 0 }]),
+        queue: Mutex::new(VecDeque::from([0usize])),
+        pending: AtomicUsize::new(1),
+        cancel,
+        scanned: AtomicU64::new(0),
+        bytes: AtomicU64::new(0),
+        files: AtomicU64::new(0),
+        dirs: AtomicU64::new(0),
+        errors: AtomicU64::new(0),
+        last_emit: Mutex::new(Instant::now()),
+        progress,
+        root: root_path,
+        max_records,
+    };
     let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(2, 8);
 
     std::thread::scope(|s| {
         for _ in 0..workers {
             s.spawn(|| loop {
-                if cancel.load(Ordering::SeqCst) {
+                if sc.cancel.load(Ordering::SeqCst) {
                     break;
                 }
-                let idx = queue.lock().unwrap().pop_front();
+                let idx = sc.queue.lock().unwrap().pop_front();
                 match idx {
                     Some(i) => {
-                        process_dir(i, &nodes, &queue, &pending, &cancel, &scanned, &bytes, &files, &dirs, &errors, app, &last_emit);
-                        if pending.fetch_sub(1, Ordering::SeqCst) == 1 {
+                        process_dir(&sc, i);
+                        if sc.pending.fetch_sub(1, Ordering::SeqCst) == 1 {
                             break;
                         }
                     }
                     None => {
-                        if pending.load(Ordering::SeqCst) == 0 {
+                        if sc.pending.load(Ordering::SeqCst) == 0 {
                             break;
                         }
                         std::thread::sleep(Duration::from_millis(2));
@@ -149,7 +205,7 @@ fn scan_tree(app: &AppHandle, root: &str, cancel: Arc<AtomicBool>, max_nodes: us
     });
 
     let cancelled = cancel.load(Ordering::SeqCst);
-    let mut v = nodes.lock().unwrap();
+    let mut v = sc.nodes.lock().unwrap();
     // Every parent was created before its children, so reverse order propagates sizes to the root.
     for i in (1..v.len()).rev() {
         let sz = v[i].size;
@@ -157,135 +213,153 @@ fn scan_tree(app: &AppHandle, root: &str, cancel: Arc<AtomicBool>, max_nodes: us
         v[p].size += sz;
     }
     let total_bytes = v[0].size;
-    let (tree, omitted_nodes) = build_tree(&v, max_nodes);
+    let (tree, omitted_nodes) = build_tree(&v, max_nodes, root);
     Ok(StorageResult {
         root: tree,
         total_bytes,
-        file_count: files.load(Ordering::Relaxed),
-        dir_count: dirs.load(Ordering::Relaxed),
+        file_count: sc.files.load(Ordering::Relaxed),
+        dir_count: sc.dirs.load(Ordering::Relaxed),
         elapsed_ms: started.elapsed().as_millis() as u64,
         cancelled,
-        errors: errors.load(Ordering::Relaxed),
+        errors: sc.errors.load(Ordering::Relaxed),
         truncated: omitted_nodes > 0,
         omitted_nodes,
     })
 }
 
-#[allow(clippy::too_many_arguments)]
-fn process_dir(
-    idx: usize,
-    nodes: &Mutex<Vec<NodeRec>>,
-    queue: &Mutex<VecDeque<usize>>,
-    pending: &AtomicUsize,
-    cancel: &AtomicBool,
-    scanned: &AtomicU64,
-    bytes: &AtomicU64,
-    files: &AtomicU64,
-    dirs: &AtomicU64,
-    errors: &AtomicU64,
-    app: &AppHandle,
-    last_emit: &Mutex<Instant>,
-) {
-    let path = match nodes.lock().unwrap().get(idx) {
-        Some(n) => n.path.clone(),
-        None => return,
+/// Walk a folder without recording its entries (the record limit is reached): everything below is counted and its
+/// size returned, together with the number of entries.
+fn aggregate_dir(sc: &Scan, path: PathBuf) -> (u64, u64) {
+    let (mut size, mut entries) = (0u64, 0u64);
+    let mut stack = vec![path];
+    while let Some(p) = stack.pop() {
+        if sc.cancel.load(Ordering::SeqCst) {
+            break;
+        }
+        let Ok(rd) = std::fs::read_dir(&p) else {
+            sc.errors.fetch_add(1, Ordering::Relaxed);
+            continue;
+        };
+        for e in rd.flatten() {
+            let Ok(m) = e.metadata() else {
+                sc.errors.fetch_add(1, Ordering::Relaxed);
+                continue;
+            };
+            entries += 1;
+            if m.is_dir() {
+                sc.dirs.fetch_add(1, Ordering::Relaxed);
+                if !is_reparse(&m) {
+                    stack.push(e.path());
+                }
+            } else {
+                size += m.len();
+                sc.files.fetch_add(1, Ordering::Relaxed);
+                sc.bytes.fetch_add(m.len(), Ordering::Relaxed);
+                sc.scanned.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+    (size, entries)
+}
+
+fn process_dir(sc: &Scan, idx: usize) {
+    let path = {
+        let v = sc.nodes.lock().unwrap();
+        if idx >= v.len() {
+            return;
+        }
+        node_path(&v, idx, &sc.root)
     };
     let rd = match std::fs::read_dir(&path) {
         Ok(r) => r,
         Err(_) => {
-            errors.fetch_add(1, Ordering::Relaxed);
+            sc.errors.fetch_add(1, Ordering::Relaxed);
             return;
         }
     };
     struct Entry {
-        name: String,
-        path: String,
+        name: OsString,
         size: u64,
         dir: bool,
         descend: bool,
     }
     let mut entries: Vec<Entry> = Vec::new();
     for e in rd.flatten() {
-        if cancel.load(Ordering::SeqCst) {
+        if sc.cancel.load(Ordering::SeqCst) {
             break;
         }
-        let name = e.file_name().to_string_lossy().to_string();
         let Ok(m) = e.metadata() else {
-            errors.fetch_add(1, Ordering::Relaxed);
+            sc.errors.fetch_add(1, Ordering::Relaxed);
             continue;
-        };
-        let attrs = {
-            #[cfg(windows)]
-            {
-                use std::os::windows::fs::MetadataExt;
-                m.file_attributes()
-            }
-            #[cfg(not(windows))]
-            {
-                0u32
-            }
         };
         let dir = m.is_dir();
         // Reparse points (junctions, symlinks) are not followed: they can loop or double-count.
-        let reparse = attrs & 0x400 != 0;
-        let size = if dir { 0 } else { m.len() };
-        entries.push(Entry {
-            name,
-            path: e.path().to_string_lossy().to_string(),
-            size,
-            dir,
-            descend: dir && !reparse,
-        });
+        entries.push(Entry { name: e.file_name(), size: if dir { 0 } else { m.len() }, dir, descend: dir && !is_reparse(&m) });
     }
     let n = entries.len();
     let mut new_dirs: Vec<usize> = Vec::new();
-    {
-        let mut v = nodes.lock().unwrap();
+    let over = {
+        let mut v = sc.nodes.lock().unwrap();
         let base = v.len();
-        if base + n > MAX_RECORDS {
-            drop(v);
-            errors.fetch_add(1, Ordering::Relaxed);
-            return;
+        if base + n > sc.max_records {
+            true
+        } else {
+            for e in entries.iter_mut() {
+                let child = v.len();
+                v.push(NodeRec { name: std::mem::take(&mut e.name), size: e.size, dir: e.dir, parent: idx, first: 0, count: 0, hidden: 0, hidden_bytes: 0 });
+                if e.descend {
+                    new_dirs.push(child);
+                    sc.dirs.fetch_add(1, Ordering::Relaxed);
+                } else if e.dir {
+                    sc.dirs.fetch_add(1, Ordering::Relaxed);
+                } else {
+                    sc.files.fetch_add(1, Ordering::Relaxed);
+                    sc.bytes.fetch_add(e.size, Ordering::Relaxed);
+                    sc.scanned.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            v[idx].first = base;
+            v[idx].count = n;
+            if !new_dirs.is_empty() {
+                sc.pending.fetch_add(new_dirs.len(), Ordering::SeqCst);
+            }
+            false
         }
-        for e in entries {
-            let child = v.len();
-            v.push(NodeRec {
-                name: e.name,
-                path: e.path,
-                size: e.size,
-                dir: e.dir,
-                parent: idx,
-                children: Vec::new(),
-            });
-            if e.descend {
-                new_dirs.push(child);
-                dirs.fetch_add(1, Ordering::Relaxed);
-            } else if e.dir {
-                dirs.fetch_add(1, Ordering::Relaxed);
+    };
+    if over {
+        // No room for records: keep counting, so totals stay complete, and fold it all into this folder.
+        let (mut size, mut count) = (0u64, 0u64);
+        for e in &entries {
+            count += 1;
+            if e.dir {
+                sc.dirs.fetch_add(1, Ordering::Relaxed);
+                if e.descend {
+                    let (s, c) = aggregate_dir(sc, path.join(&e.name));
+                    size += s;
+                    count += c;
+                }
             } else {
-                files.fetch_add(1, Ordering::Relaxed);
-                bytes.fetch_add(e.size, Ordering::Relaxed);
-                scanned.fetch_add(1, Ordering::Relaxed);
+                size += e.size;
+                sc.files.fetch_add(1, Ordering::Relaxed);
+                sc.bytes.fetch_add(e.size, Ordering::Relaxed);
+                sc.scanned.fetch_add(1, Ordering::Relaxed);
             }
         }
-        v[idx].children.extend(base..base + n);
-        if !new_dirs.is_empty() {
-            pending.fetch_add(new_dirs.len(), Ordering::SeqCst);
-        }
+        let mut v = sc.nodes.lock().unwrap();
+        v[idx].size += size;
+        v[idx].hidden = count;
+        v[idx].hidden_bytes = size;
     }
     {
-        let mut q = queue.lock().unwrap();
+        let mut q = sc.queue.lock().unwrap();
         for d in new_dirs {
             q.push_back(d);
         }
     }
-    if let Ok(mut t) = last_emit.try_lock() {
+    if let Ok(mut t) = sc.last_emit.try_lock() {
         if t.elapsed() > Duration::from_millis(150) {
             *t = Instant::now();
-            let _ = app.emit(
-                "sys-storage",
-                ScanProgress { scanned: scanned.load(Ordering::Relaxed), bytes: bytes.load(Ordering::Relaxed) },
-            );
+            (sc.progress)(sc.scanned.load(Ordering::Relaxed), sc.bytes.load(Ordering::Relaxed));
         }
     }
 }
@@ -296,6 +370,7 @@ const MAX_DEPTH: usize = 128;
 
 struct Slot {
     rec: usize,
+    path: String,
     kids: Vec<usize>,
     /// everything a folder holds that is not listed individually (kept so the sizes add up)
     other: Option<StorageNode>,
@@ -305,14 +380,16 @@ struct Slot {
 /// Build the display tree breadth-first within a budget of `max_nodes` nodes (the root is free). A folder that is
 /// expanded always shows all its children, or its biggest ones plus one "N more items" node with the rest of the
 /// size; folders the budget does not reach keep their size but have no children (`collapsed`). So the children of
-/// a node always add up to its size. Returns the tree and the number of scanned entries that are not shown.
-fn build_tree(v: &[NodeRec], max_nodes: usize) -> (StorageNode, u64) {
-    let mut slots = vec![Slot { rec: 0, kids: Vec::new(), other: None, collapsed: false }];
+/// a node always add up to its size. Entries that were counted but never recorded (record limit) count as "more
+/// items" of their folder. Returns the tree and the number of scanned entries that are not shown.
+fn build_tree(v: &[NodeRec], max_nodes: usize, root: &str) -> (StorageNode, u64) {
+    let mut slots = vec![Slot { rec: 0, path: root.to_string(), kids: Vec::new(), other: None, collapsed: false }];
     let mut queue: VecDeque<(usize, usize)> = VecDeque::from([(0, 0)]);
     let mut budget = max_nodes;
     while let Some((s, depth)) = queue.pop_front() {
         let rec = slots[s].rec;
-        if !v[rec].dir || v[rec].children.is_empty() {
+        let r = &v[rec];
+        if !r.dir || (r.count == 0 && r.hidden == 0) {
             continue;
         }
         let limit = budget.min(MAX_CHILDREN);
@@ -320,17 +397,17 @@ fn build_tree(v: &[NodeRec], max_nodes: usize) -> (StorageNode, u64) {
             slots[s].collapsed = true;
             continue;
         }
-        let mut ids: Vec<usize> = v[rec].children.clone();
+        let mut ids: Vec<usize> = (r.first..r.first + r.count).collect();
         ids.sort_by(|a, b| v[*b].size.cmp(&v[*a].size).then_with(|| v[*a].name.cmp(&v[*b].name)));
-        let take = if ids.len() <= limit { ids.len() } else { limit - 1 };
+        let take = if ids.len() + usize::from(r.hidden > 0) <= limit { ids.len() } else { limit - 1 };
         budget -= take;
-        if take < ids.len() {
+        if take < ids.len() || r.hidden > 0 {
             budget -= 1;
             let rest = &ids[take..];
             slots[s].other = Some(StorageNode {
-                name: format!("{} more items", rest.len()),
-                path: v[rec].path.clone(),
-                size: rest.iter().map(|i| v[*i].size).sum(),
+                name: format!("{} more items", rest.len() as u64 + r.hidden),
+                path: slots[s].path.clone(),
+                size: rest.iter().map(|i| v[*i].size).sum::<u64>() + r.hidden_bytes,
                 dir: false,
                 other: true,
                 collapsed: false,
@@ -339,21 +416,22 @@ fn build_tree(v: &[NodeRec], max_nodes: usize) -> (StorageNode, u64) {
         }
         for &c in &ids[..take] {
             let k = slots.len();
-            slots.push(Slot { rec: c, kids: Vec::new(), other: None, collapsed: false });
+            let path = Path::new(&slots[s].path).join(&v[c].name).to_string_lossy().into_owned();
+            slots.push(Slot { rec: c, path, kids: Vec::new(), other: None, collapsed: false });
             slots[s].kids.push(k);
             queue.push_back((k, depth + 1));
         }
     }
     let shown = slots.len() as u64 - 1;
-    let omitted = (v.len() as u64 - 1).saturating_sub(shown);
+    let omitted = (v.len() as u64 - 1).saturating_sub(shown) + v.iter().map(|r| r.hidden).sum::<u64>();
     // children always sit after their parent, so building back to front needs no recursion
     let mut built: Vec<Option<StorageNode>> = (0..slots.len()).map(|_| None).collect();
     for i in (0..slots.len()).rev() {
-        let sl = std::mem::replace(&mut slots[i], Slot { rec: 0, kids: Vec::new(), other: None, collapsed: false });
+        let sl = std::mem::replace(&mut slots[i], Slot { rec: 0, path: String::new(), kids: Vec::new(), other: None, collapsed: false });
         let r = &v[sl.rec];
         let mut children: Vec<StorageNode> = sl.kids.iter().filter_map(|k| built[*k].take()).collect();
         children.extend(sl.other);
-        built[i] = Some(StorageNode { name: r.name.clone(), path: r.path.clone(), size: r.size, dir: r.dir, other: false, collapsed: sl.collapsed, children });
+        built[i] = Some(StorageNode { name: r.name.to_string_lossy().into_owned(), path: sl.path, size: r.size, dir: r.dir, other: false, collapsed: sl.collapsed, children });
     }
     (built[0].take().unwrap(), omitted)
 }
@@ -714,7 +792,64 @@ mod tests {
     use super::*;
 
     fn rec(name: &str, size: u64, dir: bool, parent: usize, children: Vec<usize>) -> NodeRec {
-        NodeRec { name: name.into(), path: name.into(), size, dir, parent, children }
+        // test children are always consecutive, like the scanner's
+        NodeRec { name: name.into(), size, dir, parent, first: children.first().copied().unwrap_or(0), count: children.len(), hidden: 0, hidden_bytes: 0 }
+    }
+
+    fn tmp_tree(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("kit-storage-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        // 4 folders x 6 files of (i+1)*100 bytes, one nested folder with 3 more files
+        for a in 0..4 {
+            let dir = d.join(format!("d{a}"));
+            std::fs::create_dir_all(dir.join("nested")).unwrap();
+            for i in 0..6 {
+                std::fs::write(dir.join(format!("f{i}")), vec![0u8; (i + 1) * 100]).unwrap();
+            }
+            for i in 0..3 {
+                std::fs::write(dir.join("nested").join(format!("g{i}")), vec![0u8; 50]).unwrap();
+            }
+        }
+        d
+    }
+
+    /// AUD-040: hitting the record limit must not lose sizes or counts, and the answer must not depend on thread timing.
+    #[test]
+    fn record_limit_keeps_totals_complete_and_flags_truncation() {
+        let d = tmp_tree("limit");
+        let none = |_: u64, _: u64| {};
+        let cancel = AtomicBool::new(false);
+        let full = scan_tree(d.to_str().unwrap(), &cancel, 10_000, 1_000_000, &none).unwrap();
+        assert!(!full.truncated);
+        assert_eq!(full.file_count, 4 * 9);
+        assert_eq!(full.total_bytes, 4 * (2100 + 150));
+        for limit in [1, 6, 12, 20, 40] {
+            for _ in 0..5 {
+                let r = scan_tree(d.to_str().unwrap(), &cancel, 10_000, limit, &none).unwrap();
+                assert_eq!(r.total_bytes, full.total_bytes, "limit {limit}");
+                assert_eq!(r.file_count, full.file_count, "limit {limit}");
+                assert_eq!(r.dir_count, full.dir_count, "limit {limit}");
+                assert!(r.truncated && r.omitted_nodes > 0, "limit {limit}");
+                fn consistent(n: &StorageNode) -> bool {
+                    (n.children.is_empty() || n.children.iter().map(|c| c.size).sum::<u64>() == n.size) && n.children.iter().all(consistent)
+                }
+                assert!(consistent(&r.root), "children add up to their folder, limit {limit}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn paths_are_rebuilt_from_names() {
+        let d = tmp_tree("paths");
+        let none = |_: u64, _: u64| {};
+        let r = scan_tree(d.to_str().unwrap(), &AtomicBool::new(false), 10_000, 1_000_000, &none).unwrap();
+        let d0 = r.root.children.iter().find(|c| c.name == "d0").unwrap();
+        assert_eq!(PathBuf::from(&d0.path), d.join("d0"));
+        let nested = d0.children.iter().find(|c| c.name == "nested").unwrap();
+        assert_eq!(PathBuf::from(&nested.path), d.join("d0").join("nested"));
+        assert_eq!(PathBuf::from(&nested.children[0].path).parent().unwrap(), d.join("d0").join("nested"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     fn sample() -> Vec<NodeRec> {
@@ -731,7 +866,7 @@ mod tests {
 
     #[test]
     fn tree_sizes_and_order() {
-        let (t, omitted) = build_tree(&sample(), 100);
+        let (t, omitted) = build_tree(&sample(), 100, "r");
         assert_eq!(omitted, 0);
         assert_eq!(t.children.len(), 3);
         assert_eq!(t.children[0].name, "a");
@@ -742,7 +877,7 @@ mod tests {
     /// AUD-010: a small budget must not drop siblings of the biggest folder; every level is complete first.
     #[test]
     fn small_budget_keeps_all_siblings_and_sizes_add_up() {
-        let (t, omitted) = build_tree(&sample(), 3);
+        let (t, omitted) = build_tree(&sample(), 3, "r");
         assert_eq!(t.children.len(), 3, "all root children are shown before anything is expanded deeper");
         assert_eq!(t.children.iter().map(|c| c.size).sum::<u64>(), t.size);
         let a = &t.children[0];
@@ -759,7 +894,7 @@ mod tests {
             rec("x3", 6, false, 0, vec![]),
             rec("x4", 5, false, 0, vec![]),
         ];
-        let (t2, omitted2) = build_tree(&v, 3);
+        let (t2, omitted2) = build_tree(&v, 3, "r");
         assert_eq!(t2.children.len(), 3);
         assert_eq!(t2.children[0].name, "x1");
         assert_eq!(t2.children[1].name, "x2");

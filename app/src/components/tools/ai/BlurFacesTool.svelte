@@ -16,7 +16,7 @@
   import { boxAt, padBox, staticTrack, trackFaces, type Box, type Det, type FaceMode, type Frame, type StageBox, type Track } from "../../../lib/faces";
   import { applyFaces, type Shape, type Src } from "../../../lib/facesrun";
   import { Stopper, detectVideo, renderVideo, stillAt, videoInfo, type FrameDetector, type VideoInfo } from "../../../lib/facesvideo";
-  import { CATS, DEFAULT_CATS, TEXT_FILTERS, catInfo, catThreshold, textBoxes, type Cat, type CatDet, type OcrLine, type TextFilter } from "../../../lib/autoblur";
+  import { CATS, DEFAULT_CATS, TEXT_FILTERS, batchSummary, catInfo, catThreshold, textBoxes, type Cat, type CatDet, type OcrLine, type TextFilter } from "../../../lib/autoblur";
   import { AutoDetector } from "../../../lib/autorun";
 
   type Status = "idle" | "working" | "ready" | "saved" | "failed";
@@ -71,6 +71,7 @@
   let progress = $state(0);
   let batch = $state<{ done: number; total: number } | null>(null);
   let stopper: Stopper | null = null;
+  let cancelled = false; // Stop pressed: photo batches end after the current file
   let showResult = $state(false);
   let previewUrl = $state("");
   let stageUrl = $state("");
@@ -335,17 +336,21 @@
   // ------------------------------------------------------------------ output
   const outFmt = (it: Item) => (/^(jpe?g|jfif)$/.test(extOf(it.path)) ? "jpg" : extOf(it.path) === "webp" ? "webp" : "png") as "jpg" | "png" | "webp";
 
-  async function exportImage(it: Item): Promise<string> {
+  /** Path of the saved copy, or null when nothing was found to hide (then no file is written). */
+  async function exportImage(it: Item): Promise<string | null> {
     await detectImage(it);
+    const boxes = imageBoxes(it);
+    if (!boxes.length) { it.status = "ready"; return null; }
     const img = await imageOf(it);
-    const c = applyFaces(img as Src, imageBoxes(it), { mode, strength, shape });
+    const c = applyFaces(img as Src, boxes, { mode, strength, shape });
     const p = await saveCanvas(c, `${stemOf(it.path)}-blurred`, outFmt(it));
     it.out = p;
     it.status = "saved";
     return p;
   }
 
-  async function exportVideo(it: Item): Promise<string> {
+  /** Path of the saved copy, or null when nothing was found to hide (then no file is written). */
+  async function exportVideo(it: Item): Promise<string | null> {
     await detectClip(it);
     const inf = it.info!;
     const dir = await makeOutputDir(settings.outputRoot);
@@ -356,6 +361,7 @@
     try {
       const tr = tracksOf(it).filter((x) => !it.offTracks.includes(x.id));
       const man = it.manual.filter((m) => m.on).map((m) => staticTrack(1000 + m.id, m.box, inf.duration));
+      if (!tr.length && !man.length) { it.status = "ready"; return null; }
       const r = await renderVideo(it.path, out, inf, [...tr, ...man], { mode, strength, padding, padScale, encoder }, stopper, (f) => (progress = f));
       info = `Encoder: ${r.enc.label}`;
       it.out = out;
@@ -374,23 +380,27 @@
     if (busy || !list.length) return;
     busy = true;
     batch = { done: 0, total: list.length };
-    let ok = 0, failed = 0, stopped = false;
+    cancelled = false;
+    let ok = 0, failed = 0, nothing = 0, stopped = false;
     for (const it of list) {
+      if (cancelled) { stopped = true; break; }
       try {
-        if (it.kind === "image") await exportImage(it); else await exportVideo(it);
-        ok++;
+        const out = it.kind === "image" ? await exportImage(it) : await exportVideo(it);
+        if (out) ok++; else nothing++;
       } catch (e) {
         if (e instanceof Error && e.message === "cancelled") { stopped = true; it.status = "idle"; break; }
         failed++;
         it.status = "failed";
         it.error = e instanceof Error ? e.message : String(e);
         err = it.error;
+      } finally {
+        if (it.kind === "image" && it !== cur) imgs.delete(it.id); // a big batch must not keep every decoded photo
       }
       batch = { done: batch.done + 1, total: batch.total };
     }
     batch = null;
     busy = false;
-    toast(stopped ? `Stopped after ${ok} file${ok === 1 ? "" : "s"}` : `Saved ${ok} file${ok === 1 ? "" : "s"}${failed ? `, ${failed} failed` : ""}`);
+    toast(batchSummary({ ok, failed, nothing, stopped: stopped || cancelled }));
   }
 
   async function findFaces() {
@@ -438,7 +448,7 @@
     }
   }
 
-  function stop() { stopper?.stop(); }
+  function stop() { cancelled = true; stopper?.stop(); }
 
   onMount(() => {
     void loadEncoders();

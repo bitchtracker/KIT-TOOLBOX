@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { connect, restoreSettings, useTestSettings } from "./cdp.mjs";
+import { connect, requireOnline, restoreSettings, useTestSettings } from "./cdp.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const FIX = join(ROOT, "test", "fixtures", "song-id");
@@ -16,7 +16,7 @@ const OUT = join(ROOT, "test", "out", "song-id – ä & [x]");
 const REVIEW = join(ROOT, "test", "out", "review");
 const FFMPEG = join(ROOT, "src-tauri", "bin", "ffmpeg.exe");
 const FFPROBE = join(ROOT, "src-tauri", "bin", "ffprobe.exe");
-const filter = process.argv[2];
+const filter = process.argv.slice(2).find((a) => !a.startsWith("--"));
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 mkdirSync(REVIEW, { recursive: true });
@@ -116,6 +116,7 @@ await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const PORT = server.address().port;
 
 // ---------- app helpers ----------
+requireOnline("song-id-test"); // real Shazam recognition calls
 const k = await connect();
 const ev = k.evaluate;
 const prev = await useTestSettings(k, join(ROOT, "test", "out"));

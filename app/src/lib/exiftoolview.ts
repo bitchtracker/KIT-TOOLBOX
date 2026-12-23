@@ -223,6 +223,26 @@ export function parseListwf(stdout: string): Set<string> {
   return new Set(parseListw(stdout).values());
 }
 
+/** Tags that rename, move or link the file itself: writing them changes where the original lives. */
+const LOCATION_TAGS = new Set(["filename", "directory", "hardlink", "symlink", "testname"]);
+
+/**
+ * Why `tag` (as typed, "Group:Tag" or "Group:Group:Tag") must not be written, or null. Only the file dates and the
+ * file comment may be written in the File/System groups; renaming, moving or linking the original is never offered,
+ * and ExifTool's own and Composite tags are derived values.
+ */
+export function lockedTag(tag: string): string | null {
+  const parts = tag.split(":").map((p) => p.trim().toLowerCase());
+  const name = parts.pop() ?? "";
+  if (LOCATION_TAGS.has(name)) return `"${tag}" would rename, move or link the original file. Kit does not change where a file is stored.`;
+  const fileGroup = parts.some((g) => g === "file" || g === "system");
+  if (fileGroup && ![...FILE_WRITABLE].some((n) => n.toLowerCase() === name)) {
+    return `Only the file's dates and comment can be written in the ${tag.split(":")[0]} group.`;
+  }
+  if (parts.some((g) => g === "exiftool" || g === "composite")) return `${tag.split(":")[0]} tags are calculated by ExifTool and can't be written.`;
+  return null;
+}
+
 /** Tag reference used to write/delete this exact row: family-1 group + name ("IFD0:Artist", "XMP-dc:Title"). */
 export const writeTag = (r: MetaRow) => `${r.g0 === "File" && r.g1 === "System" ? "System" : r.g1}:${r.name}`;
 
@@ -238,6 +258,8 @@ export const looksLikeDate = (v: unknown) => typeof v === "string" && /^\d{4}:\d
  */
 export function validateChange(tag: string, value: string, raw: boolean, current?: MetaRow): string | null {
   if (!TAG_RE.test(tag)) return `"${tag}" is not a valid tag name. Use Group:Tag, e.g. XMP-dc:Title or IFD0:Artist.`;
+  const locked = lockedTag(tag);
+  if (locked) return locked;
   if (value.length > 65535) return "The value is too long (max 64 KB).";
   if (!value.trim()) return "Enter a value, or remove the tag instead.";
   const name = tag.split(":").pop()!;

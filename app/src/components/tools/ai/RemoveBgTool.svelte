@@ -288,6 +288,8 @@
       try { await exportItem(it); ok++; } catch (e) {
         failed++;
         if (e instanceof Error && e.message === "cancelled") break;
+      } finally {
+        if (it !== cur) { imgs.delete(it.id); segs.delete(it.id); small.delete(it.id); } // a big batch must not keep every decoded photo and mask
       }
       batch = { done: batch.done + 1, total: batch.total };
     }

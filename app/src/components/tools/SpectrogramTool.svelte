@@ -843,6 +843,10 @@
     <p class="err" id="spectro-error">✗ {errMsg}</p>
   {/if}
 
+  {#if info?.warning && phase === "ready"}
+    <p class="err" id="spectro-warning">⚠ Only part of this file could be decoded, so all measurements cover just the first {fmtTime(info.frames / info.rate)}. {info.warning}</p>
+  {/if}
+
   {#if file && (phase === "decoding" || phase === "ready")}
     {#if phase === "decoding"}
       <div class="between">

@@ -316,6 +316,18 @@ export function handleAt(o: SelectionOverlay, p: Pt, u: number): string | null {
 /** Direction from `c` to `p` in degrees (0 = right, clockwise on screen). */
 export const pointerAngle = (c: Pt, p: Pt) => (Math.atan2(p[1] - c[1], p[0] - c[0]) * 180) / Math.PI;
 
+/** The question to ask before replacing the image (which discards all annotations and the undo history), or null when nothing would be lost. */
+export function replaceQuestion(shapeCount: number): string | null {
+  if (shapeCount <= 0) return null;
+  return `Replace the image? Your ${shapeCount} annotation${shapeCount === 1 ? "" : "s"} will be discarded and cannot be undone.`;
+}
+
+/** A user-facing failure line: "Could not save: <reason>". */
+export function failMessage(action: string, e: unknown): string {
+  const why = e instanceof Error ? e.message : String(e);
+  return why ? `Could not ${action}: ${why}` : `Could not ${action}.`;
+}
+
 /**
  * Rotation while dragging the handle: the start angle plus how far the pointer has turned around the centre
  * since the grab. Relative, so grabbing never makes the text jump; continuous over the full 360°, no snapping.

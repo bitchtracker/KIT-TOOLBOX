@@ -15,11 +15,18 @@ const ctl: Record<string, AbortController> = {};
 export const oauthHooks: { authUrl?: string; exchangeUrl?: string; open?: (url: string) => void; port?: number; timeoutMs?: number } = {};
 const dev = () => !!(import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV;
 
+/** Rust enforces `timeoutMs` itself; if its answer never arrives (the wait task died) the UI must not stay on "waiting" forever. */
+function waitWithGrace<T>(p: Promise<T>, timeoutMs: number): Promise<T> {
+  let t: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error("timeout: The sign-in was not finished in time. Try again.")), timeoutMs + 10_000); });
+  return Promise.race([p, late]).finally(() => clearTimeout(t));
+}
+
 /** The `OAuthIo` of the app: the loopback listener and the token POST run in Rust, the page opens in the default browser. */
 export function tauriIo(id = newProcId("oauth")): OAuthIo {
   return {
     bind: (port) => invoke<number>("oauth_bind", { id, port: port ?? null }),
-    wait: (state, timeoutMs) => invoke<string>("oauth_wait", { id, expectedState: state, timeoutMs }),
+    wait: (state, timeoutMs) => waitWithGrace(invoke<string>("oauth_wait", { id, expectedState: state, timeoutMs }), timeoutMs),
     cancel: () => void invoke("oauth_cancel", { id }),
     post: async (o: PostOptions) => {
       const r = await invoke<{ status: number; body: string }>("ai_oauth_post", { id: newProcId("oauth-post"), url: o.url, body: o.body, contentType: o.contentType, store: o.store ?? null, field: o.field ?? "", refreshStore: o.refreshStore ?? null, secretFrom: o.secretFrom ?? null, timeoutMs: 30_000 });

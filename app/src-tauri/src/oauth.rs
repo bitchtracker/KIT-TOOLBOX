@@ -76,7 +76,7 @@ fn pct_decode(s: &str) -> String {
         match b[i] {
             b'+' => out.push(b' '),
             b'%' if i + 2 < b.len() => {
-                if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                if let Some(v) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) {
                     out.push(v);
                     i += 2;
                 } else {
@@ -224,11 +224,13 @@ mod tests {
         assert!(e.starts_with("portbusy:"), "{e}");
     }
 
-    /// Audit AUD-046 (Medium): `%aé` slices through a multi-byte character and panics. Expected to fail until 6G (`cargo test -- --ignored`).
+    /// `%aé` once sliced through a multi-byte character and panicked, which killed the sign-in wait.
     #[test]
-    #[ignore = "audit AUD-046: expected to fail until 6G"]
     fn decoding_never_panics_on_multibyte_text() {
         assert_eq!(pct_decode("%aé"), "%aé");
+        assert_eq!(pct_decode("%é1"), "%é1");
+        assert_eq!(pct_decode("x=%日本"), "x=%日本");
+        assert_eq!(pct_decode("%e2%82%ac%é"), "€%é");
     }
 
     #[test]

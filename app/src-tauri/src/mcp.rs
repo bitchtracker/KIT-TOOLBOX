@@ -9,7 +9,7 @@
 //! * `mcp_canonical` resolves paths (symlinks, junctions, `..`, UNC and device paths) against the allowed folders.
 
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -31,13 +31,16 @@ type Conns = Arc<Mutex<HashMap<String, mpsc::UnboundedSender<Msg>>>>;
 struct Running {
     stop: watch::Sender<bool>,
     conns: Conns,
-    pipe: String,
-    http: Option<u16>,
+    /// Every accept task and pipe connection holds a clone of the matching `Sender<()>`; `recv()` returns `None` once all of
+    /// them have ended, which is when the pipe name and the HTTP port are free again.
+    done: mpsc::Receiver<()>,
 }
 
 #[derive(Default)]
 pub struct Mcp {
     running: Mutex<Option<Running>>,
+    /// `mcp_start`/`mcp_stop` run one at a time: a second call waits until the first has finished (including its teardown).
+    life: tokio::sync::Mutex<()>,
 }
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
@@ -90,10 +93,19 @@ fn strip_verbatim(p: PathBuf) -> Result<PathBuf, String> {
     Ok(p)
 }
 
+/// The allowed folders, resolved and lower-cased (done once per call, not once per path).
+fn allowed_roots(allowed: &[String]) -> Vec<PathBuf> {
+    allowed.iter().filter_map(|a| std::fs::canonicalize(a).ok()).filter_map(|a| strip_verbatim(a).ok()).map(|a| lower(&a)).collect()
+}
+
 /// Resolve `path` and require it to lie inside one of the `allowed` folders (after resolving those too).
 /// Rejects relative paths, `..`, UNC and device paths, alternate data streams, and anything that a symlink or junction
 /// leads out of the allowed folders (the *resolved* path is what is compared).
 pub fn canonical_in(path: &str, allowed: &[String]) -> Result<CanonPath, String> {
+    canonical_with(path, &allowed_roots(allowed))
+}
+
+fn canonical_with(path: &str, roots: &[PathBuf]) -> Result<CanonPath, String> {
     if path.is_empty() || path.contains('\0') {
         return Err("path: empty or invalid path.".into());
     }
@@ -113,8 +125,7 @@ pub fn canonical_in(path: &str, allowed: &[String]) -> Result<CanonPath, String>
     let canon = std::fs::canonicalize(p).map_err(|e| format!("path: {path} cannot be read ({e})."))?;
     let canon = strip_verbatim(canon)?;
     let c = lower(&canon);
-    let ok = allowed.iter().filter_map(|a| std::fs::canonicalize(a).ok()).filter_map(|a| strip_verbatim(a).ok()).any(|a| c.starts_with(lower(&a)));
-    if !ok {
+    if !roots.iter().any(|a| c.starts_with(a)) {
         return Err("outside: this path is not inside a folder you allowed in Kit's Settings → MCP server.".into());
     }
     let md = std::fs::metadata(&canon).map_err(|e| format!("path: {e}"))?;
@@ -126,29 +137,129 @@ pub fn mcp_canonical(path: String, allowed: Vec<String>) -> Result<CanonPath, St
     canonical_in(&path, &allowed)
 }
 
-/// Every file below `dir` (already checked), each re-resolved: a junction inside the folder that leads out is dropped.
+/// Folders an agent must never be given, whatever the user picks: they are resolved and lower-cased.
+#[derive(Default)]
+pub struct Protected {
+    /// `C:\Users\<name>`: refused itself and as a parent (a drive root or `C:\Users` contains it)
+    pub profile: Option<PathBuf>,
+    /// refused itself, inside and as a parent: %APPDATA%, %LOCALAPPDATA%, Kit's data folders (history, settings, tokens), the Windows startup folder lives in the first
+    pub app_data: Vec<PathBuf>,
+    /// Windows and Program Files: refused itself, inside and as a parent
+    pub system: Vec<PathBuf>,
+}
+
+impl Protected {
+    fn current() -> Self {
+        let norm = |p: PathBuf| std::fs::canonicalize(&p).ok().and_then(|c| strip_verbatim(c).ok()).map(|c| lower(&c)).unwrap_or_else(|| lower(&p));
+        let env = |k: &str| std::env::var_os(k).map(PathBuf::from).filter(|p| !p.as_os_str().is_empty());
+        let app_data = [dirs::data_dir(), dirs::data_local_dir(), Some(crate::paths::kit_data()), Some(crate::paths::kit_local()), env("PROGRAMDATA")];
+        let system = [env("WINDIR"), env("ProgramFiles"), env("ProgramFiles(x86)")];
+        Self { profile: dirs::home_dir().map(norm), app_data: app_data.into_iter().flatten().map(norm).collect(), system: system.into_iter().flatten().map(norm).collect() }
+    }
+}
+
+/// Why `folder` (resolved, lower-cased, no `\\?\`) must not be handed to agents, or `None` if it may be.
+pub fn folder_problem(folder: &Path, p: &Protected) -> Option<String> {
+    if folder.parent().is_none() {
+        return Some("a whole drive".into());
+    }
+    if let Some(home) = &p.profile {
+        if folder == home.as_path() || home.starts_with(folder) {
+            return Some("your whole user profile (pick a folder inside it, such as Documents or Downloads)".into());
+        }
+    }
+    if p.app_data.iter().any(|d| folder.starts_with(d) || d.starts_with(folder)) {
+        return Some("an application data folder (it holds Kit's own data and other programs' settings, and the Windows startup folder)".into());
+    }
+    if p.system.iter().any(|d| folder.starts_with(d) || d.starts_with(folder)) {
+        return Some("a Windows or Program Files folder".into());
+    }
+    None
+}
+
+/// Check a folder picked in Settings → MCP server before it is added to the allowed list. Returns the resolved folder
+/// (what is stored and shown), or says why it cannot be allowed.
 #[tauri::command]
-pub fn mcp_list_files(dir: String, allowed: Vec<String>, limit: usize) -> Result<Vec<CanonPath>, String> {
-    let root = canonical_in(&dir, &allowed)?;
-    let mut out = Vec::new();
+pub fn mcp_check_folder(path: String) -> Result<String, String> {
+    if path.starts_with(r"\\") || path.starts_with("//") {
+        return Err("Network and device paths cannot be allowed.".into());
+    }
+    let canon = std::fs::canonicalize(&path).map_err(|e| format!("This folder cannot be read ({e})."))?;
+    let canon = strip_verbatim(canon).map_err(|_| "Network folders cannot be allowed.".to_string())?;
+    if !canon.is_dir() {
+        return Err("Pick a folder, not a file.".into());
+    }
+    if let Some(why) = folder_problem(&lower(&canon), &Protected::current()) {
+        return Err(format!("This folder is too broad or too sensitive to give to agents: it is {why}."));
+    }
+    Ok(canon.to_string_lossy().to_string())
+}
+
+/// The most directory entries one listing looks at, and the longest it may run; past either the answer is `truncated`.
+const LIST_MAX_ENTRIES: usize = 1_000_000;
+const LIST_MAX_TIME: Duration = Duration::from_secs(30);
+
+#[derive(Serialize, Debug)]
+pub struct Listing {
+    pub files: Vec<CanonPath>,
+    /// more matching files exist than `limit`, or the walk hit its entry or time cap: `files` is not the whole answer
+    pub truncated: bool,
+}
+
+fn extension_wanted(accept: &[String], name: &str) -> bool {
+    if accept.is_empty() || accept.iter().any(|a| a == "*") {
+        return true;
+    }
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
+    accept.iter().any(|a| a.trim_start_matches('.').eq_ignore_ascii_case(&ext))
+}
+
+/// The files below `dir` (already checked) whose extension is in `accept` (empty or `*` = all), each re-resolved: a junction
+/// inside the folder that leads out is dropped, and every directory is walked once, so a junction cycle cannot loop or repeat files.
+pub fn list_in(dir: &str, allowed: &[String], limit: usize, accept: &[String], max_entries: usize, max_time: Duration) -> Result<Listing, String> {
+    let roots = allowed_roots(allowed);
+    let root = canonical_with(dir, &roots)?;
+    let started = std::time::Instant::now();
+    let mut seen_dirs: HashSet<String> = HashSet::new();
+    seen_dirs.insert(root.path.to_lowercase());
     let mut stack = vec![PathBuf::from(&root.path)];
-    while let Some(d) = stack.pop() {
+    let mut files: Vec<CanonPath> = Vec::new();
+    let mut entries = 0usize;
+    let mut truncated = false;
+    'walk: while let Some(d) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
         for e in rd.flatten() {
-            let p = e.path();
-            let Ok(c) = canonical_in(&p.to_string_lossy(), &allowed) else { continue };
+            entries += 1;
+            if entries > max_entries || started.elapsed() > max_time {
+                truncated = true;
+                break 'walk;
+            }
+            // plain files of another type are skipped without resolving them; links and folders always are resolved
+            if e.file_type().is_ok_and(|t| t.is_file()) && !extension_wanted(accept, &e.file_name().to_string_lossy()) {
+                continue;
+            }
+            let Ok(c) = canonical_with(&e.path().to_string_lossy(), &roots) else { continue };
             if c.is_dir {
-                stack.push(PathBuf::from(&c.path));
-            } else {
-                out.push(c);
-                if out.len() >= limit {
-                    return Ok(out);
+                if seen_dirs.insert(c.path.to_lowercase()) {
+                    stack.push(PathBuf::from(&c.path));
                 }
+            } else if extension_wanted(accept, &c.path) {
+                if files.len() >= limit {
+                    truncated = true;
+                    break 'walk;
+                }
+                files.push(c);
             }
         }
     }
-    out.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(out)
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(Listing { files, truncated })
+}
+
+#[tauri::command]
+pub async fn mcp_list_files(dir: String, allowed: Vec<String>, limit: usize, accept: Vec<String>) -> Result<Listing, String> {
+    // a big folder takes a while: keep it off the command thread
+    tokio::task::spawn_blocking(move || list_in(&dir, &allowed, limit, &accept, LIST_MAX_ENTRIES, LIST_MAX_TIME)).await.map_err(|e| format!("path: {e}"))?
 }
 
 // ---------------------------------------------------------------- token
@@ -168,7 +279,7 @@ pub fn mcp_token(regenerate: bool) -> Result<String, String> {
         }
     }
     let t = random_hex(32)?;
-    crate::ai::ai_key_set(TOKEN_CRED.into(), t.clone())?;
+    crate::ai::cred_write(TOKEN_CRED, &t)?;
     Ok(t)
 }
 
@@ -202,12 +313,14 @@ pub fn mcp_exe_path(app: AppHandle) -> String {
 
 #[tauri::command]
 pub async fn mcp_start(app: AppHandle, state: State<'_, Arc<Mcp>>, http_port: Option<u16>) -> Result<StartInfo, String> {
-    mcp_stop(state.clone());
+    let _life = state.life.lock().await;
+    stop_running(&state).await;
     let (stop_tx, stop_rx) = watch::channel(false);
+    let (done_tx, done_rx) = mpsc::channel::<()>(1);
     let conns: Conns = Arc::new(Mutex::new(HashMap::new()));
     let mut errors = Vec::new();
     let pipe_name = pipe::name()?;
-    match pipe::serve(app.clone(), conns.clone(), pipe_name.clone(), stop_rx.clone()) {
+    match pipe::serve(app.clone(), conns.clone(), pipe_name.clone(), stop_rx.clone(), done_tx.clone()) {
         Ok(()) => {}
         Err(e) => errors.push(e),
     }
@@ -215,22 +328,38 @@ pub async fn mcp_start(app: AppHandle, state: State<'_, Arc<Mcp>>, http_port: Op
     if let Some(port) = http_port {
         match TcpListenerExt::bind_local(port).await {
             Ok(l) => {
-                http = Some(l.local_addr().map(|a| a.port()).unwrap_or(port));
-                tokio::spawn(http_serve(app.clone(), conns.clone(), l, http.unwrap_or(port), stop_rx.clone()));
+                let bound = l.local_addr().map(|a| a.port()).unwrap_or(port);
+                http = Some(bound);
+                let guard = done_tx.clone();
+                let (app, conns, stop) = (app.clone(), conns.clone(), stop_rx.clone());
+                tokio::spawn(async move {
+                    http_serve(app, conns, l, bound, stop).await;
+                    drop(guard);
+                });
             }
             Err(e) => errors.push(e),
         }
     }
-    *state.running.lock().unwrap() = Some(Running { stop: stop_tx, conns, pipe: pipe_name.clone(), http });
+    drop(done_tx);
+    *state.running.lock().unwrap() = Some(Running { stop: stop_tx, conns, done: done_rx });
     Ok(StartInfo { pipe: pipe_name, http, errors })
 }
 
 #[tauri::command]
-pub fn mcp_stop(state: State<'_, Arc<Mcp>>) {
-    if let Some(r) = state.running.lock().unwrap().take() {
+pub async fn mcp_stop(state: State<'_, Arc<Mcp>>) -> Result<(), String> {
+    let _life = state.life.lock().await;
+    stop_running(&state).await;
+    Ok(())
+}
+
+/// Tell the running server to stop and wait until its accept tasks and pipe connections have ended, so that the pipe name
+/// and the port can be bound again right away.
+async fn stop_running(state: &Mcp) {
+    let running = state.running.lock().unwrap().take();
+    if let Some(mut r) = running {
         let _ = r.stop.send(true);
         r.conns.lock().unwrap().clear();
-        let _ = (r.pipe, r.http);
+        let _ = tokio::time::timeout(Duration::from_secs(5), r.done.recv()).await;
     }
 }
 
@@ -347,7 +476,7 @@ mod pipe {
     }
 
     #[cfg(windows)]
-    pub fn serve(app: AppHandle, conns: Conns, name: String, stop: watch::Receiver<bool>) -> Result<(), String> {
+    pub fn serve(app: AppHandle, conns: Conns, name: String, stop: watch::Receiver<bool>, done: mpsc::Sender<()>) -> Result<(), String> {
         use tokio::net::windows::named_pipe::ServerOptions;
         let sa = Arc::new(UserOnly::new(&user_sid()?)?);
         let create = |first: bool, sa: &UserOnly| unsafe { ServerOptions::new().first_pipe_instance(first).reject_remote_clients(true).create_with_security_attributes_raw(&name, sa.ptr()) };
@@ -367,18 +496,18 @@ mod pipe {
                     Err(_) => break,
                 };
                 let id = format!("pipe-{}", SEQ.fetch_add(1, Ordering::SeqCst));
-                tokio::spawn(conn(app.clone(), conns.clone(), id, server, stop.clone()));
+                tokio::spawn(conn(app.clone(), conns.clone(), id, server, stop.clone(), done.clone()));
             }
         });
         Ok(())
     }
     #[cfg(not(windows))]
-    pub fn serve(_: AppHandle, _: Conns, _: String, _: watch::Receiver<bool>) -> Result<(), String> {
+    pub fn serve(_: AppHandle, _: Conns, _: String, _: watch::Receiver<bool>, _: mpsc::Sender<()>) -> Result<(), String> {
         Err("pipe: the MCP pipe needs Windows.".into())
     }
 
     #[cfg(windows)]
-    async fn conn(app: AppHandle, conns: Conns, id: String, pipe: tokio::net::windows::named_pipe::NamedPipeServer, mut stop: watch::Receiver<bool>) {
+    async fn conn(app: AppHandle, conns: Conns, id: String, pipe: tokio::net::windows::named_pipe::NamedPipeServer, mut stop: watch::Receiver<bool>, _guard: mpsc::Sender<()>) {
         let (rd, mut wr) = tokio::io::split(pipe);
         let (tx, mut rx) = mpsc::unbounded_channel::<Msg>();
         conns.lock().unwrap().insert(id.clone(), tx);
@@ -401,7 +530,10 @@ mod pipe {
             }
         }
         conns.lock().unwrap().remove(&id);
+        // the pipe instance is closed only when both halves are dropped: wait for the writer task to be gone
+        drop(lines);
         writer.abort();
+        let _ = writer.await;
         emit_close(&app, &id);
     }
 }
@@ -723,7 +855,7 @@ mod tests {
         assert!(canonical_in(&junction.join("secret.txt").to_string_lossy(), &al).is_err(), "a junction out of the allowed folder");
         assert!(canonical_in(&junction.to_string_lossy(), &al).is_err());
         // a folder listing drops what the junction leads to, and keeps the rest
-        let files = mcp_list_files(allowed.to_string_lossy().to_string(), al.clone(), 100).unwrap();
+        let files = list_in(&allowed.to_string_lossy(), &al, 100, &[], 10_000, Duration::from_secs(10)).unwrap().files;
         assert_eq!(files.len(), 1, "{files:?}");
         assert!(files[0].path.to_lowercase().ends_with("ok.txt"));
         // a junction inside the allowed folders to another allowed folder is fine
@@ -736,6 +868,89 @@ mod tests {
         assert!(canonical_in(&j2.join("o.txt").to_string_lossy(), &both).is_ok());
         let _ = std::process::Command::new("cmd").args(["/c", "rmdir", &junction.to_string_lossy()]).output();
         let _ = std::process::Command::new("cmd").args(["/c", "rmdir", &j2.to_string_lossy()]).output();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn folders_that_must_not_be_allowed() {
+        let p = Protected {
+            profile: Some(PathBuf::from(r"c:\users\jdoe")),
+            app_data: vec![PathBuf::from(r"c:\users\jdoe\appdata\roaming"), PathBuf::from(r"c:\users\jdoe\appdata\local"), PathBuf::from(r"c:\users\jdoe\appdata\roaming\kit")],
+            system: vec![PathBuf::from(r"c:\windows"), PathBuf::from(r"c:\program files")],
+        };
+        let bad = |s: &str| folder_problem(Path::new(s), &p).is_some();
+        for s in [r"c:\", r"d:\", r"c:\users", r"c:\users\jdoe", r"c:\users\jdoe\appdata", r"c:\users\jdoe\appdata\roaming",
+            r"c:\users\jdoe\appdata\roaming\kit\data", r"c:\users\jdoe\appdata\local\temp",
+            r"c:\users\jdoe\appdata\roaming\microsoft\windows\start menu\programs\startup", r"c:\windows", r"c:\windows\system32", r"c:\program files\app"] {
+            assert!(bad(s), "must be refused: {s}");
+        }
+        for s in [r"c:\users\jdoe\documents", r"c:\users\jdoe\downloads\media", r"d:\media", r"c:\work", r"c:\users\other\documents"] {
+            assert!(!bad(s), "must be allowed: {s}");
+        }
+    }
+
+    fn mklink_j(link: &Path, target: &Path) {
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J", &link.to_string_lossy(), &target.to_string_lossy()]).output().unwrap();
+        assert!(made.status.success(), "mklink /J failed: {}", String::from_utf8_lossy(&made.stdout));
+    }
+    fn rmdir_link(link: &Path) {
+        let _ = std::process::Command::new("cmd").args(["/c", "rmdir", &link.to_string_lossy()]).output();
+    }
+    fn names(l: &Listing) -> Vec<String> {
+        l.files.iter().map(|f| f.path.rsplit('\\').next().unwrap().to_lowercase()).collect()
+    }
+    const FAST: Duration = Duration::from_secs(20);
+
+    // AUD-047: a junction that points to an ancestor made the walk spin forever (empty folder) or repeat the files
+    #[cfg(windows)]
+    #[test]
+    fn listing_survives_a_junction_cycle() {
+        let root = scratch("cycle");
+        let a = root.join("a");
+        std::fs::create_dir_all(&a).unwrap();
+        mklink_j(&a.join("loop"), &a);
+        let al = vec![a.to_string_lossy().to_string()];
+        let started = std::time::Instant::now();
+        let empty = list_in(&a.to_string_lossy(), &al, 100, &[], 100_000, FAST).unwrap();
+        assert!(empty.files.is_empty() && !empty.truncated, "{empty:?}");
+        assert!(started.elapsed() < Duration::from_secs(5), "the walk must end on its own");
+        std::fs::write(a.join("one.txt"), "1").unwrap();
+        std::fs::create_dir_all(a.join("sub")).unwrap();
+        std::fs::write(a.join("sub").join("two.txt"), "2").unwrap();
+        // a second route to the same folder (sibling junction) is not walked twice either
+        mklink_j(&a.join("again"), &a.join("sub"));
+        let l = list_in(&a.to_string_lossy(), &al, 100, &[], 100_000, FAST).unwrap();
+        assert_eq!(names(&l), vec!["one.txt", "two.txt"], "no duplicates: {l:?}");
+        rmdir_link(&a.join("loop"));
+        rmdir_link(&a.join("again"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // AUD-048: the extension filter runs inside the walk, and a result that does not fit says so
+    #[test]
+    fn listing_filters_inside_the_walk_and_reports_truncation() {
+        let root = scratch("filter");
+        for i in 0..30 {
+            std::fs::write(root.join(format!("f{i:02}.txt")), "t").unwrap();
+        }
+        for i in 0..3 {
+            std::fs::write(root.join(format!("p{i}.JPG")), "j").unwrap();
+        }
+        let al = vec![root.to_string_lossy().to_string()];
+        let jpg = vec!["jpg".to_string()];
+        // limit 5 would have been filled with .txt files by an unfiltered walk
+        let l = list_in(&root.to_string_lossy(), &al, 5, &jpg, 1000, FAST).unwrap();
+        assert_eq!(names(&l), vec!["p0.jpg", "p1.jpg", "p2.jpg"]);
+        assert!(!l.truncated);
+        let all = vec!["*".to_string()];
+        let l = list_in(&root.to_string_lossy(), &al, 5, &all, 1000, FAST).unwrap();
+        assert_eq!(l.files.len(), 5);
+        assert!(l.truncated, "more files than the limit");
+        let l = list_in(&root.to_string_lossy(), &al, 100, &all, 10, FAST).unwrap();
+        assert!(l.truncated, "entry cap reached");
+        let l = list_in(&root.to_string_lossy(), &al, 100, &[".txt".to_string()], 1000, FAST).unwrap();
+        assert_eq!(l.files.len(), 30);
+        assert!(!l.truncated);
         let _ = std::fs::remove_dir_all(&root);
     }
 

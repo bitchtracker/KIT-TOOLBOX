@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { modelById, type ModelDef } from "./aimodels";
+import { createSerial } from "./serial";
 import { parseBackendError } from "./ai";
 import { dismissNote, patchNote, postNote } from "./notify.svelte";
 
@@ -40,19 +41,25 @@ export const modelDialog = $state<{
 
 let pending: ((path: string | null) => void) | null = null;
 
+/** One dialog at a time: a second request waits until the first dialog is closed, then looks again whether the model is there. */
+const oneDialog = createSerial();
+
 /** Folder of an installed model, or the first-use dialog (name, size, licence, location; Download / Cancel). Null = cancelled. */
-export async function ensureModel(id: string): Promise<string | null> {
-  if (!models.loaded) await refreshModels();
-  const have = installedPath(id);
-  if (have) return have;
-  const def = modelById(id);
-  if (!def) throw new Error(`Unknown model: ${id}`);
-  if (pending) pending(null);
-  Object.assign(modelDialog, { open: true, def, phase: "ask", file: "", done: 0, total: 0, error: "" });
-  return new Promise((resolve) => (pending = resolve));
+export function ensureModel(id: string): Promise<string | null> {
+  return oneDialog(async () => {
+    if (!models.loaded) await refreshModels();
+    const have = installedPath(id);
+    if (have) return have;
+    const def = modelById(id);
+    if (!def) throw new Error(`Unknown model: ${id}`);
+    Object.assign(modelDialog, { open: true, def, phase: "ask", file: "", done: 0, total: 0, error: "" });
+    return new Promise<string | null>((resolve) => (pending = resolve));
+  });
 }
 
-function close(path: string | null) {
+/** Close the dialog with the result of the model `id`; a download of another model than the one on screen leaves the dialog alone. */
+function close(path: string | null, id?: string) {
+  if (id !== undefined && modelDialog.def?.id !== id) return;
   modelDialog.open = false;
   const p = pending;
   pending = null;
@@ -73,12 +80,12 @@ export async function startDownload() {
   try {
     const path = await invoke<string>("ai_model_download", { id: def.id, files: def.files.map((f) => ({ name: f.name, url: f.url, sha256: f.sha256 ?? null, unzip: f.unzip ?? null })) });
     await refreshModels();
-    close(path);
+    close(path, def.id);
   } catch (e) {
     const err = parseBackendError(e);
     if (err.code === "cancelled") {
-      close(null);
-    } else {
+      close(null, def.id);
+    } else if (modelDialog.def?.id === def.id) {
       modelDialog.phase = "error";
       modelDialog.error = err.message;
     }

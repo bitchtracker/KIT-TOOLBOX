@@ -149,6 +149,14 @@ const str = (v: unknown): string => (typeof v === "string" ? v.trim() : typeof v
 const digits = (v: unknown) => (/^\d+$/.test(str(v)) ? str(v) : "");
 const isHttps = (u: string) => /^https:\/\/[a-z0-9.-]+(\/|$|\?)/i.test(u);
 
+/** Cover art comes only from the recognition service's own image hosts; the same list is enforced in Rust (`songid_artwork`). */
+export function isArtworkUrl(u: string): boolean {
+  const m = /^https:\/\/([a-z0-9.-]+)(?:\/|$|\?)/i.exec(u);
+  if (!m) return false;
+  const host = m[1].toLowerCase();
+  return host === "images.shazam.com" || /^[a-z0-9-][a-z0-9.-]*\.mzstatic\.com$/.test(host);
+}
+
 /** Remove affiliate/tracking parameters from Apple Music links (keeps the track id `i`). */
 export function cleanAppleUrl(u: string): string {
   try {
@@ -200,7 +208,7 @@ export function parseRecognition(j: any): SongMatch | null {
   add("isrc", "ISRC", /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/i.test(str(t.isrc)) ? str(t.isrc).toUpperCase() : "");
 
   const artworkRaw = str(t.images?.coverarthq) || str(t.images?.coverart);
-  const artwork = isHttps(artworkRaw) ? artworkRaw : undefined;
+  const artwork = isArtworkUrl(artworkRaw) ? artworkRaw : undefined;
 
   // links
   const links: SongLink[] = [];

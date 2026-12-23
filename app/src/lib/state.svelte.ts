@@ -84,12 +84,13 @@ export function saveSettings() {
   localStorage.setItem(KEY, JSON.stringify(settings));
 }
 
+/** Apply the look, then make sure there is an output folder. Throws when none can be found (the settings stay usable; the caller reports it). */
 export async function initSettings() {
+  applyAppearance();
   if (!settings.outputRoot) {
     settings.outputRoot = await defaultOutputRoot();
     saveSettings();
   }
-  applyAppearance();
 }
 
 export function applyAppearance() {

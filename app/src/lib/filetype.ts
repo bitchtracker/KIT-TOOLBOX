@@ -5,9 +5,12 @@ export interface FileType {
   mime: string;
   ext: string;
   alt?: string[];
+  /** generic text/markup: the extension can't be derived from the content, so it never counts as a mismatch */
+  generic?: boolean;
 }
 
 const T = (name: string, mime: string, ext: string, alt?: string[]): FileType => ({ name, mime, ext, alt });
+const G = (name: string, mime: string, ext: string, alt?: string[]): FileType => ({ name, mime, ext, alt, generic: true });
 
 const ascii = (b: Uint8Array, off: number, len: number) => {
   let s = "";
@@ -98,9 +101,9 @@ function textKind(b: Uint8Array, name: string): FileType | null {
     if (/<rss[\s>]|<feed[\s>]/.test(low)) return T("RSS/Atom feed", "application/rss+xml", "xml", ["rss", "atom"]);
     if (/<gpx[\s>]/.test(low)) return T("GPS track (GPX)", "application/gpx+xml", "gpx");
     if (/<kml[\s>]/.test(low)) return T("Google Earth (KML)", "application/vnd.google-earth.kml+xml", "kml");
-    return T("XML document", "application/xml", "xml", ["plist", "config", "csproj", "xaml"]);
+    return G("XML document", "application/xml", "xml", ["plist", "config", "csproj", "xaml", "xsd", "xsl", "xslt", "wsdl", "xhtml", "resx", "manifest", "props", "targets", "vcxproj"]);
   }
-  if (/^<!doctype html|^<html[\s>]|<head[\s>]|<body[\s>]/.test(low)) return T("Web page (HTML)", "text/html", "html", ["htm"]);
+  if (/^<!doctype html|^<html[\s>]|<head[\s>]|<body[\s>]/.test(low)) return T("Web page (HTML)", "text/html", "html", ["htm", "xhtml"]);
   if (low.startsWith("{\\rtf")) return T("Rich Text (RTF)", "application/rtf", "rtf");
   if (low.startsWith("%!ps")) return T(/epsf/.test(low.slice(0, 40)) ? "Encapsulated PostScript" : "PostScript", "application/postscript", low.includes("epsf") ? "eps" : "ps", ["ps", "eps"]);
   if (low.startsWith("webvtt")) return T("WebVTT subtitles", "text/vtt", "vtt");
@@ -124,7 +127,7 @@ function textKind(b: Uint8Array, name: string): FileType | null {
   if (["csv", "tsv"].includes(ext)) return T("CSV table", "text/csv", ext, ["csv", "tsv"]);
   if (["md", "markdown"].includes(ext)) return T("Markdown text", "text/markdown", "md", ["markdown"]);
   const TEXT_EXT = ["txt", "log", "ini", "cfg", "conf", "yaml", "yml", "toml", "js", "mjs", "cjs", "jsx", "ts", "tsx", "css", "scss", "sass", "less", "vue", "svelte", "php", "py", "bat", "cmd", "ps1", "c", "h", "cpp", "cs", "java", "rs", "go", "sql", "nfo", "lua", "sh", "json", "xml", "srt", "env", "gitignore", "reg", "properties", "html", "htm", "tex", "rst", "asm", "readme"];
-  return T("Plain text", "text/plain", "txt", TEXT_EXT);
+  return G("Plain text", "text/plain", "txt", TEXT_EXT);
 }
 
 export function detectType(b: Uint8Array, name = ""): FileType | null {

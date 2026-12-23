@@ -1,11 +1,13 @@
 // Gapless playback of the decoded PCM session through Web Audio: chunks are fetched with vizRaw and queued
 // ahead of the clock, so any codec/container the decoder handles plays, with seek and selection looping.
 import { vizRaw } from "./api";
+import { loopRepeats, tileInto, usableLoop } from "./looplan";
 
 const CHUNK = 1 << 19; // frames per scheduled buffer
 const AHEAD = 6; // seconds kept queued
 
-interface Seg { t0: number; f0: number; n: number }
+/** `wrap` > 0: the buffer is a loop of `wrap` frames repeated, so the audible frame wraps around. */
+interface Seg { t0: number; f0: number; n: number; wrap?: number }
 
 export class Player {
   private ctx: AudioContext | null = null;
@@ -50,7 +52,7 @@ export class Player {
     this.nextFrame = Math.max(0, Math.floor(from));
     this.nextTime = this.ctx.currentTime + 0.06;
     this.limit = Math.floor(end);
-    this.loop = loop && loop.end - loop.start >= 1 ? loop : null;
+    this.loop = usableLoop(loop, this.rate);
     await this.pump(my);
     if (my === this.gen) this.timer = setInterval(() => void this.pump(my), 300);
   }
@@ -66,8 +68,11 @@ export class Player {
           this.limit = this.loop.end;
         }
         const start = this.nextFrame;
-        const n = Math.min(CHUNK, this.limit - start);
-        const buf = await this.load(start, n);
+        const len = this.limit - start;
+        // A short loop is tiled into one buffer of >= CHUNK frames: one node per pass would be thousands per second.
+        const tile = this.loop !== null && start === this.loop.start && this.limit === this.loop.end && len < CHUNK ? loopRepeats(len, CHUNK) : 1;
+        const n = tile > 1 ? len * tile : Math.min(CHUNK, len);
+        const buf = tile > 1 ? await this.loadTiled(start, len, tile) : await this.load(start, n);
         if (my !== this.gen || !this.ctx || !this.gain) return;
         const t = Math.max(this.nextTime, this.ctx.currentTime + 0.02);
         const src = this.ctx.createBufferSource();
@@ -76,9 +81,9 @@ export class Player {
         src.onended = () => this.sources.delete(src);
         src.start(t);
         this.sources.add(src);
-        this.segs.push({ t0: t, f0: start, n });
+        this.segs.push(tile > 1 ? { t0: t, f0: start, n, wrap: len } : { t0: t, f0: start, n });
         this.nextTime = t + n / this.rate;
-        this.nextFrame = start + n;
+        this.nextFrame = start + (tile > 1 ? len : n);
       }
       if (my === this.gen && this.finished && !this.endTimer) {
         const wait = Math.max(0, (this.nextTime - this.ctx.currentTime) * 1000);
@@ -106,6 +111,13 @@ export class Player {
     return buf;
   }
 
+  private async loadTiled(start: number, len: number, reps: number): Promise<AudioBuffer> {
+    const one = await this.load(start, len);
+    const buf = new AudioBuffer({ length: len * reps, numberOfChannels: this.channels, sampleRate: this.rate });
+    for (let ch = 0; ch < this.channels; ch++) tileInto(buf.getChannelData(ch), one.getChannelData(ch), reps);
+    return buf;
+  }
+
   /** Frame currently audible, or null when not playing. */
   position(): number | null {
     if (!this.playing || !this.ctx) return null;
@@ -115,7 +127,8 @@ export class Player {
     if (!seg) return this.segs[0]?.f0 ?? this.nextFrame;
     // forget segments that are long over
     while (this.segs.length > 2 && this.segs[1].t0 <= now - 1) this.segs.shift();
-    return seg.f0 + Math.min(seg.n, Math.max(0, (now - seg.t0) * this.rate));
+    const played = Math.min(seg.n, Math.max(0, (now - seg.t0) * this.rate));
+    return seg.f0 + (seg.wrap ? played % seg.wrap : played);
   }
 
   private halt() {

@@ -216,6 +216,7 @@ export function sanitizeSchema(raw: unknown): Schema {
   const r = raw as Record<string, unknown>;
   const locale = (LOCALE_IDS as string[]).includes(String(r.locale)) ? (r.locale as LocaleId) : "en_US";
   if (!Array.isArray(r.columns) || !r.columns.length) throw new Error("The schema has no columns.");
+  if (r.columns.length > MAX_SCHEMA_COLUMNS) throw new Error(`The schema has more than ${MAX_SCHEMA_COLUMNS} columns.`);
   const columns = r.columns.map((c, i): Column => {
     if (!c || typeof c !== "object") throw new Error(`Column ${i + 1} is not valid.`);
     const o = c as Record<string, unknown>;
@@ -417,6 +418,11 @@ type RNode =
 export const REGEX_OPEN_EXTRA = 8;
 const REGEX_MAX_REPEAT = 1000;
 const REGEX_MAX_LEN = 10000;
+/** Limits for patterns from imported files: input length (also bounds the number of alternatives) and group nesting. */
+export const REGEX_MAX_PATTERN = 2000;
+const REGEX_MAX_DEPTH = 50;
+/** Most columns an imported schema may have. */
+export const MAX_SCHEMA_COLUMNS = 200;
 const PRINTABLE: Ranges = [[0x20, 0x7e]];
 const DIGIT: Ranges = [[0x30, 0x39]];
 const WORD: Ranges = [[0x30, 0x39], [0x41, 0x5a], [0x5f, 0x5f], [0x61, 0x7a]];
@@ -455,6 +461,7 @@ export class RegexError extends Error {}
 /** Parse a regex (JavaScript syntax, supported subset) into a generator tree. Throws RegexError. */
 export function parseRegex(pattern: string): RNode {
   if (!pattern) throw new RegexError("Enter a pattern.");
+  if (pattern.length > REGEX_MAX_PATTERN) throw new RegexError(`Patterns longer than ${REGEX_MAX_PATTERN} characters aren't supported.`);
   try {
     new RegExp(pattern);
   } catch (e) {
@@ -563,6 +570,23 @@ export function parseRegex(pattern: string): RNode {
     return mkSet(r);
   };
 
+  /** `{n}`, `{n,}` or `{n,m}` starting at index `at` (a "{"): digit strings and the index after "}", or null (literal "{"). */
+  const braceQuant = (at: number): { lo: string; comma: boolean; hi: string; end: number } | null => {
+    const digits = (from: number) => {
+      let k = from;
+      while (k < s.length && s[k] >= "0" && s[k] <= "9" && s[k].length === 1) k++;
+      return k;
+    };
+    const a = digits(at + 1);
+    if (a === at + 1) return null;
+    const lo = s.slice(at + 1, a).join("");
+    if (s[a] === "}") return { lo, comma: false, hi: "", end: a + 1 };
+    if (s[a] !== ",") return null;
+    const b = digits(a + 1);
+    if (s[b] !== "}") return null;
+    return { lo, comma: true, hi: s.slice(a + 1, b).join(""), end: b + 1 };
+  };
+
   const parseQuant = (node: RNode): RNode => {
     const c = peek();
     let min: number, max: number;
@@ -570,13 +594,13 @@ export function parseRegex(pattern: string): RNode {
     else if (c === "*") [min, max] = [0, REGEX_OPEN_EXTRA];
     else if (c === "+") [min, max] = [1, 1 + REGEX_OPEN_EXTRA];
     else if (c === "{") {
-      const m = /^\{(\d+)(,(\d*))?\}/.exec(s.slice(i).join(""));
+      const m = braceQuant(i);
       if (!m) return node; // literal "{"
-      min = Number(m[1]);
-      max = m[2] === undefined ? min : m[3] === "" ? min + REGEX_OPEN_EXTRA : Number(m[3]);
-      if (max < min) fail(`{${m[1]},${m[3]}} is out of order.`);
+      min = Number(m.lo);
+      max = !m.comma ? min : m.hi === "" ? min + REGEX_OPEN_EXTRA : Number(m.hi);
+      if (max < min) fail(`{${m.lo},${m.hi}} is out of order.`);
       if (max > REGEX_MAX_REPEAT) fail(`Repeat counts above ${REGEX_MAX_REPEAT} aren't supported.`);
-      i += m[0].length - 1;
+      i = m.end - 1;
     } else return node;
     i++;
     if (peek() === "?") i++; // lazy: same output
@@ -584,6 +608,7 @@ export function parseRegex(pattern: string): RNode {
   };
 
   const parseAlt = (depth: number): RNode => {
+    if (depth > REGEX_MAX_DEPTH) fail(`Groups nested more than ${REGEX_MAX_DEPTH} levels deep aren't supported.`);
     const opts: RNode[] = [parseSeq(depth)];
     while (peek() === "|") {
       i++;
@@ -630,7 +655,7 @@ export function parseRegex(pattern: string): RNode {
         return fail(`Nothing to repeat before ${c}.`);
       } else atom = { t: "lit", cp: c.codePointAt(0)! };
       items.push(parseQuant(atom));
-      if (/[*+?]/.test(peek() ?? "") || (peek() === "{" && /^\{\d+(,\d*)?\}/.test(s.slice(i).join("")))) fail("Stacked quantifiers (like a** or a{2}{3}) aren't supported.");
+      if (/[*+?]/.test(peek() ?? "") || (peek() === "{" && braceQuant(i) !== null)) fail("Stacked quantifiers (like a** or a{2}{3}) aren't supported.");
     }
     return items.length === 1 ? items[0] : { t: "seq", items };
   };

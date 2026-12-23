@@ -147,11 +147,9 @@ mod win {
             if ptr.is_null() {
                 return None;
             }
-            let mut len = 0usize;
-            while len < 4_000_000 && *ptr.add(len) != 0 {
-                len += 1;
-            }
-            let s = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+            // Another program owns this block: never read past what it allocated, NUL-terminated or not.
+            let units = (GlobalSize(HGLOBAL(h.0)) / 2).min(super::MAX_TEXT_UNITS);
+            let s = super::utf16_text(std::slice::from_raw_parts(ptr, units));
             let _ = GlobalUnlock(HGLOBAL(h.0));
             Some(s)
         })();
@@ -286,17 +284,7 @@ impl OptOut {
 
 /// Convert a clipboard DIB (BITMAPINFOHEADER + pixels) into a standalone BMP file for decoding.
 fn dib_to_png(dib: &[u8]) -> Option<Vec<u8>> {
-    if dib.len() < 40 {
-        return None;
-    }
-    let header_size = u32::from_le_bytes(dib[0..4].try_into().ok()?) as usize;
-    let bpp = u16::from_le_bytes(dib[14..16].try_into().ok()?) as usize;
-    let clr_used = u32::from_le_bytes(dib[32..36].try_into().ok()?) as usize;
-    let palette = if bpp <= 8 { (if clr_used > 0 { clr_used } else { 1 << bpp }) * 4 } else { 0 };
-    let offset = 14 + header_size + palette;
-    if offset > 4096 || offset + 4 > dib.len() {
-        return None;
-    }
+    let offset = dib_pixel_offset(dib)?;
     let mut bmp = Vec::with_capacity(14 + dib.len());
     bmp.extend_from_slice(b"BM");
     bmp.extend_from_slice(&((14 + dib.len()) as u32).to_le_bytes());
@@ -312,6 +300,43 @@ fn dib_to_png(dib: &[u8]) -> Option<Vec<u8>> {
     let mut cur = std::io::Cursor::new(&mut out);
     rgba.write_to(&mut cur, image::ImageFormat::Png).ok()?;
     Some(out)
+}
+
+/// Most UTF-16 units of clipboard text Kit reads (and records).
+const MAX_TEXT_UNITS: usize = 4_000_000;
+
+/// Text of a clipboard block: up to the first NUL, or the whole block when the owner left it out.
+fn utf16_text(units: &[u16]) -> String {
+    let end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
+    String::from_utf16_lossy(&units[..end])
+}
+
+/// Where the pixels start inside a clipboard DIB (as an offset into the synthetic BMP file, i.e. including the 14-byte file header).
+/// A 40-byte header with `BI_BITFIELDS` (3) or `BI_ALPHABITFIELDS` (6) is followed by 3 or 4 colour masks before the pixels;
+/// the larger V2/V3/V4/V5 headers carry the masks inside the header.
+fn dib_pixel_offset(dib: &[u8]) -> Option<usize> {
+    if dib.len() < 40 {
+        return None;
+    }
+    let header_size = u32::from_le_bytes(dib[0..4].try_into().ok()?) as usize;
+    let bpp = u16::from_le_bytes(dib[14..16].try_into().ok()?) as usize;
+    let compression = u32::from_le_bytes(dib[16..20].try_into().ok()?);
+    let clr_used = u32::from_le_bytes(dib[32..36].try_into().ok()?) as usize;
+    let palette = if bpp <= 8 { (if clr_used > 0 { clr_used } else { 1 << bpp }) * 4 } else { 0 };
+    let masks = if header_size == 40 {
+        match compression {
+            3 => 12,
+            6 => 16,
+            _ => 0,
+        }
+    } else {
+        0
+    };
+    let offset = 14 + header_size + masks + palette;
+    if offset > 4096 || offset - 14 + 4 > dib.len() {
+        return None;
+    }
+    Some(offset)
 }
 
 /// RGBA image → CF_DIB (32-bit BGRA, top-down).
@@ -614,6 +639,44 @@ mod tests {
     fn dib_to_png_rejects_garbage() {
         assert!(dib_to_png(&[]).is_none());
         assert!(dib_to_png(&[0u8; 64]).is_none());
+    }
+
+    /// AUD-025: a 32-bit BI_BITFIELDS screenshot (masks between header and pixels) decodes to the right colours.
+    #[test]
+    fn bitfields_dib_decodes_with_the_masks_skipped() {
+        let mut dib = Vec::new();
+        dib.extend_from_slice(&40u32.to_le_bytes());
+        dib.extend_from_slice(&2i32.to_le_bytes());
+        dib.extend_from_slice(&(-2i32).to_le_bytes()); // top-down
+        dib.extend_from_slice(&1u16.to_le_bytes());
+        dib.extend_from_slice(&32u16.to_le_bytes());
+        dib.extend_from_slice(&3u32.to_le_bytes()); // BI_BITFIELDS
+        dib.extend_from_slice(&16u32.to_le_bytes());
+        dib.extend_from_slice(&[0u8; 16]);
+        for m in [0x00FF_0000u32, 0x0000_FF00, 0x0000_00FF] {
+            dib.extend_from_slice(&m.to_le_bytes());
+        }
+        for _ in 0..4 {
+            dib.extend_from_slice(&[0x30, 0x20, 0x10, 0x00]); // B, G, R, unused
+        }
+        assert_eq!(dib_pixel_offset(&dib), Some(14 + 40 + 12));
+        let png = dib_to_png(&dib).expect("decodes");
+        let img = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!((img.width(), img.height()), (2, 2));
+        assert_eq!(&img.get_pixel(1, 1).0[..3], &[0x10, 0x20, 0x30]);
+        // BI_ALPHABITFIELDS carries a fourth mask
+        dib[16..20].copy_from_slice(&6u32.to_le_bytes());
+        assert_eq!(dib_pixel_offset(&dib), Some(14 + 40 + 16));
+    }
+
+    /// AUD-024: a text block without a terminating NUL is read to its end, never beyond.
+    #[test]
+    fn clipboard_text_stops_at_nul_or_block_end() {
+        let block: Vec<u16> = "ab".encode_utf16().collect(); // no NUL
+        assert_eq!(utf16_text(&block), "ab");
+        let with_nul: Vec<u16> = "ab\0cd".encode_utf16().collect();
+        assert_eq!(utf16_text(&with_nul), "ab");
+        assert_eq!(utf16_text(&[]), "");
     }
 
     #[test]

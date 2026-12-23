@@ -1,6 +1,6 @@
 // Phase 4D section 4.4 Translator against `tauri dev` (CDP on 9333) and a local mock DeepL server (scripts/mock-deepl.mjs).
 // Never touches api.deepl.com: the debug hooks window.__kitDeeplBase / __kitDeeplKey point the tool at the mock and at a
-// throw-away Credential Manager entry ("deepl-test"); the real "deepl" key is never read or changed.
+// throw-away Credential Manager entry ("selftest-deepl"); the real "deepl" key is never read or changed.
 // Run: flock /tmp/kit-cdp.lock node scripts/ai-translator-test.mjs
 import { connect, restoreSettings, useTestSettings } from "./cdp.mjs";
 import { startDeepl, KEY } from "./mock-deepl.mjs";
@@ -40,7 +40,7 @@ const start = Date.now() - 1000;
 const shot = (n) => k.screenshot(join(SHOTS, `${n}.png`));
 
 try {
-  await ev(`(async () => { await ${C}.removeKey("deepl-test"); window.__kitDeeplBase = ${JSON.stringify(mock.url)}; window.__kitDeeplKey = "deepl-test"; window.__kit.state.settings.ai.deeplPlan = "free"; localStorage.removeItem("kit.translator.v1"); window.__kit.state.openTool("translator"); return 1; })()`);
+  await ev(`(async () => { await ${C}.removeKey("selftest-deepl"); window.__kitDeeplBase = ${JSON.stringify(mock.url)}; window.__kitDeeplKey = "selftest-deepl"; window.__kit.state.settings.ai.deeplPlan = "free"; localStorage.removeItem("kit.translator.v1"); window.__kit.state.openTool("translator"); return 1; })()`);
 
   // ---------------------------------------------------------------- no key
   check("No key: clear 'add your key' state with a Settings button", await waitFor(`!!document.querySelector("#tr-nokey") && /Add your DeepL key/.test(document.body.innerText)`));
@@ -49,7 +49,7 @@ try {
   check("The button opens Settings → AI", await waitFor(`window.__kit.state.nav.view === "settings" && !!document.querySelector("#settings-ai")`));
 
   // ---------------------------------------------------------------- with key
-  await ev(`(async () => { await ${C}.saveKey("deepl-test", ${JSON.stringify(KEY)}); window.__kit.state.openTool("translator"); return 1; })()`);
+  await ev(`(async () => { await ${C}.saveKey("selftest-deepl", ${JSON.stringify(KEY)}); window.__kit.state.openTool("translator"); return 1; })()`);
   check("Usage and plan in the header area", await waitFor(`/DeepL Free/.test(document.querySelector("#tr-usage")?.innerText ?? "") && /1,234 of 500,000 characters used/.test(document.querySelector("#tr-usage")?.innerText ?? "")`));
   check("Languages come from DeepL (mock has 6 targets)", await waitFor(`document.querySelectorAll("#tr-target option").length === 6`));
   await setVal("#tr-target", "EN-US");
@@ -194,7 +194,7 @@ try {
   check("No connection: clear message", /No internet|could not be reached|connect/i.test(off || ""), String(off));
   await ev(`window.__kitDeeplBase = ${JSON.stringify(mock.url)}`);
 } finally {
-  await ev(`(async () => { try { await ${C}.removeKey("deepl-test"); } catch {} delete window.__kitDeeplBase; delete window.__kitDeeplKey; const s = window.__kit.state.settings; s.ai = ${savedAi}; const l = ${JSON.stringify(savedLocal)}; if (l === null) localStorage.removeItem("kit.translator.v1"); else localStorage.setItem("kit.translator.v1", l); window.__kit.state.nav.view = "home"; return 1; })()`).catch(() => {});
+  await ev(`(async () => { try { await ${C}.removeKey("selftest-deepl"); } catch {} delete window.__kitDeeplBase; delete window.__kitDeeplKey; const s = window.__kit.state.settings; s.ai = ${savedAi}; const l = ${JSON.stringify(savedLocal)}; if (l === null) localStorage.removeItem("kit.translator.v1"); else localStorage.setItem("kit.translator.v1", l); window.__kit.state.nav.view = "home"; return 1; })()`).catch(() => {});
   await restoreSettings(k, prev).catch(() => {});
   k.close();
   await mock.close();

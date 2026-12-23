@@ -8,7 +8,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { copyFileSync, mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { connect, restoreSettings, useTestSettings } from "./cdp.mjs";
+import { connect, freePort, restoreSettings, useTestSettings } from "./cdp.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const ALLOWED = join(ROOT, "test", "out", "mcp-sdk-allowed");
@@ -30,7 +30,7 @@ const S = "window.__kit.state.settings";
 const M = "window.__kit.mcp";
 const prev = await useTestSettings(k, join(ROOT, "test", "out"));
 const snap = await ev(`JSON.stringify(${S}.mcp)`).then(JSON.parse);
-const PORT = 39878;
+const PORT = await freePort();
 const clients = [];
 try {
   await ev(`(async () => { Object.assign(${S}.mcp, { enabled: true, allowedFolders: [${J(ALLOWED)}], confirm: false, allowOnline: false, disabledTools: [], clients: {}, http: { enabled: true, port: ${PORT} } }); await ${M}.applyMcp(); return 1; })()`);

@@ -3,10 +3,11 @@
 //
 // Coordinates: boxes are given in DISPLAY space, normalized 0..1 (x right, y down, of the page as a
 // viewer shows it, i.e. after /Rotate). pdf.js's viewport converts them to PDF user space.
-import { PDFDocument, PDFCheckBox, PDFDropdown, PDFOptionList, PDFRadioGroup, PDFTextField, StandardFonts, degrees } from "pdf-lib";
+import { PDFDocument, type PDFPage, PDFCheckBox, PDFDropdown, PDFOptionList, PDFRadioGroup, PDFTextField, StandardFonts, degrees } from "pdf-lib";
 import * as pdfjs from "pdfjs-dist";
 import { makeOutputDir, uniquePath, writeFile } from "../backend";
 import { settings } from "../state.svelte";
+import { copyPagesInto, findMatchBoxes, winAnsiSafe, type PageRef, type TextItem } from "../pdfpure";
 import { loadPdfJs, loadPdfLib } from "./pdf";
 
 export interface NBox { page: number; x: number; y: number; w: number; h: number }
@@ -42,17 +43,12 @@ export async function renderPage(doc: pdfjs.PDFDocumentProxy, pageNo: number, sc
 }
 
 // ---------- Organize / extract ----------
-export interface PageRef { src: number; index: number; rotate: number } // index 0-based, rotate = extra degrees (multiple of 90)
+export type { PageRef };
 
 export async function buildPdf(sources: string[], pages: PageRef[]): Promise<Uint8Array> {
   const docs = await Promise.all(sources.map(loadPdfLib));
   const out = await PDFDocument.create();
-  for (const p of pages) {
-    const [copied] = await out.copyPages(docs[p.src], [p.index]);
-    const r = (((copied.getRotation().angle + p.rotate) % 360) + 360) % 360;
-    copied.setRotation(degrees(r));
-    out.addPage(copied);
-  }
+  await copyPagesInto(out, docs, pages);
   return out.save();
 }
 
@@ -155,19 +151,6 @@ export async function listFields(path: string): Promise<FieldInfo[]> {
   });
 }
 
-// The standard Helvetica font only encodes Windows-1252. Characters outside it (Cyrillic, Greek, CJK,
-// emoji…) make pdf-lib throw an unhelpful WinAnsi error, so check up front and say what's wrong.
-const WIN_ANSI_EXTRA = new Set("€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ");
-function winAnsiSafe(s: string): boolean {
-  for (const ch of s) {
-    const c = ch.codePointAt(0)!;
-    if ((c >= 0x20 && c <= 0x7e) || (c >= 0xa0 && c <= 0xff) || c === 0x09 || c === 0x0a || c === 0x0d) continue;
-    if (WIN_ANSI_EXTRA.has(ch)) continue;
-    return false;
-  }
-  return true;
-}
-
 export async function fillForm(path: string, values: Record<string, string | boolean>, flatten: boolean): Promise<Uint8Array> {
   const lib = await loadPdfLib(path);
   const form = lib.getForm();
@@ -190,29 +173,28 @@ export async function fillForm(path: string, values: Record<string, string | boo
 }
 
 // ---------- Redact ----------
-/** Find text on all pages; returns display-space boxes (approximate per character width). */
+/** Width of `text` in the item's font, as measured on a canvas with the font family pdf.js reports for it. */
+function canvasMeasure(styles: Record<string, { fontFamily?: string }>): (item: TextItem, text: string) => number {
+  const ctx = document.createElement("canvas").getContext("2d")!;
+  return (item, text) => {
+    ctx.font = `100px ${styles[item.fontName ?? ""]?.fontFamily || "sans-serif"}`;
+    return ctx.measureText(text).width;
+  };
+}
+
+/**
+ * Find text on all pages (matches may span several text runs); returns display-space boxes sized from the
+ * glyph widths of each run's font. Boxes are still an estimate: callers should let the user check them.
+ */
 export async function findText(doc: pdfjs.PDFDocumentProxy, query: string | RegExp): Promise<(NBox & { text: string })[]> {
+  const re = typeof query === "string" ? new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi") : query;
   const out: (NBox & { text: string })[] = [];
   for (let n = 1; n <= doc.numPages; n++) {
     const page = await doc.getPage(n);
     const vp = page.getViewport({ scale: 1 });
     const tc = await page.getTextContent();
-    for (const it of tc.items as any[]) {
-      const str: string = it.str ?? "";
-      if (!str.trim()) continue;
-      const re = typeof query === "string" ? new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi") : new RegExp(query.source, query.flags.includes("g") ? query.flags : query.flags + "g");
-      let m: RegExpExecArray | null;
-      while ((m = re.exec(str))) {
-        if (!m[0]) { re.lastIndex++; continue; }
-        const tx = pdfjs.Util.transform(vp.transform, it.transform);
-        const fh = Math.hypot(tx[2], tx[3]);
-        const totalW = it.width * vp.scale;
-        const x = tx[4] + (m.index / str.length) * totalW;
-        const w = (m[0].length / str.length) * totalW;
-        const pad = fh * 0.15;
-        out.push({ page: n, x: (x - pad) / vp.width, y: (tx[5] - fh - pad) / vp.height, w: (w + 2 * pad) / vp.width, h: (fh * 1.25 + 2 * pad) / vp.height, text: m[0] });
-      }
-    }
+    const items = (tc.items as any[]).filter((it) => typeof it.str === "string") as TextItem[];
+    for (const b of findMatchBoxes(items, re, vp, canvasMeasure(tc.styles as any))) out.push({ page: n, ...b });
   }
   return out;
 }
@@ -235,11 +217,15 @@ export async function redactPdf(path: string, boxes: NBox[], dpi = 200, onProgre
   const out = await PDFDocument.create();
   const byPage = new Map<number, NBox[]>();
   for (const b of boxes) byPage.set(b.page, [...(byPage.get(b.page) ?? []), b]);
+  // one copyPages call for all untouched pages so shared fonts/images are copied once
+  const untouched: number[] = [];
+  for (let n = 1; n <= js.numPages; n++) if (!byPage.has(n)) untouched.push(n - 1);
+  const copied = new Map<number, PDFPage>();
+  (await out.copyPages(lib, untouched)).forEach((p, i) => copied.set(untouched[i] + 1, p));
   for (let n = 1; n <= js.numPages; n++) {
     const bs = byPage.get(n);
     if (!bs) {
-      const [p] = await out.copyPages(lib, [n - 1]);
-      out.addPage(p);
+      out.addPage(copied.get(n)!);
     } else {
       const c = await renderPage(js, n, dpi / 72);
       const ctx = c.getContext("2d")!;

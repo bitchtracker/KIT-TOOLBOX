@@ -51,14 +51,16 @@ const HTML_TAGS = /<(html|head|body|div|span|p|a|ul|ol|li|table|tr|td|script|sty
 
 /** Heuristic language detection. Returns null if unsure. */
 export function detectLang(code: string): CodeLang | null {
-  const t = code.replace(/^\uFEFF/, "").trim();
-  if (!t) return null;
+  const full = code.replace(/^\uFEFF/, "").trim();
+  if (!full) return null;
+  // The heuristics below are regexes that rescan on unclosed brackets: look at the head and the tail only.
+  const t = full.length > 5000 ? `${full.slice(0, 4000)}\n${full.slice(-1000)}` : full;
   if (/^<\?xml/i.test(t)) return "xml";
   if (/^<!doctype html/i.test(t) || /^<html/i.test(t)) return "html";
   if (t[0] === "<") return HTML_TAGS.test(t) ? "html" : "xml";
   if (t[0] === "{" || t[0] === "[") {
     try {
-      JSON.parse(t);
+      JSON.parse(full);
       return "json";
     } catch {
       /* not JSON */
@@ -297,18 +299,18 @@ export function minifyMarkup(src: string, xml = false): string {
     const t = m[i];
     if (t.t === "text") {
       if (xml) {
-        if (!t.s.trim()) continue;
+        if (!/[^ \t\r\n\f]/.test(t.s)) continue;
         out += t.s;
         continue;
       }
-      let s = t.s.replace(/\s+/g, " ");
+      let s = t.s.replace(/[ \t\r\n\f]+/g, " "); // HTML whitespace only: U+00A0 and the wide spaces are content
       if (isBlockTok(m[i - 1])) s = s.replace(/^ /, "");
       if (isBlockTok(m[i + 1])) s = s.replace(/ $/, "");
       out += s;
     } else if (t.t === "open" || t.t === "close") out += tidyTag(t.s);
     else out += t.s;
   }
-  return out.trim();
+  return out.replace(/^[ \t\r\n\f]+/, "").replace(/[ \t\r\n\f]+$/, "");
 }
 
 interface XNode {
@@ -362,6 +364,8 @@ export function formatXml(src: string, indent = "  "): string {
   return lines.join("\n") + "\n";
 }
 
+const SQL_WS = /[ \t\r\n\f]/;
+
 /**
  * Remove SQL comments and collapse whitespace outside string literals / quoted identifiers.
  * A backslash escapes the next character only in MySQL strings and PostgreSQL E'...' strings; in every other
@@ -373,7 +377,7 @@ export function minifySql(src: string, dialect: SqlDialect = "sql"): string {
   let i = 0;
   const push = (s: string) => (out += s);
   const space = () => {
-    if (out && !/[\s(,;=]$/.test(out)) out += " ";
+    if (out && !/[ \t\r\n\f(,;=]$/.test(out)) out += " ";
   };
   while (i < src.length) {
     const c = src[i];
@@ -399,7 +403,7 @@ export function minifySql(src: string, dialect: SqlDialect = "sql"): string {
       let lineStart = true;
       for (let j = i - 1; j >= 0; j--) {
         if (src[j] === "\n" || src[j] === "\r") break;
-        if (!/\s/.test(src[j])) {
+        if (!SQL_WS.test(src[j])) {
           lineStart = false;
           break;
         }
@@ -439,8 +443,8 @@ export function minifySql(src: string, dialect: SqlDialect = "sql"): string {
         continue;
       }
     }
-    if (/\s/.test(c)) {
-      while (i < src.length && /\s/.test(src[i])) i++;
+    if (SQL_WS.test(c)) {
+      while (i < src.length && SQL_WS.test(src[i])) i++;
       space();
       continue;
     }

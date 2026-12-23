@@ -13,8 +13,9 @@
 //!   release data and the version comparison live in `src/lib/engineupdate.ts`.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
@@ -177,9 +178,18 @@ async fn read_version(id: &str, dir: &Path) -> Option<String> {
 #[derive(Default)]
 pub struct Engines {
     cancels: Mutex<HashMap<String, Arc<Notify>>>,
+    /// engines with an install in flight (one at a time per engine)
+    installing: Mutex<HashSet<String>>,
 }
 
 impl Engines {
+    /// Claim the install slot of an engine; false when another install of it is already running.
+    fn begin(&self, id: &str) -> bool {
+        self.installing.lock().unwrap().insert(id.to_string())
+    }
+    fn end(&self, id: &str) {
+        self.installing.lock().unwrap().remove(id);
+    }
     fn token(&self, id: &str) -> Arc<Notify> {
         let n = Arc::new(Notify::new());
         self.cancels.lock().unwrap().insert(id.to_string(), n.clone());
@@ -240,14 +250,17 @@ pub async fn engine_list(app: AppHandle) -> Result<Vec<EngineInfo>, String> {
             (Some(_), _) => Some("bundled".to_string()),
             _ => None,
         };
-        let pending = std::fs::read_dir(engines_root().join(s.id))
-            .ok()
-            .and_then(|rd| {
-                rd.flatten()
-                    .filter(|e| e.path().join(".tested").exists())
-                    .map(|e| e.file_name().to_string_lossy().to_string())
-                    .find(|v| Some(v) != slot.active.as_ref() && Some(v) != slot.previous.as_ref())
-            });
+        let pending = std::fs::read_dir(engines_root().join(s.id)).ok().and_then(|rd| {
+            let tested: Vec<(String, Option<std::time::SystemTime>)> = rd
+                .flatten()
+                .filter_map(|e| {
+                    let marker = e.path().join(".tested");
+                    let when = marker.metadata().ok()?.modified().ok();
+                    Some((e.file_name().to_string_lossy().to_string(), when))
+                })
+                .collect();
+            pick_pending(&tested, slot.active.as_deref(), slot.previous.as_deref())
+        });
         out.push(EngineInfo {
             id: s.id.into(),
             name: s.name.into(),
@@ -260,6 +273,30 @@ pub async fn engine_list(app: AppHandle) -> Result<Vec<EngineInfo>, String> {
         });
     }
     Ok(out)
+}
+
+/// The tested-but-inactive version to report: the most recently tested one (ties: the greatest name), so the answer
+/// does not depend on directory order.
+fn pick_pending(tested: &[(String, Option<std::time::SystemTime>)], active: Option<&str>, previous: Option<&str>) -> Option<String> {
+    tested
+        .iter()
+        .filter(|(v, _)| Some(v.as_str()) != active && Some(v.as_str()) != previous)
+        .max_by(|a, b| (a.1, &a.0).cmp(&(b.1, &b.0)))
+        .map(|(v, _)| v.clone())
+}
+
+/// Versions to delete after `keep` was installed: everything except the active, previous and the new one.
+fn prunable(found: &[String], active: Option<&str>, previous: Option<&str>, keep: &str) -> Vec<String> {
+    found.iter().filter(|v| v.as_str() != keep && Some(v.as_str()) != active && Some(v.as_str()) != previous).cloned().collect()
+}
+
+/// A version that is already in place: Ok(Some(reported)) when this exact version is downloaded and tested (nothing
+/// to do), Err when it is the active or previous one, Ok(None) when it has to be installed.
+fn existing_install(name: &str, id: &str, version: &str) -> Result<Option<String>, String> {
+    if read_active().get(id).is_some_and(|s| s.active.as_deref() == Some(version) || s.previous.as_deref() == Some(version)) {
+        return Err(format!("{name} {version} is already installed."));
+    }
+    Ok(std::fs::read_to_string(version_dir(id, version).join(".tested")).ok())
 }
 
 // ---------------------------------------------------------------- HTTP (update checks)
@@ -593,13 +630,18 @@ pub async fn engine_install(app: AppHandle, state: State<'_, Arc<Engines>>, args
             return Err("Invalid archive type.".into());
         }
         let dest = version_dir(&id, &version);
-        if dest.join(".tested").exists() || read_active().get(&id).is_some_and(|s| s.active.as_deref() == Some(&version) || s.previous.as_deref() == Some(&version)) {
-            return Err(format!("{} {version} is already installed.", sp.name));
+        // one install per engine: the dialog and the background updater can both ask at once
+        if !state.begin(&id) {
+            return Err(format!("{} is already being installed.", sp.name));
         }
-        let work = tmp_root().join(format!("{id}-{}", chrono::Utc::now().timestamp_millis()));
-        std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+        static WORK_SEQ: AtomicU64 = AtomicU64::new(0);
+        let work = tmp_root().join(format!("{id}-{}-{}", std::process::id(), WORK_SEQ.fetch_add(1, Ordering::Relaxed)));
         let cancel = state.token(&format!("install:{id}"));
         let res: Result<String, String> = async {
+            if let Some(reported) = existing_install(sp.name, &id, &version)? {
+                return Ok(reported); // this exact version is already downloaded and tested
+            }
+            std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
             // 1. download
             let file = work.join(if args.archive == "exe" { "download.exe" } else { "download.bin" });
             emit(&app, &id, "downloading", 0, 0, 0);
@@ -673,17 +715,24 @@ pub async fn engine_install(app: AppHandle, state: State<'_, Arc<Engines>>, args
             // volume (the temp folder is inside the engines folder), so `dest` is either absent or complete
             std::fs::write(staged.join(".tested"), reported.as_bytes()).map_err(|e| e.to_string())?;
             std::fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
+            // `dest` can only hold an untested leftover here (existing_install ran under this engine's install slot)
             let _ = std::fs::remove_dir_all(&dest);
             std::fs::rename(&staged, &dest).map_err(|e| format!("disk: the new version could not be put in place ({e})."))?;
+            // older tested-but-never-switched versions are superseded
+            let found: Vec<String> = std::fs::read_dir(dest.parent().unwrap())
+                .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect())
+                .unwrap_or_default();
+            let slot = read_active().remove(&id).unwrap_or_default();
+            for v in prunable(&found, slot.active.as_deref(), slot.previous.as_deref(), &version) {
+                delete_version(&id, &v);
+            }
             emit(&app, &id, "ready", 0, 0, 0);
             Ok(reported)
         }
         .await;
         state.done(&format!("install:{id}"));
+        state.end(&id);
         let _ = std::fs::remove_dir_all(&work);
-        if res.is_err() {
-            let _ = std::fs::remove_dir_all(&dest);
-        }
         res
     }
     #[cfg(not(windows))]
@@ -763,6 +812,38 @@ pub fn engines_root_path() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_install_per_engine() {
+        let e = Engines::default();
+        assert!(e.begin("ffmpeg"));
+        assert!(!e.begin("ffmpeg"), "a second install of the same engine is refused");
+        assert!(e.begin("yt-dlp"), "other engines are independent");
+        e.end("ffmpeg");
+        assert!(e.begin("ffmpeg"), "released after the install ends");
+    }
+
+    #[test]
+    fn pending_is_deterministic_and_newest() {
+        use std::time::{Duration, SystemTime};
+        let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        let older = ("v1".to_string(), Some(t0));
+        let newer = ("v2".to_string(), Some(t0 + Duration::from_secs(60)));
+        let active = ("v0".to_string(), Some(t0 + Duration::from_secs(120)));
+        for order in [vec![older.clone(), newer.clone(), active.clone()], vec![active.clone(), newer.clone(), older.clone()]] {
+            assert_eq!(pick_pending(&order, Some("v0"), None).as_deref(), Some("v2"));
+        }
+        assert_eq!(pick_pending(&[older.clone(), active.clone()], Some("v0"), Some("v1")), None, "active and previous are never pending");
+        assert_eq!(pick_pending(&[], None, None), None);
+    }
+
+    #[test]
+    fn install_prunes_superseded_versions() {
+        let found: Vec<String> = ["v1", "v2", "v3", "v4"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(prunable(&found, Some("v3"), Some("v2"), "v4"), vec!["v1".to_string()]);
+        assert!(prunable(&found, None, None, "v4").contains(&"v1".to_string()));
+        assert!(!prunable(&found, None, None, "v4").contains(&"v4".to_string()));
+    }
 
     #[test]
     fn hosts_policy() {

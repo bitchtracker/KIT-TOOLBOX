@@ -66,8 +66,9 @@ export async function detectVideo(path: string, info: VideoInfo, det: FaceDetect
   try {
     for (;;) {
       if (stop.stopped) break;
-      const names = new Set((await listDir(dir)).map((e) => e.name));
+      // read "finished" before listing: frames written up to the moment ffmpeg exited are then in the list
       const finished = res !== null;
+      const names = new Set((await listDir(dir)).map((e) => e.name));
       // a frame is complete once its successor exists (or ffmpeg has finished)
       while (names.has(`f${String(next).padStart(6, "0")}.jpg`) && (finished || names.has(`f${String(next + 1).padStart(6, "0")}.jpg`))) {
         if (stop.stopped) break;
@@ -126,7 +127,7 @@ export async function renderVideo(path: string, out: string, info: VideoInfo, tr
     const args = [
       "-hide_banner", "-nostdin", "-y", "-progress", "pipe:1", "-nostats",
       ...(o.range ? ["-ss", String(start), "-t", String(duration)] : []),
-      "-i", path, "-/filter_complex", script, "-map", "[v]",
+      "-i", path, "-/filter_complex", script, "-map_metadata", "-1", "-map_chapters", "-1", "-map", "[v]", // no location / device / creation time from the source
       ...(preview || !info.hasAudio ? ["-an"] : ["-map", "0:a?", ...(mp4Audio ? ["-c:a", "copy"] : ["-c:a", "aac", "-b:a", "192k"])]),
       ...qualityCodecArgs(enc, preview ? 28 : 20, preview ? "veryfast" : "medium"), "-t", String(duration), "-movflags", "+faststart", out,
     ];

@@ -29,8 +29,38 @@ const gdigrabArgs = (a: ScreenArea, fps: number, cursor: boolean) => [
   "-i", "desktop",
 ];
 
+/** Back to idle after a recording step threw: the error is shown and an empty temp file is removed (a non-empty one is the user's only copy). */
+async function failRecording(e: unknown, tmp: string) {
+  rec.status = "idle";
+  rec.kind = "";
+  rec.encoder = "";
+  rec.error = `Recording failed: ${e instanceof Error ? e.message : String(e)}`;
+  toast(rec.error);
+  await removeIfEmpty(tmp);
+}
+
+async function removeIfEmpty(tmp: string) {
+  if (!tmp) return;
+  try {
+    if (!(await fileSize(tmp))) await removeFile(tmp);
+  } catch {
+    /* nothing more to clean up */
+  }
+}
+
 async function finish(tmp: string, outName: string, remuxTo: string) {
   rec.status = "finishing";
+  try {
+    await finishInner(tmp, outName, remuxTo);
+  } catch (e) {
+    rec.status = "idle";
+    rec.kind = "";
+    rec.error = `The recording could not be saved (${e instanceof Error ? e.message : String(e)}). The unprocessed recording is kept at ${tmp}`;
+    toast(rec.error);
+  }
+}
+
+async function finishInner(tmp: string, outName: string, remuxTo: string) {
   const dir = await makeOutputDir(settings.outputRoot);
   const out = await uniquePath(dir, outName);
   // the recording is written as MKV (survives a hard stop); make the final file
@@ -64,41 +94,65 @@ async function startScreenRecordingWith(o: { area: ScreenArea; fps: number; curs
     await new Promise((r) => setTimeout(r, 1000));
     if (stopRequested) { rec.status = "idle"; rec.kind = ""; return; }
   }
-  const chosen = forceCpu ? cpuEncoder("h264") : await chooseEncoder("settings", "h264");
-  if (o.hideKit) await getCurrentWindow().minimize();
-  const tmp = await uniquePath(await tempDir(), "kit-recording.mkv");
-  const id = newProcId("rec");
-  rec.procId = id;
-  rec.status = "recording";
-  rec.startedAt = Date.now();
-  rec.encoder = chosen.label;
-  const args = [
-    // (ffmpeg 9 rejects -thread_queue_size on these inputs; a small dshow buffer keeps the mic in sync)
-    "-hide_banner", "-y", ...gdigrabArgs(o.area, o.fps, o.cursor),
-    ...(o.mic ? ["-f", "dshow", "-audio_buffer_size", "50", "-i", `audio=${o.mic}`] : []),
-    "-map", "0:v", ...(o.mic ? ["-map", "1:a", "-c:a", "aac", "-b:a", "160k"] : []),
-    "-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2", ...qualityCodecArgs(chosen, 23, "ultrafast"),
-    tmp,
-  ];
-  const res = await runProcess("ffmpeg", args, { id, stdin: true });
-  if (o.hideKit) { const w = getCurrentWindow(); await w.unminimize(); await w.setFocus(); }
-  if (!(await fileSize(tmp))) {
-    if (chosen.gpu && !stopRequested) {
+  let tmp = "";
+  let minimized = false;
+  const restoreWindow = async () => {
+    if (!minimized) return;
+    minimized = false;
+    try {
+      const w = getCurrentWindow();
+      await w.unminimize();
+      await w.setFocus();
+    } catch {
+      /* the window stays as it is */
+    }
+  };
+  try {
+    const chosen = forceCpu ? cpuEncoder("h264") : await chooseEncoder("settings", "h264");
+    if (o.hideKit) {
+      await getCurrentWindow().minimize();
+      minimized = true;
+    }
+    tmp = await uniquePath(await tempDir(), "kit-recording.mkv");
+    const id = newProcId("rec");
+    rec.procId = id;
+    rec.status = "recording";
+    rec.startedAt = Date.now();
+    rec.encoder = chosen.label;
+    const args = [
+      // (ffmpeg 9 rejects -thread_queue_size on these inputs; a small dshow buffer keeps the mic in sync)
+      "-hide_banner", "-y", ...gdigrabArgs(o.area, o.fps, o.cursor),
+      ...(o.mic ? ["-f", "dshow", "-audio_buffer_size", "50", "-i", `audio=${o.mic}`] : []),
+      "-map", "0:v", ...(o.mic ? ["-map", "1:a", "-c:a", "aac", "-b:a", "160k"] : []),
+      "-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2", ...qualityCodecArgs(chosen, 23, "ultrafast"),
+      tmp,
+    ];
+    const res = await runProcess("ffmpeg", args, { id, stdin: true });
+    await restoreWindow();
+    if (!(await fileSize(tmp))) {
+      await removeIfEmpty(tmp);
+      if (chosen.gpu && !stopRequested) {
+        rec.status = "idle";
+        rec.kind = "";
+        rec.encoder = "";
+        toast(`GPU recording failed (${chosen.label}); retrying on CPU.`);
+        await startScreenRecordingWith({ ...o, countdown: 0 }, true);
+        return;
+      }
       rec.status = "idle";
       rec.kind = "";
-      rec.encoder = "";
-      toast(`GPU recording failed (${chosen.label}); retrying on CPU.`);
-      await startScreenRecordingWith({ ...o, countdown: 0 }, true);
+      rec.error = /audio=|dshow/i.test(res.stderr) ? "The microphone could not be opened." : res.stderr.split("\n").filter(Boolean).slice(-2).join(" ") || "Recording failed.";
+      toast(rec.error);
       return;
     }
-    rec.status = "idle";
-    rec.kind = "";
-    rec.error = /audio=|dshow/i.test(res.stderr) ? "The microphone could not be opened." : res.stderr.split("\n").filter(Boolean).slice(-2).join(" ") || "Recording failed.";
-    toast(rec.error);
-    return;
+    const stamp = new Date().toISOString().slice(0, 19).replace("T", " ").replace(/:/g, "-");
+    await finish(tmp, `Screen recording ${stamp}.mp4`, "mp4");
+  } catch (e) {
+    await restoreWindow();
+    await failRecording(e, tmp);
+  } finally {
+    await restoreWindow();
   }
-  const stamp = new Date().toISOString().slice(0, 19).replace("T", " ").replace(/:/g, "-");
-  await finish(tmp, `Screen recording ${stamp}.mp4`, "mp4");
 }
 
 export async function startAudioRecording(o: { mic: string; format: "mp3" | "m4a" | "wav" | "flac" }) {
@@ -110,32 +164,38 @@ export async function startAudioRecording(o: { mic: string; format: "mp3" | "m4a
   const enc: Record<string, string[]> = {
     mp3: ["-c:a", "libmp3lame", "-q:a", "2"], m4a: ["-c:a", "aac", "-b:a", "192k"], wav: ["-c:a", "pcm_s16le"], flac: ["-c:a", "flac"],
   };
-  const tmp = await uniquePath(await tempDir(), "kit-recording.mka");
-  const id = newProcId("rec");
-  rec.procId = id;
-  rec.status = "recording";
-  rec.startedAt = Date.now();
-  rec.level = -70;
-  const res = await runProcess("ffmpeg", [
-    "-hide_banner", "-y", "-f", "dshow", "-audio_buffer_size", "50", "-i", `audio=${o.mic}`,
-    // ebur128 prints momentary loudness ~10×/s; we use it for the level meter
-    "-af", "ebur128=framelog=info", ...enc[o.format], tmp,
-  ], {
-    id, stdin: true,
-    onLine: (l) => {
-      const m = / M:\s*(-?[\d.]+|-inf)/.exec(l);
-      if (m) rec.level = m[1] === "-inf" ? -70 : Math.max(-70, Number(m[1]));
-    },
-  });
-  if (!(await fileSize(tmp))) {
-    rec.status = "idle";
-    rec.kind = "";
-    rec.error = /audio=|dshow|Could not/i.test(res.stderr) ? "The microphone could not be opened (is it used by another app, or blocked in Windows privacy settings?)." : "Recording failed.";
-    toast(rec.error);
-    return;
+  let tmp = "";
+  try {
+    tmp = await uniquePath(await tempDir(), "kit-recording.mka");
+    const id = newProcId("rec");
+    rec.procId = id;
+    rec.status = "recording";
+    rec.startedAt = Date.now();
+    rec.level = -70;
+    const res = await runProcess("ffmpeg", [
+      "-hide_banner", "-y", "-f", "dshow", "-audio_buffer_size", "50", "-i", `audio=${o.mic}`,
+      // ebur128 prints momentary loudness ~10×/s; we use it for the level meter
+      "-af", "ebur128=framelog=info", ...enc[o.format], tmp,
+    ], {
+      id, stdin: true,
+      onLine: (l) => {
+        const m = / M:\s*(-?[\d.]+|-inf)/.exec(l);
+        if (m) rec.level = m[1] === "-inf" ? -70 : Math.max(-70, Number(m[1]));
+      },
+    });
+    if (!(await fileSize(tmp))) {
+      await removeIfEmpty(tmp);
+      rec.status = "idle";
+      rec.kind = "";
+      rec.error = /audio=|dshow|Could not/i.test(res.stderr) ? "The microphone could not be opened (is it used by another app, or blocked in Windows privacy settings?)." : "Recording failed.";
+      toast(rec.error);
+      return;
+    }
+    const stamp = new Date().toISOString().slice(0, 19).replace("T", " ").replace(/:/g, "-");
+    await finish(tmp, `Recording ${stamp}.${o.format}`, o.format);
+  } catch (e) {
+    await failRecording(e, tmp);
   }
-  const stamp = new Date().toISOString().slice(0, 19).replace("T", " ").replace(/:/g, "-");
-  await finish(tmp, `Recording ${stamp}.${o.format}`, o.format);
 }
 
 /** Stop cleanly ("q" lets ffmpeg finalize the file); fall back to killing it. */

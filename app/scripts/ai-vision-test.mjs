@@ -5,7 +5,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { connect, restoreSettings, useTestSettings } from "./cdp.mjs";
+import { connect, requireOnline, requireTestModels, restoreSettings, useTestSettings } from "./cdp.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const FIX = join(ROOT, "test", "fixtures", "ai");
@@ -13,7 +13,7 @@ const OUT = join(ROOT, "test", "out", "ai-vision");
 const SHOTS = join(ROOT, "test", "shots", "phase4d");
 const FFMPEG = join(ROOT, "src-tauri", "bin", "ffmpeg.exe");
 const FFPROBE = join(ROOT, "src-tauri", "bin", "ffprobe.exe");
-const only = process.argv[2];
+const only = process.argv.slice(2).find((a) => !a.startsWith("--"));
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 mkdirSync(SHOTS, { recursive: true });
@@ -27,6 +27,8 @@ const win = (p) => p.replace(/\//g, "\\");
 const k = await connect();
 const ev = k.evaluate;
 const waitFor = async (expr, ms = 60000) => { const t = Date.now(); for (;;) { try { const v = await ev(expr); if (v) return v; } catch {} if (Date.now() - t > ms) return false; await sleep(150); } };
+requireOnline("ai-vision-test"); // downloads real models
+await requireTestModels(k); // deletes and installs models: never in the real model folder
 const prev = await useTestSettings(k, OUT);
 const savedAi = await ev(`JSON.stringify(window.__kit.state.settings.ai)`);
 const savedToolOptions = await ev(`(() => { const o = { ...window.__kit.state.settings.toolOptions }; delete o["blur-faces"]; return JSON.stringify(o); })()`);

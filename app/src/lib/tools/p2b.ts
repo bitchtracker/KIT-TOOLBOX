@@ -18,7 +18,9 @@ import { encodeImage, sameFmt, QUALITY } from "./images";
 import { soffice, ARCHIVES, CALC, sevenProgress } from "./docs";
 import { canvasBytes, loadImagePath } from "../imaging";
 import { buildIco } from "../ico";
-import { decodeSubtitle, parseCues, retime, retimeAss, toSrt, toVtt, FPS } from "../subtitles";
+import { decodeSubtitleWithInfo, subtitleDecodeNotice, parseCues, retime, retimeAss, toSrt, toVtt, FPS } from "../subtitles";
+import { diskList } from "../system";
+import { driveOf, imageSeqPattern, reverseProblem, sevenZipTotalSize, unpackProblem } from "../toolsafety";
 import { detectType } from "../filetype";
 import type { InFile, RunCtx, ToolDef } from "../types";
 
@@ -35,6 +37,34 @@ async function tmpDir(ctx: RunCtx, name: string) {
   const d = await ctx.tmp(name);
   await makeDir(d);
   return d;
+}
+
+/** Refuse an archive whose declared unpacked size would not fit on the drive of `target` (or looks like a zip bomb). Skipped when 7-Zip can't list it: unpacking then reports the real error. */
+async function checkUnpackSize(ctx: RunCtx, archive: InFile, target: string, password: string) {
+  const l = await ctx.exec("7z", ["l", archive.path, `-p${password}`, "-y"]);
+  if (l.code !== 0) return;
+  const total = sevenZipTotalSize(l.stdout);
+  if (total === null) return;
+  const root = driveOf(target);
+  const free = root ? (await diskList().catch(() => [])).find((d) => d.root.toLowerCase() === root)?.free : undefined;
+  const why = unpackProblem(total, archive.size, free);
+  if (why) throw new Error(why);
+}
+
+/** Move a file or folder; a folder that can't be renamed (another drive) is moved file by file. */
+async function moveTree(src: string, dest: string) {
+  try {
+    await movePath(src, dest);
+    return;
+  } catch (e) {
+    if (!(await listDir(src).then(() => true, () => false))) throw e;
+  }
+  await makeDir(dest);
+  for (const it of await listDir(src)) {
+    const to = `${dest}\\${it.name}`;
+    if (it.is_dir) await moveTree(it.path, to);
+    else await movePath(it.path, to);
+  }
 }
 
 /** Output folder named after the input (e.g. "clip-parts"). */
@@ -180,6 +210,8 @@ const videoTools: ToolDef[] = [
       const evenScale = "scale=trunc(iw/2)*2:trunc(ih/2)*2";
       if (ctx.opts.mode === "boomerang") {
         if (p.duration > 60) throw new Error("Boomerang works with clips up to 60 seconds.");
+        const tooBig = reverseProblem(p);
+        if (tooBig) throw new Error(tooBig);
         const n = Number(ctx.opts.times);
         const total = p.duration * 2 * n;
         await runVideoEncode(ctx, ctx.opts, "h264", (e) => ["-i", f.path, "-filter_complex", `[0:v:0]${evenScale},split[a][b];[b]reverse[r];[a][r]concat=n=2:v=1:a=0,loop=loop=${n - 1}:size=32767:start=0,format=yuv420p[v]`,
@@ -380,7 +412,10 @@ const videoTools: ToolDef[] = [
       const shift = Number(ctx.opts.shift) || 0;
       const [a, b] = ctx.opts.fps === "none" ? [1, 1] : String(ctx.opts.fps).split(">").map(Number);
       const factor = a / b;
-      const text = decodeSubtitle(await readFile(f.path));
+      const decoded = decodeSubtitleWithInfo(await readFile(f.path));
+      const text = decoded.text;
+      const decodeNotice = subtitleDecodeNotice(decoded);
+      if (decodeNotice) ctx.note(`${f.name}: ${decodeNotice}`);
       const out = await ctx.out(`${stemOf(f.name)}${shift || factor !== 1 ? "-synced" : ""}.${to}`);
       if (inExt === "ass") {
         const timed = retimeAss(text, shift, factor);
@@ -547,7 +582,7 @@ const imageTools: ToolDef[] = [
       const o = ctx.opts;
       if (o.action === "frames") {
         const dir = await outFolder(ctx, `${stemOf(f.name)}-frames`);
-        await ctx.ffmpeg(["-i", f.path, "-fps_mode", "passthrough", `${dir}\\frame-%04d.png`], p.duration);
+        await ctx.ffmpeg(["-i", f.path, "-fps_mode", "passthrough", imageSeqPattern(dir, "frame-%04d.png")], p.duration);
         ctx.addOutput(dir);
         return;
       }
@@ -556,7 +591,11 @@ const imageTools: ToolDef[] = [
       if (o.action === "compress" && Number(o.fps)) vf.push(`fps='min(${o.fps},source_fps)'`);
       if ((o.action === "resize" || o.action === "compress") && w < p.width) vf.push(`scale=${w}:-1:flags=lanczos`);
       if (o.action === "speed") vf.push(`setpts=PTS/${o.speed}`);
-      if (o.action === "reverse") vf.push("reverse");
+      if (o.action === "reverse") {
+        const tooBig = reverseProblem(p);
+        if (tooBig) throw new Error(tooBig);
+        vf.push("reverse");
+      }
       const colors = o.action === "compress" ? Number(o.colors) : 256;
       const graph = `[0:v:0]${vf.length ? vf.join(",") + "," : ""}split[_a][_b];[_a]palettegen=max_colors=${colors}:stats_mode=diff[_p];[_b][_p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle`;
       const suffix = { compress: "-small", resize: `-${w}px`, speed: `-${o.speed}x`, reverse: "-reversed" }[o.action as string] ?? "";
@@ -1023,7 +1062,7 @@ const fileTools: ToolDef[] = [
         `Type       ${t ? t.name : "Unknown (no known signature)"}`,
         ...(t ? [`MIME       ${t.mime}`, `Extension  .${t.ext}${t.alt?.length ? ` (also .${t.alt.join(", .")})` : ""}`] : []),
       ];
-      const mismatch = t && ext !== t.ext && !(t.alt ?? []).includes(ext);
+      const mismatch = t && !t.generic && ext !== t.ext && !(t.alt ?? []).includes(ext);
       if (mismatch) lines.push("", `⚠ The extension ".${ext || "(none)"}" doesn't match. This is really a .${t!.ext} file.`);
       else if (t) lines.push("", "✓ The extension matches the content.");
       ctx.addText(f.name, lines.join("\n"));
@@ -1121,6 +1160,8 @@ const fileTools: ToolDef[] = [
     async runEach(f, ctx) {
       const to = ctx.opts.to as string;
       const tmp = await tmpDir(ctx, "unpacked");
+      ctx.status(`Checking ${f.name}…`);
+      await checkUnpackSize(ctx, f, tmp, ctx.opts.password ?? "");
       ctx.status(`Unpacking ${f.name}…`);
       const r = await ctx.exec("7z", ["x", f.path, `-o${tmp}`, `-p${ctx.opts.password ?? ""}`, "-aou", "-bsp1", "-bso0", "-y"], sevenProgress(ctx));
       if (r.code !== 0) {
@@ -1162,7 +1203,7 @@ const fileTools: ToolDef[] = [
       { key: "password", label: "Password", type: "password", default: "", placeholder: "at least 8 characters" },
       { key: "confirm", label: "Repeat password", type: "password", default: "", show: (o) => o.mode === "encrypt" },
     ],
-    note: "Encrypted files are standard AES-256 .7z archives with hidden file names: they open in 7-Zip on any computer with the password. A lost password can't be recovered.",
+    note: "Encrypted files are standard AES-256 .7z archives with hidden file names: they open in 7-Zip on any computer with the password. A lost password can't be recovered. 7-Zip only accepts the password as a command-line argument, so other programs running as you can read it while the job runs.",
     validate(files, o) {
       if (!o.password) return "Enter a password.";
       if (o.mode === "encrypt") {
@@ -1179,6 +1220,7 @@ const fileTools: ToolDef[] = [
         ctx.addOutput(out);
       } else {
         const tmp = await tmpDir(ctx, "decrypted");
+        await checkUnpackSize(ctx, f, tmp, ctx.opts.password);
         const r = await ctx.exec("7z", ["x", f.path, `-o${tmp}`, `-p${ctx.opts.password}`, "-aou", "-bsp1", "-bso0", "-y"], sevenProgress(ctx));
         if (r.code !== 0) {
           if (/Wrong password|Data Error in encrypted|Can not open encrypted/i.test(`${r.stderr}${r.stdout}`)) throw new Error("Wrong password.");
@@ -1187,7 +1229,7 @@ const fileTools: ToolDef[] = [
         const items = await listDir(tmp);
         for (const it of items) {
           const dest = await ctx.out(it.name);
-          await movePath(it.path, dest);
+          await moveTree(it.path, dest);
           ctx.addOutput(dest);
         }
       }

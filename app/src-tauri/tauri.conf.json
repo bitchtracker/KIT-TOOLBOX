@@ -25,7 +25,9 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: data:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' ipc: http://ipc.localhost https://nominatim.openstreetmap.org; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'",
+      "devCsp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: data:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' ws://localhost:1420 ipc: http://ipc.localhost https://nominatim.openstreetmap.org; object-src 'none'; base-uri 'none'; frame-src 'none'; form-action 'none'",
+      "dangerousDisableAssetCspModification": ["style-src"]
     }
   },
   "bundle": {
@@ -33,9 +35,18 @@
     "targets": ["nsis"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
     "resources": {
-      "bin/*.exe": "bin/",
-      "bin/*.dll": "bin/",
-      "bin/*.txt": "bin/",
+      "bin/7z.*": "bin/",
+      "bin/7-Zip-License.txt": "bin/7-Zip-License.txt",
+      "bin/exiftool.*": "bin/",
+      "bin/ffmpeg.exe": "bin/ffmpeg.exe",
+      "bin/ffprobe.exe": "bin/ffprobe.exe",
+      "bin/av*.dll": "bin/",
+      "bin/sw*.dll": "bin/",
+      "bin/qpdf*": "bin/",
+      "bin/kit-mcp.exe": "bin/kit-mcp.exe",
+      "bin/msvcp*.dll": "bin/",
+      "bin/vcruntime*.dll": "bin/",
+      "bin/concrt*.dll": "bin/",
       "bin/*.rnnn": "bin/",
       "bin/exiftool_files/": "bin/exiftool_files/"
     },

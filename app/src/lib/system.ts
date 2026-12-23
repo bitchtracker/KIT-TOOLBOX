@@ -117,11 +117,11 @@ export interface PortRow {
 export const portsList = () => invoke<PortRow[]>("ports_list");
 export const portsAlive = (pid: number) => invoke<boolean>("ports_alive", { pid });
 /** Posts WM_CLOSE to the process's top-level windows; resolves to how many windows were asked. */
-export const portsClose = (pid: number) => invoke<number>("ports_close", { pid });
+export const portsClose = (pid: number, name?: string) => invoke<number>("ports_close", { pid, name });
 /** Rejects with exactly "access denied" when only an elevated retry can help. */
-export const portsTerminate = (pid: number) => invoke<void>("ports_terminate", { pid });
+export const portsTerminate = (pid: number, name?: string) => invoke<void>("ports_terminate", { pid, name });
 /** taskkill /PID n /F via one UAC prompt; rejects with "cancelled" if declined. */
-export const portsTerminateElevated = (pid: number) => invoke<void>("ports_terminate_elevated", { pid });
+export const portsTerminateElevated = (pid: number, name?: string) => invoke<void>("ports_terminate_elevated", { pid, name });
 
 // ---- Phase 4C: Hosts File Editor ----
 export type HostsEncoding = "utf8" | "utf8bom" | "utf16le" | "ansi";

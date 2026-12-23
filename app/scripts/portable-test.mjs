@@ -3,9 +3,11 @@
 // that nothing new or changed exists in %APPDATA%\Kit, %LOCALAPPDATA%\Kit, WebView2's default folder (%LOCALAPPDATA%\app.kit.tools),
 // Kit's temp folder and Kit's registry keys, and that everything went to Kit\data\ instead.
 // Do not run next to `tauri dev` (one Kit at a time). Run: node scripts/portable-test.mjs
+// `--package-only` stops after the package-content checks (nothing is started; this is the form the release workflow runs).
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { resourceMatches } from "./bundle-match.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const version = JSON.parse(readFileSync(join(ROOT, "src-tauri", "tauri.conf.json"), "utf8")).version;
@@ -44,6 +46,18 @@ const exe = join(RUN, "Kit", "kit.exe");
 check("the zip holds Kit\\kit.exe, bin\\ and portable.txt", existsSync(exe) && existsSync(join(RUN, "Kit", "bin", "ffmpeg.exe")) && existsSync(join(RUN, "Kit", "portable.txt")));
 check("no yt-dlp.exe in the package (downloaded on first use)", !existsSync(join(RUN, "Kit", "bin", "yt-dlp.exe")));
 check("kit-mcp.exe (the MCP bridge) is in the package", existsSync(join(RUN, "Kit", "bin", "kit-mcp.exe")));
+{
+  // every file in bin\ is one the allow-list in tauri.conf.json names (a developer's stray .exe/.dll/.txt must not ship)
+  const conf = JSON.parse(readFileSync(join(ROOT, "src-tauri", "tauri.conf.json"), "utf8"));
+  const patterns = Object.keys(conf.bundle.resources).filter((p) => !p.endsWith("/"));
+  const stray = readdirSync(join(RUN, "Kit", "bin")).filter((f) => statSync(join(RUN, "Kit", "bin", f)).isFile() && !patterns.some((p) => resourceMatches(p, f)));
+  check("bin\\ holds only files the bundle allow-list names", stray.length === 0, stray.join(", "));
+}
+if (process.argv.includes("--package-only")) {
+  console.log(`\n${pass} passed, ${fail} failed`);
+  rmSync(RUN, { recursive: true, force: true });
+  process.exit(fail ? 1 : 0);
+}
 const child = spawn(exe, [], { env: { ...process.env, KIT_NO_SETUP: "1", WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` }, stdio: "ignore", detached: true });
 child.unref();
 let up = false;

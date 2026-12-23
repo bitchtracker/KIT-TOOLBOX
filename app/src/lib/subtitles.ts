@@ -7,16 +7,117 @@ export interface Cue {
   text: string; // may contain \n
 }
 
-/** Decode subtitle bytes: UTF-8 (with/without BOM), UTF-16 with BOM, else Windows-1252. */
-export function decodeSubtitle(bytes: Uint8Array): string {
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes.subarray(2));
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes.subarray(2));
+export interface SubtitleDecoding {
+  text: string;
+  encoding: string;
+  /** true when the encoding was guessed (no BOM, not valid UTF-8): the text may contain wrong characters */
+  assumed: boolean;
+}
+
+// Most frequent letters per script, to tell the 8-bit code pages apart (compared case-insensitively after decoding).
+const FREQ: { enc: string; letters: string }[] = [
+  { enc: "windows-1251", letters: "оеаинтсрвлкмдпуяыьгзбчхжшюцщэф" },
+  { enc: "windows-1253", letters: "οατιενσρκπυμλδηχθγφβζξψω" },
+  { enc: "windows-1255", letters: "יוהלראתמבשנעכדקםחפצסזגטךץ" },
+  { enc: "windows-1256", letters: "اليمنوهبرتكدسعفقحجصخضطشزثذغظ" },
+];
+
+const isHigh = (c: number) => c >= 0x80;
+const isAsciiLetter = (c: number) => (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a);
+
+/** True when most letters of most words with 8-bit bytes are 8-bit bytes: that is not Western text (accents sit among ASCII letters). */
+function looksNonLatin(b: Uint8Array): boolean {
+  let words = 0, heavy = 0, hi = 0, len = 0;
+  const end = () => {
+    if (hi > 0 && len >= 2) {
+      words++;
+      if (hi / len >= 0.8) heavy++;
+    }
+    hi = len = 0;
+  };
+  for (let i = 0; i < b.length; i++) {
+    const c = b[i];
+    if (isHigh(c) && c !== 0xa0 && c !== 0xd7 && c !== 0xf7) {
+      hi++;
+      len++;
+    } else if (isAsciiLetter(c)) len++;
+    else end();
+  }
+  end();
+  return words > 0 && heavy / words >= 0.5;
+}
+
+function guessLegacy(b: Uint8Array): string {
+  if (!looksNonLatin(b)) return "windows-1252";
+  let best = "windows-1252", bestScore = 0;
+  for (const { enc, letters } of FREQ) {
+    const text = new TextDecoder(enc).decode(b).toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+    let score = 0, total = 0;
+    for (const ch of text) {
+      if (ch.charCodeAt(0) < 0x80) continue;
+      total++;
+      const k = letters.indexOf(ch);
+      if (k >= 0) score += 1 + (letters.length - k) / letters.length;
+    }
+    const s = total ? score / total : 0;
+    if (s > bestScore) { bestScore = s; best = enc; }
+  }
+  if (bestScore >= 0.6) return best;
+  // East Asian double-byte code pages: accept one that decodes cleanly into its own script
+  const cjk: { enc: string; re: RegExp }[] = [
+    { enc: "shift_jis", re: /[\u3040-\u30ff]/g },
+    { enc: "euc-kr", re: /[\uac00-\ud7af]/g },
+    { enc: "gbk", re: /[\u4e00-\u9fff]/g },
+    { enc: "big5", re: /[\u4e00-\u9fff]/g },
+  ];
+  for (const { enc, re } of cjk) {
+    try {
+      const text = new TextDecoder(enc, { fatal: true }).decode(b);
+      let hiChars = 0;
+      for (const ch of text) if (ch.charCodeAt(0) >= 0x80) hiChars++;
+      if (hiChars > 0 && (text.match(re)?.length ?? 0) / hiChars >= 0.8) return enc;
+    } catch {
+      /* not this one */
+    }
+  }
+  return "windows-1252";
+}
+
+/** UTF-16 without a BOM: ASCII text has a NUL in every second byte. */
+function bomlessUtf16(b: Uint8Array): "utf-16le" | "utf-16be" | null {
+  const n = Math.min(b.length, 4096) & ~1;
+  if (n < 4) return null;
+  let even = 0, odd = 0;
+  for (let i = 0; i < n; i += 2) {
+    if (b[i] === 0) even++;
+    if (b[i + 1] === 0) odd++;
+  }
+  const pairs = n / 2;
+  if (odd / pairs > 0.3 && even / pairs < 0.05) return "utf-16le";
+  if (even / pairs > 0.3 && odd / pairs < 0.05) return "utf-16be";
+  return null;
+}
+
+/** Decode subtitle bytes and report how: BOMs, strict UTF-8, UTF-16 without BOM, else a guessed legacy code page. */
+export function decodeSubtitleWithInfo(bytes: Uint8Array): SubtitleDecoding {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return { text: new TextDecoder("utf-16le").decode(bytes.subarray(2)), encoding: "utf-16le", assumed: false };
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return { text: new TextDecoder("utf-16be").decode(bytes.subarray(2)), encoding: "utf-16be", assumed: false };
+  const u16 = bomlessUtf16(bytes);
+  if (u16) return { text: new TextDecoder(u16).decode(bytes), encoding: u16, assumed: true };
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/^\uFEFF/, "");
+    return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/^\uFEFF/, ""), encoding: "utf-8", assumed: false };
   } catch {
-    return new TextDecoder("windows-1252").decode(bytes);
+    const encoding = guessLegacy(bytes);
+    return { text: new TextDecoder(encoding).decode(bytes), encoding, assumed: true };
   }
 }
+
+/** Warning for the user when the encoding was guessed; "" when it is certain. */
+export const subtitleDecodeNotice = (d: SubtitleDecoding) =>
+  d.assumed ? `The file isn't UTF-8; it was read as ${d.encoding}. If the letters look wrong, re-save the subtitles as UTF-8 first.` : "";
+
+/** Decode subtitle bytes to text (see decodeSubtitleWithInfo for the encoding that was used). */
+export const decodeSubtitle = (bytes: Uint8Array): string => decodeSubtitleWithInfo(bytes).text;
 
 /** "01:02:03,456" / "02:03.456" / "1:02:03.45" → seconds */
 export function parseStamp(s: string): number {
@@ -118,10 +219,24 @@ export function retimeAss(text: string, offset: number, factor = 1): string {
   return out.join(nl);
 }
 
+/** Remove `<...>` spans in one linear pass (a regex rescans the tail from every unclosed "<"). */
+function stripAngleTags(t: string): string {
+  let out = "", i = 0;
+  for (;;) {
+    const lt = t.indexOf("<", i);
+    if (lt < 0) break;
+    const gt = t.indexOf(">", lt + 1);
+    if (gt < 0) break;
+    out += t.slice(i, lt);
+    i = gt + 1;
+  }
+  return out + t.slice(i);
+}
+
 /** Strip tags (<i>, {\an8}, <c.colorE5E5E5>, <00:00:01.000>) from cue text. */
 export const plainText = (t: string) =>
   // &amp; is decoded last so a literal "&amp;lt;" doesn't turn into "<"
-  t.replace(/<[^>]*>/g, "").replace(/\{\\[^}]*\}/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  stripAngleTags(t).replace(/\{\\[^}]*\}/g, "").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 
 /**
  * WebVTT → readable transcript. YouTube auto-captions repeat each line 2-3 times as they scroll;

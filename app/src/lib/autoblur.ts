@@ -164,3 +164,13 @@ export function textBoxes(lines: OcrLine[], filter: TextFilter, scale = 1): CatD
   }
   return out;
 }
+
+/** Toast text after a batch. Files with nothing to hide are not written (a "-blurred" copy of untouched pixels would be a false assurance). */
+export function batchSummary(r: { ok: number; failed: number; nothing: number; stopped: boolean }): string {
+  const files = (n: number) => `${n} file${n === 1 ? "" : "s"}`;
+  const parts: string[] = [];
+  if (r.nothing) parts.push(`${files(r.nothing)} had nothing to hide and ${r.nothing === 1 ? "was" : "were"} not saved`);
+  if (r.failed) parts.push(`${r.failed} failed`);
+  const head = r.stopped ? `Stopped after ${files(r.ok)}` : `Saved ${files(r.ok)}`;
+  return [head, ...parts].join(", ");
+}

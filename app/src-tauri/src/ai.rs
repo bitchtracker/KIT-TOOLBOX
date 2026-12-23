@@ -107,8 +107,15 @@ fn cred_target(name: &str) -> Result<String, String> {
     Ok(format!("Kit/ai/{name}"))
 }
 
+/// A stored credential: the secret and the user-name field, which records the server a server-type key is bound to.
 #[cfg(windows)]
-pub(crate) fn cred_read(name: &str) -> Result<Option<String>, String> {
+struct StoredCred {
+    secret: String,
+    user: String,
+}
+
+#[cfg(windows)]
+fn cred_read_full(name: &str) -> Result<Option<StoredCred>, String> {
     use windows::core::HSTRING;
     use windows::Win32::Foundation::ERROR_NOT_FOUND;
     use windows::Win32::Security::Credentials::{CredFree, CredReadW, CREDENTIALW, CRED_TYPE_GENERIC};
@@ -119,8 +126,9 @@ pub(crate) fn cred_read(name: &str) -> Result<Option<String>, String> {
             Ok(()) => {
                 let c = &*p;
                 let bytes = std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize).to_vec();
+                let user = if c.UserName.is_null() { String::new() } else { c.UserName.to_string().unwrap_or_default() };
                 CredFree(p as *const _);
-                Ok(Some(String::from_utf8_lossy(&bytes).to_string()))
+                Ok(Some(StoredCred { secret: String::from_utf8_lossy(&bytes).to_string(), user }))
             }
             Err(e) if e.code() == ERROR_NOT_FOUND.to_hresult() => Ok(None),
             Err(e) => Err(format!("Credential Manager: {}", e.message().trim())),
@@ -128,14 +136,116 @@ pub(crate) fn cred_read(name: &str) -> Result<Option<String>, String> {
     }
 }
 
+#[cfg(windows)]
+pub(crate) fn cred_read(name: &str) -> Result<Option<String>, String> {
+    Ok(cred_read_full(name)?.map(|c| c.secret))
+}
+
 #[cfg(not(windows))]
 pub(crate) fn cred_read(_: &str) -> Result<Option<String>, String> {
     Err("Credential Manager is only available on Windows.".into())
 }
 
-/// Store a secret in Windows Credential Manager (generic credential `Kit/ai/<name>`, this PC and user only).
-#[tauri::command]
-pub fn ai_key_set(name: String, secret: String) -> Result<(), String> {
+// ---------------------------------------------------------------- which key may go to which host
+
+/// Test credentials (debug builds' self-tests) use this name prefix; they may also go to loopback mock servers.
+const TEST_KEY_PREFIX: &str = "selftest-";
+
+/// Where a credential may be sent.
+#[derive(Debug, PartialEq)]
+enum KeyHome {
+    /// a provider's own hosts, fixed here
+    Fixed(&'static [&'static str]),
+    /// a server the user configured (LLM server, custom cloud): bound to the first server the key is used with
+    Server,
+}
+
+/// The credential names `ai_*` commands may handle, with where each may go. Anything else (the MCP token, a name
+/// invented by the webview) is refused.
+fn key_home(name: &str) -> Option<(KeyHome, bool)> {
+    let (base, test) = match name.strip_prefix(TEST_KEY_PREFIX) { Some(b) => (b, true), None => (name, false) };
+    let home = match base {
+        "deepl" => KeyHome::Fixed(&["api.deepl.com", "api-free.deepl.com"]),
+        "llm-server" | "cloud-custom" => KeyHome::Server,
+        "cloud-openai" => KeyHome::Fixed(&["api.openai.com"]),
+        "cloud-anthropic" => KeyHome::Fixed(&["api.anthropic.com"]),
+        "cloud-google" => KeyHome::Fixed(&["generativelanguage.googleapis.com"]),
+        "cloud-mistral" => KeyHome::Fixed(&["api.mistral.ai"]),
+        "cloud-groq" => KeyHome::Fixed(&["api.groq.com"]),
+        "cloud-openrouter" => KeyHome::Fixed(&["openrouter.ai"]),
+        "cloud-xai" => KeyHome::Fixed(&["api.x.ai"]),
+        _ => return None,
+    };
+    Some((home, test))
+}
+
+fn known_key(name: &str) -> Result<(), String> {
+    key_home(name).map(|_| ()).ok_or_else(|| format!("blocked: \"{name}\" is not an AI key name."))
+}
+
+fn authority_of(url: &str) -> Option<String> {
+    split_url(url).map(|(_, h, p)| match p { Some(p) => format!("{h}:{p}"), None => h })
+}
+
+/// The server recorded in a credential's user-name field (`Kit|host=<authority>`).
+fn bound_host(user: &str) -> Option<&str> {
+    user.strip_prefix("Kit|host=").filter(|h| !h.is_empty())
+}
+
+#[derive(Debug, PartialEq)]
+enum KeyUse {
+    Send,
+    /// send, and first record this server as the key's home
+    BindThenSend(String),
+}
+
+/// May credential `name` (whose recorded home is `bound`) be put into a request to `url`?
+fn key_use(name: &str, url: &str, bound: Option<&str>) -> Result<KeyUse, String> {
+    let (home, test) = key_home(name).ok_or_else(|| format!("blocked: \"{name}\" is not an AI key name."))?;
+    let Some((scheme, host, port)) = split_url(url) else { return Err("blocked: Bad address.".into()) };
+    if test && is_loopback(&host) {
+        return Ok(KeyUse::Send);
+    }
+    match home {
+        KeyHome::Fixed(hosts) => {
+            if scheme == "https" && port.is_none_or(|p| p == 443) && hosts.contains(&host.as_str()) {
+                Ok(KeyUse::Send)
+            } else {
+                Err(format!("blocked: This key belongs to {} and is never sent to {host}.", hosts.join(" / ")))
+            }
+        }
+        KeyHome::Server => {
+            let auth = authority_of(url).unwrap_or_default();
+            match bound {
+                Some(b) if b == auth => Ok(KeyUse::Send),
+                Some(b) => Err(format!("blocked: This key is stored for {b}. Enter it again in Settings → AI to use it with {auth}.")),
+                None => Ok(KeyUse::BindThenSend(auth)),
+            }
+        }
+    }
+}
+
+/// Read credential `name` for a request to `url`, after checking that it may go there (and recording the server of a
+/// server-type key on first use).
+#[cfg(windows)]
+fn secret_for(name: &str, url: &str) -> Result<String, String> {
+    let nokey = || "nokey: No API key is stored for this service. Enter it in Settings → AI.".to_string();
+    known_key(name)?;
+    let c = cred_read_full(name)?.ok_or_else(nokey)?;
+    match key_use(name, url, bound_host(&c.user))? {
+        KeyUse::Send => {}
+        KeyUse::BindThenSend(auth) => cred_write_as(name, &c.secret, &format!("Kit|host={auth}"))?,
+    }
+    Ok(c.secret)
+}
+
+/// Store a secret in Windows Credential Manager (generic credential `Kit/ai/<name>`, this PC and user only). Any
+/// previous server binding of the credential is dropped. Not restricted to AI key names: `mcp.rs` keeps its token here.
+pub(crate) fn cred_write(name: &str, secret: &str) -> Result<(), String> {
+    cred_write_as(name, secret, "Kit")
+}
+
+fn cred_write_as(name: &str, secret: &str, user: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
         use windows::core::PWSTR;
@@ -144,8 +254,8 @@ pub fn ai_key_set(name: String, secret: String) -> Result<(), String> {
         if secret.is_empty() {
             return Err("The key is empty.".into());
         }
-        let mut target: Vec<u16> = cred_target(&name)?.encode_utf16().chain(Some(0)).collect();
-        let mut user: Vec<u16> = "Kit".encode_utf16().chain(Some(0)).collect();
+        let mut target: Vec<u16> = cred_target(name)?.encode_utf16().chain(Some(0)).collect();
+        let mut user: Vec<u16> = user.encode_utf16().chain(Some(0)).collect();
         let mut blob = secret.into_bytes();
         let cred = CREDENTIALW {
             Type: CRED_TYPE_GENERIC,
@@ -162,13 +272,20 @@ pub fn ai_key_set(name: String, secret: String) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = (name, secret);
+        let _ = (name, secret, user);
         Err("Credential Manager is only available on Windows.".into())
     }
 }
 
 #[tauri::command]
+pub fn ai_key_set(name: String, secret: String) -> Result<(), String> {
+    known_key(&name)?;
+    cred_write(&name, &secret)
+}
+
+#[tauri::command]
 pub fn ai_key_has(name: String) -> Result<bool, String> {
+    known_key(&name)?;
     Ok(cred_read(&name)?.is_some())
 }
 
@@ -181,11 +298,13 @@ fn key_tail(secret: &str) -> Option<String> {
 
 #[tauri::command]
 pub fn ai_key_hint(name: String) -> Result<Option<String>, String> {
+    known_key(&name)?;
     Ok(cred_read(&name)?.and_then(|s| key_tail(&s)))
 }
 
 #[tauri::command]
 pub fn ai_key_delete(name: String) -> Result<(), String> {
+    known_key(&name)?;
     #[cfg(windows)]
     {
         use windows::core::HSTRING;
@@ -272,9 +391,75 @@ pub(crate) struct Request<'a> {
     pub(crate) streaming: bool,
 }
 
-/// Send a request; returns the response (headers read).
+/// Send a request, following redirects wherever they lead (downloads from CDNs); returns the response (headers read).
 #[cfg(windows)]
 pub(crate) async fn send(cancel: &Arc<Notify>, rq: Request<'_>, timeout: Duration, who: &str) -> Result<windows::Web::Http::HttpResponseMessage, String> {
+    send_once(cancel, &rq, timeout, who, true).await
+}
+
+/// Redirect statuses an API call follows by hand.
+const REDIRECTS: [u16; 5] = [301, 302, 303, 307, 308];
+const MAX_REDIRECTS: usize = 5;
+
+/// Headers that carry a credential; dropped when a redirect leaves the origin the request was made to.
+fn is_credential_header(name: &str, key_header: Option<&str>) -> bool {
+    let n = name.to_ascii_lowercase();
+    matches!(n.as_str(), "authorization" | "proxy-authorization" | "cookie" | "x-api-key" | "api-key" | "x-goog-api-key") || key_header.is_some_and(|k| k.eq_ignore_ascii_case(&n))
+}
+
+/// The absolute URL a `Location` header points to. Only absolute and origin-relative (`/path`) targets are understood.
+fn resolve_location(base: &str, loc: &str) -> Option<String> {
+    let loc = loc.trim();
+    if loc.starts_with("https://") || loc.starts_with("http://") {
+        return Some(loc.to_string());
+    }
+    if loc.starts_with('/') && !loc.starts_with("//") && !loc.contains('\\') {
+        let (scheme, rest) = if let Some(r) = base.strip_prefix("https://") { ("https", r) } else { ("http", base.strip_prefix("http://")?) };
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        return Some(format!("{scheme}://{}{loc}", &rest[..end]));
+    }
+    None
+}
+
+/// Send an API request and follow redirects by hand: every hop must pass `allowed()` again, and credential headers
+/// are dropped as soon as a hop leaves the origin (scheme, host, port) the credential was meant for. WinRT would
+/// follow any redirect, to any host, with the custom headers.
+#[cfg(windows)]
+pub(crate) async fn send_api(cancel: &Arc<Notify>, rq: Request<'_>, timeout: Duration, who: &str, extra: &[String], key_header: Option<&str>) -> Result<windows::Web::Http::HttpResponseMessage, String> {
+    let mut url = rq.url.to_string();
+    let mut method = rq.method.to_string();
+    let mut headers = rq.headers;
+    let mut body = rq.body;
+    let mut form = rq.form;
+    for _ in 0..=MAX_REDIRECTS {
+        let hop = Request { method: &method, url: &url, headers: headers.clone(), body: body.take(), form: form.take(), streaming: rq.streaming };
+        let resp = send_once(cancel, &hop, timeout, who, false).await?;
+        (body, form) = (hop.body, hop.form);
+        let status = resp.StatusCode().map_err(|e| map_err(&e, who))?.0 as u16;
+        if !REDIRECTS.contains(&status) {
+            return Ok(resp);
+        }
+        let loc = resp.Headers().and_then(|h| h.Lookup(&windows::core::HSTRING::from("Location"))).map(|l| l.to_string()).unwrap_or_default();
+        let next = resolve_location(&url, &loc).ok_or_else(|| format!("protocol: {who} sent a redirect Kit cannot follow."))?;
+        if !allowed(&next, extra) {
+            return Err(format!("blocked: {who} redirected to an address that is not on Kit's list of AI servers."));
+        }
+        let origin = |u: &str| split_url(u).map(|(s, h, p)| (s == "https", h, p.unwrap_or(if s == "https" { 443 } else { 80 })));
+        if origin(&url) != origin(&next) {
+            headers.retain(|(k, _)| !is_credential_header(k, key_header));
+        }
+        if status == 303 || (matches!(status, 301 | 302) && method == "POST") {
+            method = "GET".into();
+            body = None;
+            form = None;
+        }
+        url = next;
+    }
+    Err(format!("network: {who} redirected too many times."))
+}
+
+#[cfg(windows)]
+async fn send_once(cancel: &Arc<Notify>, rq: &Request<'_>, timeout: Duration, who: &str, follow_redirects: bool) -> Result<windows::Web::Http::HttpResponseMessage, String> {
     use windows::core::HSTRING;
     use windows::Foundation::Uri;
     use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream, UnicodeEncoding};
@@ -283,6 +468,7 @@ pub(crate) async fn send(cancel: &Arc<Notify>, rq: Request<'_>, timeout: Duratio
     let op = (|| -> windows::core::Result<_> {
         let filter = HttpBaseProtocolFilter::new()?;
         filter.SetAllowUI(false)?;
+        filter.SetAllowAutoRedirect(follow_redirects)?;
         let cache = filter.CacheControl()?;
         cache.SetReadBehavior(HttpCacheReadBehavior::NoCache)?;
         cache.SetWriteBehavior(HttpCacheWriteBehavior::NoCache)?;
@@ -316,6 +502,63 @@ pub(crate) async fn send(cancel: &Arc<Notify>, rq: Request<'_>, timeout: Duratio
         _ = cancel.notified() => { let _ = handle.Cancel(); Err("cancelled: Cancelled.".into()) }
         _ = tokio::time::sleep(timeout) => { let _ = handle.Cancel(); Err(format!("timeout: {who} did not answer in time.")) }
     }
+}
+
+/// Turns arbitrary byte chunks into text without cutting a multi-byte character in two: an incomplete sequence at
+/// the end is held back until the next chunk, invalid bytes become U+FFFD and never stall the stream.
+#[derive(Default)]
+struct Utf8Carry(Vec<u8>);
+
+impl Utf8Carry {
+    fn push(&mut self, chunk: &[u8]) -> String {
+        self.0.extend_from_slice(chunk);
+        let mut out = String::new();
+        let mut at = 0;
+        loop {
+            match std::str::from_utf8(&self.0[at..]) {
+                Ok(s) => {
+                    out.push_str(s);
+                    at = self.0.len();
+                    break;
+                }
+                Err(e) => {
+                    let good = at + e.valid_up_to();
+                    out.push_str(std::str::from_utf8(&self.0[at..good]).unwrap_or_default());
+                    match e.error_len() {
+                        Some(n) => {
+                            out.push('\u{FFFD}');
+                            at = good + n;
+                        }
+                        None => {
+                            at = good;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        self.0.drain(..at);
+        out
+    }
+
+    /// End of the body: an incomplete sequence still held back can no longer be completed.
+    fn finish(&mut self) -> String {
+        let s = String::from_utf8_lossy(&self.0).to_string();
+        self.0.clear();
+        s
+    }
+}
+
+/// The whole body as text (decoded once, so a character split between two reads stays intact).
+#[cfg(windows)]
+async fn read_text(cancel: &Arc<Notify>, resp: &windows::Web::Http::HttpResponseMessage, idle: Duration, who: &str) -> Result<String, String> {
+    let mut bytes: Vec<u8> = Vec::new();
+    read_body(cancel, resp, idle, who, |b| {
+        bytes.extend_from_slice(b);
+        Ok(())
+    })
+    .await?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// WinRT HTTP streams are free-threaded (agile), so holding one across an `await` is sound.
@@ -370,26 +613,24 @@ pub async fn ai_http(app: AppHandle, state: State<'_, Arc<Ai>>, id: String, meth
     {
         let who = split_url(&url).map(|(_, h, _)| h).unwrap_or_default();
         let mut headers = headers;
+        let mut key_header = None;
         if let Some(k) = key {
-            let secret = cred_read(&k.key)?.ok_or_else(|| "nokey: No API key is stored for this service. Enter it in Settings → AI.".to_string())?;
-            headers.push((k.header, format!("{}{}", k.prefix, secret)));
+            let secret = secret_for(&k.key, &url)?;
+            headers.push((k.header.clone(), format!("{}{}", k.prefix, secret)));
+            key_header = Some(k.header);
         }
         let cancel = state.token(&id);
         let started = std::time::Instant::now();
         let timeout = Duration::from_millis(timeout_ms.clamp(500, 3_600_000));
         let res = async {
-            let resp = send(&cancel, Request { method: &method, url: &url, headers, body, form: None, streaming: stream }, timeout, &who).await?;
+            let resp = send_api(&cancel, Request { method: &method, url: &url, headers, body, form: None, streaming: stream }, timeout, &who, &extra, key_header.as_deref()).await?;
             let status = resp.StatusCode().map_err(|e| map_err(&e, &who))?.0 as u16;
             let mut text = String::new();
-            let mut carry: Vec<u8> = Vec::new();
+            let mut carry = Utf8Carry::default();
             let idle = if stream { timeout } else { Duration::from_secs(60).max(timeout) };
             let emit = stream && status < 400;
             read_body(&cancel, &resp, idle, &who, |b| {
-                carry.extend_from_slice(b);
-                // only forward complete UTF-8 sequences
-                let valid = match std::str::from_utf8(&carry) { Ok(_) => carry.len(), Err(e) => e.valid_up_to() };
-                let piece = String::from_utf8_lossy(&carry[..valid]).to_string();
-                carry.drain(..valid);
+                let piece = carry.push(b);
                 if emit {
                     let _ = app.emit("ai-chunk", ChunkEvent { id: id.clone(), data: piece });
                 } else {
@@ -398,6 +639,14 @@ pub async fn ai_http(app: AppHandle, state: State<'_, Arc<Ai>>, id: String, meth
                 Ok(())
             })
             .await?;
+            let rest = carry.finish();
+            if emit {
+                if !rest.is_empty() {
+                    let _ = app.emit("ai-chunk", ChunkEvent { id: id.clone(), data: rest });
+                }
+            } else {
+                text.push_str(&rest);
+            }
             Ok::<_, String>(AiReply { status, body: text, ms: started.elapsed().as_millis() as u64 })
         }
         .await;
@@ -428,11 +677,19 @@ pub async fn ai_oauth_post(state: State<'_, Arc<Ai>>, id: String, url: String, b
     if !allowed(&url, &[]) {
         return Err("blocked: This address is not on Kit's list of sign-in servers.".into());
     }
+    for name in store.iter().chain(refresh_store.iter()) {
+        known_key(name)?;
+    }
+    let store_name = store.clone().unwrap_or_default();
     #[cfg(windows)]
     {
         let who = split_url(&url).map(|(_, h, _)| h).unwrap_or_default();
         let body = match &secret_from {
             Some(name) => {
+                known_key(name)?;
+                if !name.starts_with(TEST_KEY_PREFIX) && split_url(&url).is_some_and(|(_, h, _)| is_loopback(&h)) {
+                    return Err("blocked: A stored sign-in is only sent to the provider's own servers.".into());
+                }
                 let secret = cred_read(name)?.ok_or_else(|| "nokey: You are not signed in.".to_string())?;
                 body.replace("{secret}", &pct_encode(&secret))
             }
@@ -444,23 +701,18 @@ pub async fn ai_oauth_post(state: State<'_, Arc<Ai>>, id: String, url: String, b
         let res = async {
             let json = content_type.starts_with("application/json");
             let rq = Request { method: "POST", url: &url, headers: vec![("Accept".into(), "application/json".into())], body: json.then(|| body.clone()), form: (!json).then(|| (body.clone().into_bytes(), content_type.clone())), streaming: false };
-            let resp = send(&cancel, rq, timeout, &who).await?;
+            let resp = send_api(&cancel, rq, timeout, &who, &[], None).await?;
             let status = resp.StatusCode().map_err(|e| map_err(&e, &who))?.0 as u16;
-            let mut text = String::new();
-            read_body(&cancel, &resp, timeout, &who, |b| {
-                text.push_str(&String::from_utf8_lossy(b));
-                Ok(())
-            })
-            .await?;
+            let text = read_text(&cancel, &resp, timeout, &who).await?;
             let ms = started.elapsed().as_millis() as u64;
             if !(200..300).contains(&status) || store.is_none() {
                 return Ok(AiReply { status, body: text, ms });
             }
             let j: serde_json::Value = serde_json::from_str(&text).map_err(|_| format!("protocol: {who} answered with something that is not JSON."))?;
             let token = j.get(field.as_str()).and_then(|v| v.as_str()).filter(|t| !t.is_empty()).ok_or_else(|| format!("protocol: The answer of {who} had no \"{field}\"."))?;
-            ai_key_set(store.clone().unwrap_or_default(), token.to_string())?;
+            cred_write(&store_name, token)?;
             if let (Some(name), Some(r)) = (&refresh_store, j.get("refresh_token").and_then(|v| v.as_str()).filter(|t| !t.is_empty())) {
-                ai_key_set(name.clone(), r.to_string())?;
+                cred_write(name, r)?;
             }
             Ok::<_, String>(AiReply { status, body: serde_json::json!({ "expires_in": j.get("expires_in").and_then(|v| v.as_u64()) }).to_string(), ms })
         }
@@ -478,7 +730,8 @@ pub async fn ai_oauth_post(state: State<'_, Arc<Ai>>, id: String, url: String, b
 // ---------------------------------------------------------------- Model manager
 
 fn models_dir() -> PathBuf {
-    let d = crate::paths::kit_data().join("models");
+    let override_dir = std::env::var("KIT_MODELS_DIR").ok().filter(|p| cfg!(debug_assertions) && !p.is_empty()); // tests keep their models away from the real ones
+    let d = override_dir.map(PathBuf::from).unwrap_or_else(|| crate::paths::kit_data().join("models"));
     let _ = std::fs::create_dir_all(&d);
     d
 }
@@ -531,7 +784,7 @@ pub struct ModelFile {
     /// file name inside the model folder (no path separators)
     name: String,
     url: String,
-    /// lowercase hex SHA-256; when given the download is verified
+    /// lowercase hex SHA-256 (required; the download is verified against it)
     sha256: Option<String>,
     /// extract this .zip into the model folder after download (the archive is removed)
     unzip: Option<bool>,
@@ -551,6 +804,10 @@ pub async fn ai_model_download(app: AppHandle, state: State<'_, Arc<Ai>>, id: St
         for f in &files {
             if f.name.is_empty() || f.name.contains(['/', '\\', ':']) || f.name.starts_with('.') || !model_host_ok(&f.url) {
                 return Err(format!("Download not allowed: {}", f.url));
+            }
+            // redirects (to CDNs) are followed, so the checksum is what makes the file trustworthy
+            if !f.sha256.as_deref().is_some_and(|h| h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit())) {
+                return Err(format!("verify: {} has no checksum, so Kit will not download it.", f.name));
             }
         }
         let dir = models_dir().join(&id);
@@ -661,9 +918,11 @@ pub async fn ai_form(state: State<'_, Arc<Ai>>, id: String, url: String, fields:
     {
         let who = split_url(&url).map(|(_, h, _)| h).unwrap_or_default();
         let mut headers = vec![];
+        let mut key_header = None;
         if let Some(k) = key {
-            let secret = cred_read(&k.key)?.ok_or_else(|| "nokey: No API key is stored for this service. Enter it in Settings → AI.".to_string())?;
-            headers.push((k.header, format!("{}{}", k.prefix, secret)));
+            let secret = secret_for(&k.key, &url)?;
+            headers.push((k.header.clone(), format!("{}{}", k.prefix, secret)));
+            key_header = Some(k.header);
         }
         let bytes = match &file {
             Some(f) => {
@@ -681,14 +940,9 @@ pub async fn ai_form(state: State<'_, Arc<Ai>>, id: String, url: String, fields:
         let started = std::time::Instant::now();
         let timeout = Duration::from_millis(timeout_ms.clamp(1000, 3_600_000));
         let res = async {
-            let resp = send(&cancel, Request { method: "POST", url: &url, headers, body: None, form: Some((body, format!("multipart/form-data; boundary={boundary}"))), streaming: false }, timeout, &who).await?;
+            let resp = send_api(&cancel, Request { method: "POST", url: &url, headers, body: None, form: Some((body, format!("multipart/form-data; boundary={boundary}"))), streaming: false }, timeout, &who, &extra, key_header.as_deref()).await?;
             let status = resp.StatusCode().map_err(|e| map_err(&e, &who))?.0 as u16;
-            let mut text = String::new();
-            read_body(&cancel, &resp, timeout, &who, |b| {
-                text.push_str(&String::from_utf8_lossy(b));
-                Ok(())
-            })
-            .await?;
+            let text = read_text(&cancel, &resp, timeout, &who).await?;
             Ok::<_, String>(AiReply { status, body: text, ms: started.elapsed().as_millis() as u64 })
         }
         .await;
@@ -716,19 +970,20 @@ pub async fn ai_fetch_file(app: AppHandle, state: State<'_, Arc<Ai>>, id: String
         use std::io::Write;
         let who = split_url(&url).map(|(_, h, _)| h).unwrap_or_default();
         let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+        let mut key_header = None;
         if let Some(k) = key {
-            let secret = cred_read(&k.key)?.ok_or_else(|| "nokey: No API key is stored for this service. Enter it in Settings → AI.".to_string())?;
-            headers.push((k.header, format!("{}{}", k.prefix, secret)));
+            let secret = secret_for(&k.key, &url)?;
+            headers.push((k.header.clone(), format!("{}{}", k.prefix, secret)));
+            key_header = Some(k.header);
         }
         let cancel = state.token(&id);
         let timeout = Duration::from_millis(timeout_ms.clamp(1000, 3_600_000));
         let part = format!("{dest}.part");
         let res = async {
-            let resp = send(&cancel, Request { method: &method, url: &url, headers, body, form: None, streaming: true }, timeout, &who).await?;
+            let resp = send_api(&cancel, Request { method: &method, url: &url, headers, body, form: None, streaming: true }, timeout, &who, &extra, key_header.as_deref()).await?;
             let status = resp.StatusCode().map_err(|e| map_err(&e, &who))?.0;
             if status >= 400 {
-                let mut text = String::new();
-                read_body(&cancel, &resp, timeout, &who, |b| { text.push_str(&String::from_utf8_lossy(b)); Ok(()) }).await?;
+                let text = read_text(&cancel, &resp, timeout, &who).await?;
                 return Err(format!("http: {status} {}", text.chars().take(400).collect::<String>()));
             }
             let mut out = std::fs::File::create(&part).map_err(|e| format!("disk: {e}"))?;
@@ -886,6 +1141,76 @@ mod tests {
         assert!(!model_host_ok("http://huggingface.co/x"));
         assert!(!model_host_ok("https://nothuggingface.co/x"));
         assert!(!model_host_ok("https://evil.com/huggingface.co"));
+    }
+
+    #[test]
+    fn keys_only_go_to_their_own_host() {
+        // fixed providers
+        assert_eq!(key_use("cloud-openai", "https://api.openai.com/v1/chat", None), Ok(KeyUse::Send));
+        assert_eq!(key_use("deepl", "https://api-free.deepl.com/v2/translate", None), Ok(KeyUse::Send));
+        assert!(key_use("cloud-openai", "https://evil.example/", None).is_err(), "other host");
+        assert!(key_use("cloud-openai", "https://api.anthropic.com/", None).is_err(), "another provider's host");
+        assert!(key_use("cloud-openai", "http://api.openai.com/", None).is_err(), "https only");
+        assert!(key_use("cloud-openai", "http://127.0.0.1:9/", None).is_err(), "loopback is not a home of a real key");
+        // the MCP token and invented names are not AI keys at all
+        assert!(key_use("mcp-http-token", "http://127.0.0.1:9/", None).is_err());
+        assert!(key_use("whatever", "https://api.openai.com/", None).is_err());
+        assert!(known_key("mcp-http-token").is_err());
+        assert!(known_key("cloud-openrouter").is_ok());
+        // server keys are bound to the first server they are used with
+        assert_eq!(key_use("llm-server", "http://192.168.1.5:5001/v1", None), Ok(KeyUse::BindThenSend("192.168.1.5:5001".into())));
+        assert_eq!(key_use("llm-server", "http://192.168.1.5:5001/v1/x", Some("192.168.1.5:5001")), Ok(KeyUse::Send));
+        assert!(key_use("llm-server", "http://127.0.0.1:9/", Some("192.168.1.5:5001")).is_err(), "a server added later does not get the key");
+        assert!(key_use("cloud-custom", "https://evil.example/", Some("llm.example.com")).is_err());
+        // test credentials may reach loopback mocks, real ones may not
+        assert_eq!(key_use("selftest-cloud-openai", "http://127.0.0.1:4555/v1", None), Ok(KeyUse::Send));
+        assert!(key_use("selftest-cloud-openai", "https://evil.example/", None).is_err());
+        assert_eq!(bound_host("Kit|host=llm.example.com"), Some("llm.example.com"));
+        assert_eq!(bound_host("Kit"), None);
+    }
+
+    #[test]
+    fn redirects_stay_on_the_list_and_drop_credentials() {
+        assert_eq!(resolve_location("https://api.openai.com/v1/x?a=1", "/v2/y").as_deref(), Some("https://api.openai.com/v2/y"));
+        assert_eq!(resolve_location("http://127.0.0.1:9/a", "http://evil.example/z").as_deref(), Some("http://evil.example/z"));
+        assert_eq!(resolve_location("https://a.example/", "//evil.example/z"), None, "scheme-relative");
+        assert_eq!(resolve_location("https://a.example/", "next"), None, "path-relative");
+        assert_eq!(resolve_location("https://a.example/", "file:///C:/x"), None);
+        assert!(is_credential_header("Authorization", None));
+        assert!(is_credential_header("X-Api-Key", None));
+        assert!(is_credential_header("X-Custom-Token", Some("x-custom-token")));
+        assert!(!is_credential_header("Accept", Some("x-custom-token")));
+        // the hop target is judged by the same allow-list as the first URL
+        assert!(!allowed("http://169.254.169.254/latest", &[]));
+        assert!(!allowed("https://evil.example/", &[]));
+    }
+
+    #[test]
+    fn text_survives_chunk_boundaries() {
+        let text = "Привет, 世界 😀 ok";
+        let bytes = text.as_bytes();
+        for cut in 0..=bytes.len() {
+            let mut c = Utf8Carry::default();
+            let mut got = c.push(&bytes[..cut]);
+            got.push_str(&c.push(&bytes[cut..]));
+            got.push_str(&c.finish());
+            assert_eq!(got, text, "split at {cut}");
+        }
+        // one-byte chunks
+        let mut c = Utf8Carry::default();
+        let got: String = bytes.iter().map(|b| c.push(&[*b])).collect::<String>() + &c.finish();
+        assert_eq!(got, text);
+    }
+
+    #[test]
+    fn invalid_bytes_do_not_stall_the_stream() {
+        let mut c = Utf8Carry::default();
+        assert_eq!(c.push(b"ab\xFFcd"), "ab\u{FFFD}cd");
+        assert_eq!(c.push(b"ef"), "ef", "later data is not held back");
+        assert_eq!(c.push(&[0xE4, 0xB8]), "", "incomplete tail waits");
+        assert_eq!(c.push(&[0xAD, b'!']), "中!");
+        assert_eq!(c.push(&[0xE4]), "");
+        assert_eq!(c.finish(), "\u{FFFD}");
     }
 
     #[test]

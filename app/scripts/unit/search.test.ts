@@ -57,9 +57,9 @@ assert.deepEqual(migrated.recent.slice(0, 3), ["compress-video", "color-tools", 
 assert.equal(migrated.recent.length, 8, "recents capped at 8");
 assert.equal(migrated.toolOptions["compress-to-size"], undefined, "old options removed");
 assert.equal(migrated.toolOptions["annotate-image"], undefined, "old annotate options removed");
-assert.equal(migrated.toolOptions["approx" as string], undefined, "unrelated untouched");
+assert.equal((migrated.toolOptions as Record<string, unknown>)["approx" as string], undefined, "unrelated untouched");
 assert.deepEqual(migrated.toolOptions["compress-video"], { quality: "high", codec: "h265", mode: "size", target: "custom", custom: 0.3, audio: "64k" }, "Compress to Size options become Target size mode");
-assert.deepEqual(migrated.toolOptions["screenshot"], { zoom: 2 }, "old annotate options move to Screenshot");
+assert.deepEqual((migrated.toolOptions as Record<string, unknown>)["screenshot"], { zoom: 2 }, "old annotate options move to Screenshot");
 const again = migrateSettings(migrated);
 assert.deepEqual(again.favorites, migrated.favorites, "migration is idempotent");
 

@@ -9,6 +9,7 @@
     envBackupRead, envBackups, envCheckPaths, envRead, envRestore, envSave, envSnapshot, isElevated, restartAsAdmin,
     type EnvBackupInfo, type EnvPathCheck,
   } from "../../../lib/system";
+  import { applyRead, systemSaveQuestion } from "../../../lib/envreload";
   import {
     changesFor, defaultExpand, diffSnapshots, envMap, expandVars, exportJson, findDuplicates, isListVar, joinList,
     lengthWarnings, moveItem, parseImport, removeDuplicates, splitList, validName, type EnvVar, type Scope, type VarDiff,
@@ -49,13 +50,15 @@
 
   const clone = (v: EnvVar[]) => v.map((x) => ({ ...x }));
 
-  async function load() {
+  /** Re-read the registry. `only`: replace just that scope and keep unsaved edits in the other one. */
+  async function load(only?: Scope) {
     loading = true;
     error = "";
     try {
       const s = await envRead(testRoot());
-      orig = { user: s.user, system: s.system };
-      draft = { user: clone(s.user), system: clone(s.system) };
+      const next = applyRead({ orig, draft }, { user: s.user, system: s.system }, only);
+      orig = next.orig;
+      draft = next.draft;
       processEnv = s.process;
       elevated = s.elevated;
       testMode = s.test;
@@ -151,6 +154,11 @@
     else setEntries(entries.map((e, j) => (j === i ? p : e)));
   }
 
+  async function refresh() {
+    if ((changes.user.length || changes.system.length) && !(await ask("You have unsaved edits. Refreshing discards them. Continue?", { title: "Kit", kind: "warning" }))) return;
+    await load();
+  }
+
   function discard() {
     draft[tab] = clone(orig[tab]);
     syncEntries();
@@ -165,15 +173,15 @@
   async function save() {
     if (!pending.length || invalid) return;
     const scope = tab;
-    if (scope === "system" && !elevated && !testMode) {
-      const okay = await ask(`Save ${pending.length} change${pending.length === 1 ? "" : "s"} to System variables? Windows will ask for administrator permission once.`, { title: "Kit", kind: "warning" });
+    if (scope === "system" && !testMode) {
+      const okay = await ask(systemSaveQuestion(pending.length, elevated), { title: "Kit", kind: "warning" });
       if (!okay) return;
     }
     busy = true;
     error = "";
     try {
       const r = await envSave(scope, pending.map((c) => ({ ...c, name: c.name.trim() })), "Before saving", testRoot());
-      await load();
+      await load(scope);
       await afterSave(scope, r.mismatched);
     } catch (e) {
       error = String(e);
@@ -259,7 +267,7 @@
         <button id="env-tab-user" class:on={tab === "user"} onclick={() => setTab("user")}>User{changes.user.length ? ` •` : ""}</button>
         <button id="env-tab-system" class:on={tab === "system"} onclick={() => setTab("system")}>System{changes.system.length ? ` •` : ""}</button>
       </div>
-      <button id="env-refresh" onclick={load} disabled={loading || busy}>{loading ? "Reading…" : "Refresh"}</button>
+      <button id="env-refresh" onclick={refresh} disabled={loading || busy}>{loading ? "Reading…" : "Refresh"}</button>
       <input id="env-search" class="search ctl-input" type="search" placeholder="Filter…" bind:value={query} />
     </div>
     <div class="flex">

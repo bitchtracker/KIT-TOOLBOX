@@ -45,7 +45,7 @@
     const hits = await findText(doc, q);
     for (const h of hits) boxes[h.page] = [...(boxes[h.page] ?? []), { x: h.x, y: h.y, w: h.w, h: h.h, label: h.text.length > 24 ? h.text.slice(0, 22) + "…" : h.text }];
     const pagesHit = new Set(hits.map((h) => h.page)).size;
-    found = hits.length ? `${hits.length} × ${what} on ${pagesHit} page${pagesHit === 1 ? "" : "s"}` : `No ${what} found (scanned pages have no text, so draw boxes by hand there).`;
+    found = hits.length ? `${hits.length} × ${what} on ${pagesHit} page${pagesHit === 1 ? "" : "s"}. Boxes are estimated from the text layout, so check each one and drag the edges if needed` : `No ${what} found. Nothing was marked, so check the document yourself (scanned pages have no text, draw boxes by hand there).`;
     if (hits.length && !boxes[page]?.length) page = hits[0].page;
   }
   function search() {

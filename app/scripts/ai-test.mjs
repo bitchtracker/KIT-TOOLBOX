@@ -1,7 +1,7 @@
 // Phase 4D section 4.0 checks against `tauri dev` (CDP on 9333): Settings → AI, server discovery on the default
 // ports (mock servers on 5001 and 11434), model picker, test connection, streaming + cancel through the real Rust
 // HTTP path, allow-list, Credential Manager (a throw-away test key), network badges, first-use model download.
-import { connect, restoreSettings, useTestSettings } from "./cdp.mjs";
+import { connect, requireOnline, requireTestModels, restoreSettings, useTestSettings } from "./cdp.mjs";
 import { startMock } from "./mock-llm.mjs";
 import { join, resolve } from "node:path";
 import { mkdirSync } from "node:fs";
@@ -19,6 +19,8 @@ const keyed = await startMock({ requireKey: "sk-selftest-123" });
 
 const k = await connect();
 const ev = k.evaluate;
+requireOnline("ai-test"); // downloads real models
+await requireTestModels(k); // deletes and installs models: never in the real model folder
 const prev = await useTestSettings(k, OUT);
 const savedAi = await ev(`JSON.stringify(window.__kit.state.settings.ai)`);
 const waitFor = async (expr, ms = 15000) => { const t = Date.now(); for (;;) { try { const v = await ev(expr); if (v) return v; } catch {} if (Date.now() - t > ms) return false; await sleep(150); } };

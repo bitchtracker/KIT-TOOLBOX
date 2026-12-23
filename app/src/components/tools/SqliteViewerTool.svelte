@@ -1,25 +1,19 @@
 <script lang="ts">
   import { hit, kbText } from "../../lib/keys.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
-  import type { Database, SqlJsStatic, SqlValue } from "sql.js";
+  import type { SqlValue } from "sql.js";
   import Icon from "../Icon.svelte";
   import ToolHeader from "../ToolHeader.svelte";
   import { baseName, fileSize, pathExists, readFile, stemOf } from "../../lib/backend";
   import { copyText, onDrop, saveAndShow } from "../../lib/toolkit";
   import * as Q from "../../lib/sqliteview";
+  import type { OpenResult } from "../../lib/sqlops";
+  import { RpcAbort, RpcClient, type WorkerLike } from "../../lib/workerrpc";
 
-  let sqlPromise: Promise<SqlJsStatic> | null = null;
-  function getSql(): Promise<SqlJsStatic> {
-    // lazy: sql.js + its wasm only load when the tool is used
-    sqlPromise ??= (async () => {
-      const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([import("sql.js"), import("sql.js/dist/sql-wasm.wasm?url")]);
-      return initSqlJs({ locateFile: () => wasmUrl });
-    })();
-    sqlPromise.catch(() => (sqlPromise = null));
-    return sqlPromise;
-  }
-
-  let db: Database | null = null;
+  // The database lives in a worker (sql.js is synchronous): a runaway query is stopped by terminating it, after
+  // which the file is read again on demand.
+  const client = new RpcClient(() => new Worker(new URL("../../lib/sqlite.worker.ts", import.meta.url), { type: "module" }) as unknown as WorkerLike);
+  let opened = false; // the worker currently holds the database of `path`
   let path = $state("");
   let size = $state(0);
   let info = $state<Q.DbInfo | null>(null);
@@ -45,11 +39,27 @@
   let sqlResult = $state.raw<(Q.ResultSet & { statements: number }) | null>(null);
   let sqlError = $state("");
   let sqlMs = $state(0);
+  let sqlRunning = $state(false);
 
-  $effect(() => () => {
-    db?.close();
-    db = null;
-  });
+  $effect(() => () => client.dispose());
+
+  /** Transfer the file bytes to the worker (no copy) and open them there. */
+  function openBytes(bytes: Uint8Array<ArrayBuffer>): Promise<OpenResult> {
+    return client.call<OpenResult>("open", bytes, { transfer: [bytes.buffer] });
+  }
+  /** Call the worker; after it was stopped (cancel / restart) the database is first loaded again from disk. */
+  async function dbCall<T>(op: string, args: unknown): Promise<T> {
+    if (!opened && path) {
+      await openBytes(await readFile(path));
+      opened = true;
+    }
+    try {
+      return await client.call<T>(op, args);
+    } catch (e) {
+      if (e instanceof RpcAbort) opened = false;
+      throw e;
+    }
+  }
 
   async function loadPath(p: string | undefined) {
     if (!p) return;
@@ -61,9 +71,10 @@
       if (n > Q.MAX_BYTES) throw new Error(`${baseName(p)} is ${Q.fmtSize(n)}. Files over ${Q.fmtSize(Q.MAX_BYTES)} are too large to open in memory.`);
       const warn: string[] = [];
       if (n > Q.WARN_BYTES) warn.push(`Large file (${Q.fmtSize(n)}): it is loaded into memory, which can take a while and use a lot of RAM.`);
-      const [SQL, bytes] = await Promise.all([getSql(), readFile(p)]);
-      const next = Q.openDatabase(SQL, bytes); // throws a friendly "Not a SQLite database"
-      const nextInfo = Q.dbInfo(next, bytes);
+      const bytes = await readFile(p);
+      const opening = await openBytes(bytes); // throws a friendly "Not a SQLite database"; the previous database stays open
+      opened = true;
+      const nextInfo = opening.info;
       let walSize = 0;
       try {
         if (await pathExists(p + "-wal")) walSize = await fileSize(p + "-wal");
@@ -72,14 +83,12 @@
       }
       if (walSize > 0) warn.push(`A ${baseName(p)}-wal file (${Q.fmtSize(walSize)}) sits next to this database. Changes that are still in the WAL file are not shown; close the app that uses the database to merge them.`);
       else if (nextInfo.journal === "WAL") warn.push("This database uses WAL mode. Only the main file is read.");
-      db?.close();
-      db = next;
       path = p;
       size = n;
       info = nextInfo;
       warnings = warn;
-      objects = Q.listObjects(next);
-      schema = Q.schemaOf(next);
+      objects = opening.objects;
+      schema = opening.schema;
       sqlResult = null;
       sqlError = "";
       const firstTable = objects.find((o) => !o.name.startsWith("sqlite_")) ?? objects[0];
@@ -87,7 +96,7 @@
       current = "";
       result = null;
       columns = [];
-      if (firstTable) selectObject(firstTable.name);
+      if (firstTable) await selectObject(firstTable.name);
       else tab = "schema";
     } catch (e) {
       error = String(e instanceof Error ? e.message : e);
@@ -102,8 +111,8 @@
   }
   $effect(() => onDrop((p) => loadPath(p[0])));
 
-  function selectObject(name: string) {
-    if (!db) return;
+  async function selectObject(name: string) {
+    if (!info) return;
     current = name;
     page = 0;
     sortCol = null;
@@ -111,22 +120,27 @@
     filter = "";
     tab = "data";
     try {
-      columns = Q.columnsOf(db, name);
+      columns = await dbCall<Q.ColumnInfo[]>("columns", name);
     } catch (e) {
       columns = [];
       dataError = String(e instanceof Error ? e.message : e);
     }
-    refresh();
+    await refresh();
   }
 
   const pageQuery = (): Q.PageQuery => ({ table: current, columns: columns.map((c) => c.name), sortCol, sortDir, filter, page, pageSize: Q.PAGE_SIZE });
 
-  function refresh() {
-    if (!db || !current) return;
+  let refreshSeq = 0;
+  async function refresh() {
+    if (!info || !current) return;
+    const my = ++refreshSeq;
     try {
-      result = Q.fetchPage(db, pageQuery());
+      const r = await dbCall<Q.PageResult>("page", pageQuery());
+      if (my !== refreshSeq) return; // a newer page/sort/filter request is on its way
+      result = r;
       dataError = "";
     } catch (e) {
+      if (my !== refreshSeq) return;
       result = null;
       dataError = String(e instanceof Error ? e.message : e);
     }
@@ -157,17 +171,25 @@
     refresh();
   }
 
-  function runSql() {
-    if (!db) return;
+  async function runSql() {
+    if (!info || sqlRunning) return;
     sqlError = "";
+    sqlRunning = true;
     const t = performance.now();
     try {
-      sqlResult = Q.runUserQuery(db, sqlText, Q.QUERY_LIMIT);
+      sqlResult = await dbCall<Q.ResultSet & { statements: number }>("query", { sql: sqlText, limit: Q.QUERY_LIMIT });
     } catch (e) {
       sqlResult = null;
-      sqlError = String(e instanceof Error ? e.message : e);
+      sqlError = e instanceof RpcAbort && e.kind === "cancel" ? "Query cancelled." : String(e instanceof Error ? e.message : e);
+    } finally {
+      sqlRunning = false;
     }
     sqlMs = Math.round(performance.now() - t);
+  }
+  /** Stop the running query by terminating the worker; the database is reloaded from disk for the next action. */
+  function cancelSql() {
+    client.cancel();
+    opened = false;
   }
   function sqlKey(e: KeyboardEvent) {
     if (hit(e, "sqlite.run")) {
@@ -177,29 +199,29 @@
   }
 
   /** Whole table (with the current filter + sort) or the whole query result, not just the visible page. */
-  function exportRows(): { name: string; columns: string[]; rows: SqlValue[][] } | null {
-    if (!db) return null;
+  async function exportRows(): Promise<{ name: string; columns: string[]; rows: SqlValue[][] } | null> {
+    if (!info) return null;
     try {
       if (tab === "sql") {
         if (!sqlResult) return null;
-        const r = Q.runUserQuery(db, sqlText, Infinity);
+        const r = await dbCall<Q.ResultSet>("query", { sql: sqlText, limit: Infinity });
         return { name: `${stemOf(baseName(path))} query`, columns: r.columns, rows: r.rows };
       }
       if (!current) return null;
       const q = Q.buildPageQuery({ ...pageQuery(), page: 0, pageSize: 0 }); // 0 = no LIMIT
-      const r = Q.runStatement(db, q.sql, q.params);
+      const r = await dbCall<Q.ResultSet>("statement", { sql: q.sql, params: q.params });
       return { name: `${stemOf(baseName(path))} - ${current}`, columns: r.columns.length ? r.columns : columns.map((c) => c.name), rows: r.rows };
     } catch (e) {
       sqlError = String(e instanceof Error ? e.message : e);
       return null;
     }
   }
-  function exportCsv() {
-    const r = exportRows();
+  async function exportCsv() {
+    const r = await exportRows();
     if (r) saveAndShow(`${r.name}.csv`, Q.toCsv(r.columns, r.rows));
   }
-  function exportJson() {
-    const r = exportRows();
+  async function exportJson() {
+    const r = await exportRows();
     if (r) saveAndShow(`${r.name}.json`, Q.toJson(r.columns, r.rows));
   }
   const canExport = $derived(tab === "sql" ? !!sqlResult?.columns.length : tab === "data" && !!current && !!result);
@@ -321,7 +343,11 @@
           <textarea id="sq-sql" class="short" bind:value={sqlText} onkeydown={sqlKey} spellcheck="false" placeholder="SELECT * FROM table WHERE …"></textarea>
           <div class="between">
             <small>Read-only: SELECT, PRAGMA, EXPLAIN and WITH queries. {kbText("sqlite.run")} runs. Shows at most {Q.QUERY_LIMIT} rows.</small>
-            <button class="primary" id="sq-run" onclick={runSql}><Icon name="play" />Run</button>
+            {#if sqlRunning}
+              <button id="sq-cancel" onclick={cancelSql}><Icon name="x" />Cancel</button>
+            {:else}
+              <button class="primary" id="sq-run" onclick={runSql}><Icon name="play" />Run</button>
+            {/if}
           </div>
           {#if sqlError}<p class="err" id="sq-error">✗ {sqlError}</p>{/if}
           {#if sqlResult}

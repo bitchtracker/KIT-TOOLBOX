@@ -40,6 +40,18 @@
   $effect(() => {
     if (idx >= files.length) idx = Math.max(0, files.length - 1);
   });
+  const fileKey = $derived(file?.path);
+  // A different file: drop the previous file's pages and numbers so they are never shown for the new one.
+  $effect(() => {
+    void fileKey;
+    before = "";
+    after = "";
+    stats = "";
+    note = "";
+    err = "";
+    page = 1;
+    pageCount = 1;
+  });
   $effect(() => {
     const f = file;
     void opts.level; void page;

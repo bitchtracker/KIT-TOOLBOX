@@ -11,28 +11,65 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, GetLastError, HANDLE, INVALID_HANDLE_VALUE, LocalFree, ERROR_IO_PENDING, ERROR_PIPE_BUSY};
-use windows_sys::Win32::Storage::FileSystem::{CreateFileW, ReadFile, WriteFile, FILE_FLAG_OVERLAPPED, OPEN_EXISTING};
+use windows_sys::Win32::Storage::FileSystem::{CreateFileW, ReadFile, WriteFile, FILE_FLAG_OVERLAPPED, OPEN_EXISTING, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT};
 use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
-use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
+use windows_sys::Win32::System::Pipes::{GetNamedPipeServerProcessId, WaitNamedPipeW};
 use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
-use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
-use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentProcess, OpenMutexW, OpenProcessToken};
+use windows_sys::Win32::Security::{EqualSid, GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentProcess, OpenMutexW, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
 
-fn user_sid() -> Option<String> {
+/// The TOKEN_USER of a token, in an 8-byte aligned buffer (the SID it holds points into that buffer).
+fn token_user(tok: HANDLE) -> Option<Vec<u64>> {
+    unsafe {
+        let mut len = 0u32;
+        GetTokenInformation(tok, TokenUser, std::ptr::null_mut(), 0, &mut len);
+        let mut buf = vec![0u64; (len as usize).div_ceil(8).max(1)];
+        if GetTokenInformation(tok, TokenUser, buf.as_mut_ptr() as *mut _, len, &mut len) == 0 {
+            return None;
+        }
+        Some(buf)
+    }
+}
+
+/// The TOKEN_USER of this process.
+fn own_user() -> Option<Vec<u64>> {
     unsafe {
         let mut tok: HANDLE = std::ptr::null_mut();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok) == 0 {
             return None;
         }
-        let mut len = 0u32;
-        GetTokenInformation(tok, TokenUser, std::ptr::null_mut(), 0, &mut len);
-        let mut buf = vec![0u8; len as usize];
-        let ok = GetTokenInformation(tok, TokenUser, buf.as_mut_ptr() as *mut _, len, &mut len);
+        let r = token_user(tok);
         CloseHandle(tok);
-        if ok == 0 {
-            return None;
+        r
+    }
+}
+
+/// Does process `pid` run as the same Windows user as this program? Anything that cannot be checked counts as "no".
+fn pid_is_current_user(pid: u32) -> bool {
+    unsafe {
+        let Some(mine) = own_user() else { return false };
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if p.is_null() {
+            return false;
         }
+        let mut tok: HANDLE = std::ptr::null_mut();
+        let opened = OpenProcessToken(p, TOKEN_QUERY, &mut tok);
+        CloseHandle(p);
+        if opened == 0 {
+            return false;
+        }
+        let theirs = token_user(tok);
+        CloseHandle(tok);
+        let Some(theirs) = theirs else { return false };
+        let (a, b) = (&*(mine.as_ptr() as *const TOKEN_USER), &*(theirs.as_ptr() as *const TOKEN_USER));
+        EqualSid(a.User.Sid, b.User.Sid) != 0
+    }
+}
+
+fn user_sid() -> Option<String> {
+    unsafe {
+        let buf = own_user()?;
         let tu = &*(buf.as_ptr() as *const TOKEN_USER);
         let mut s: *mut u16 = std::ptr::null_mut();
         if ConvertSidToStringSidW(tu.User.Sid, &mut s) == 0 {
@@ -89,11 +126,19 @@ impl Pipe {
     fn open(name: &str) -> Option<Pipe> {
         let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
         unsafe {
-            let h = CreateFileW(wide.as_ptr(), GENERIC_READ | GENERIC_WRITE, 0, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED, std::ptr::null_mut());
+            // SECURITY_IDENTIFICATION: the server may learn who we are but cannot act as us (no impersonation)
+            let h = CreateFileW(wide.as_ptr(), GENERIC_READ | GENERIC_WRITE, 0, std::ptr::null(), OPEN_EXISTING, FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, std::ptr::null_mut());
             if h == INVALID_HANDLE_VALUE {
                 if GetLastError() == ERROR_PIPE_BUSY {
                     WaitNamedPipeW(wide.as_ptr(), 200);
                 }
+                return None;
+            }
+            // pipe names are global: only talk to a server that runs as this user (a squatter would see every request)
+            let mut pid = 0u32;
+            if GetNamedPipeServerProcessId(h, &mut pid) == 0 || !pid_is_current_user(pid) {
+                CloseHandle(h);
+                eprintln!("kit-mcp: the MCP pipe is served by a program of another Windows user, not by Kit. Not connecting.");
                 return None;
             }
             Some(Pipe(h))
@@ -232,5 +277,31 @@ fn main() {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
+    use windows_sys::Win32::System::Pipes::{CreateNamedPipeW, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT};
+
+    #[test]
+    fn only_a_process_of_the_same_user_is_trusted() {
+        assert!(pid_is_current_user(std::process::id()));
+        // the System process (PID 4) cannot be opened by a normal user: unknown counts as untrusted
+        assert!(!pid_is_current_user(4));
+    }
+
+    #[test]
+    fn connects_to_a_pipe_served_by_the_same_user_with_identification_only() {
+        let name = format!(r"\\.\pipe\kit-mcp-test-{}", std::process::id());
+        let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+        let server = unsafe { CreateNamedPipeW(wide.as_ptr(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 4096, 4096, 0, std::ptr::null()) };
+        assert!(server != INVALID_HANDLE_VALUE);
+        let client = Pipe::open(&name);
+        assert!(client.is_some(), "a pipe served by this very process (same user) must be accepted");
+        drop(client);
+        unsafe { CloseHandle(server) };
     }
 }

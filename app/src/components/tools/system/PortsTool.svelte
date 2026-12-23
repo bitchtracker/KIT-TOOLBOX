@@ -63,18 +63,18 @@
     busyPid = r.pid;
     error = "";
     try {
-      const asked = await portsClose(r.pid);
+      const asked = await portsClose(r.pid, r.name || undefined);
       let gone = asked > 0 && (await goneWithin(r.pid, 4000));
       if (!gone) {
         const msg = asked > 0 ? "didn't close after being asked to." : "has no window to close, so it can't be asked to quit.";
         if (!(await ask(`${r.name} (PID ${r.pid}) ${msg}\n\nForce it to end now? Unsaved work in it will be lost.`, { title: "Force end", kind: "warning", okLabel: "Force end", cancelLabel: "Leave it" }))) return;
         try {
-          await portsTerminate(r.pid);
+          await portsTerminate(r.pid, r.name || undefined);
         } catch (e) {
           if (String(e) !== "access denied") throw e;
           if (!(await ask(`Windows denied access to ${r.name} (PID ${r.pid}); it runs as another user or with administrator rights.\n\nEnd just this process with administrator rights? Windows will ask for permission once.`, { title: "Needs administrator", kind: "warning", okLabel: "Continue", cancelLabel: "Cancel" }))) return;
           try {
-            await portsTerminateElevated(r.pid);
+            await portsTerminateElevated(r.pid, r.name || undefined);
           } catch (e2) {
             if (String(e2) === "cancelled") return toast("Cancelled — nothing was changed");
             throw e2;

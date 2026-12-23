@@ -42,6 +42,9 @@ export const mcpDefaults = (): McpSettings => ({
 const int = (v: unknown, d: number, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d);
 const strs = (v: unknown) => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === "string" && x.length > 0 && x.length < 1024))] : []);
 
+/** Whole drives and network paths are never an allowed folder (older versions let the user add them); Rust refuses the rest (`mcp_check_folder`). */
+export const isBroadFolder = (p: string) => /^[a-z]:[\\/]*$/i.test(p.trim()) || /^[\\/]{2}/.test(p.trim());
+
 /** Merge saved settings over the defaults (older settings files have no `mcp`). */
 export function normalizeMcp(raw: unknown): McpSettings {
   const d = mcpDefaults();
@@ -49,7 +52,7 @@ export function normalizeMcp(raw: unknown): McpSettings {
   return {
     enabled: r.enabled === true,
     http: { enabled: r.http?.enabled === true, port: int(r.http?.port, d.http.port, 1024, 65535) },
-    allowedFolders: strs(r.allowedFolders),
+    allowedFolders: strs(r.allowedFolders).filter((f) => !isBroadFolder(f)),
     disabledTools: strs(r.disabledTools),
     allowOnline: r.allowOnline === true,
     confirm: r.confirm !== false,

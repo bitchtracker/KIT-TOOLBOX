@@ -139,6 +139,7 @@ pub async fn exiftool_run(
         .stderr(Stdio::piped())
         // not kill_on_drop: on a timeout the whole process tree (launcher + perl.exe) is ended explicitly
         .kill_on_drop(false);
+    let _running = crate::ProgramGuard::new(&procs, "exiftool"); // an engine switch waits for this run
     let child = cmd.spawn().map_err(|e| format!("Could not start ExifTool: {e}"))?;
     let pid = child.id().unwrap_or(0);
     if let Some(id) = &id {

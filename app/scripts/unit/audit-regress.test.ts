@@ -19,7 +19,7 @@ const colorTool = (id: string): ToolDef =>
   ({ id, name: id, desc: "", cat: "Images", aliases: [], network: "none", kind: "file", runEach: async () => {}, options: [{ key: "c", label: "Colour", type: "color", default: "#ffffff" }, { key: "t", label: "Time", type: "time", default: "0:10" }] }) as ToolDef;
 t("[AUD-001] a colour option accepts only #rgb / #rrggbb / #rrggbbaa, never filtergraph text", () => {
   assert.equal(resolveOptions(colorTool("x"), { c: "#ff8800" }).c, "#ff8800");
-  for (const evil of ["white,drawtext=textfile=C\\:/secret.txt", "red:fontfile=x", "#fff;movie=a.mp4", "white[v]", "x'"]) assert.throws(() => resolveOptions(colorTool("x"), { c: evil }), undefined, evil);
+  for (const evil of ["white,drawtext=textfile=C\\:/secret.txt", "red:fontfile=x", "#fff;movie=a.mp4", "white[v]", "x'"]) assert.throws(() => resolveOptions(colorTool("x"), { c: evil }), Error, evil);
 });
 t("[AUD-001] a time option accepts only a time", () => {
   assert.equal(resolveOptions(colorTool("x"), { t: "1:30.5" }).t, "1:30.5");
