@@ -1,6 +1,6 @@
 // Phase 2 document + archive tools: Office → PDF, Convert Documents (LibreOffice), Create/Extract Archive (7-Zip).
 import { baseName, dirName, extOf, fileSize, htmlToPdf, listDir, makeDir, movePath, readText, removeFile, stemOf, writeText } from "../backend";
-import { declaredUnpackedSize, unpackedSizeProblem } from "../archiveguard";
+import { listedUnpackedSize, unpackedSizeProblem } from "../archiveguard";
 import { lastLines } from "../media";
 import { markdownToHtml } from "../mdsafe";
 import type { InFile, RunCtx, ToolDef } from "../types";
@@ -74,9 +74,9 @@ function commonDir(paths: string[]): string {
 
 /** Refuse archives whose declared unpacked size looks like a zip bomb (checked with `7z l -slt` before extracting). */
 export async function guardArchive(ctx: RunCtx, archive: string, password: string) {
-  const l = await ctx.exec("7z", ["l", "-slt", archive, `-p${password}`, "-y"]);
-  if (l.code !== 0) return; // unreadable / wrong password: the extraction reports it properly
-  const problem = unpackedSizeProblem(declaredUnpackedSize(l.stdout), await fileSize(archive));
+  const total = await listedUnpackedSize((onLine) => ctx.exec("7z", ["l", "-slt", archive, `-p${password}`, "-y"], onLine));
+  if (total === null) return; // unreadable / wrong password: the extraction reports it properly
+  const problem = unpackedSizeProblem(total, await fileSize(archive));
   if (problem) throw new Error(problem);
 }
 

@@ -4,7 +4,7 @@
 // Run: node scripts/unit/tools-b.test.ts
 import assert from "node:assert/strict";
 import { PDFDocument, PDFName, PDFRawStream, degrees } from "pdf-lib";
-import { declaredUnpackedSize, unpackedSizeProblem, MAX_UNPACKED } from "../../src/lib/archiveguard.ts";
+import { ListingSizer, listedUnpackedSize, unpackedSizeProblem, MAX_UNPACKED } from "../../src/lib/archiveguard.ts";
 import { markdownToHtml, renderMarkdown, safeHref, safeImgSrc, MD_PAGE_CSP } from "../../src/lib/mdsafe.ts";
 import { copyPagesInto, displayFrame, findMatchBoxes, pageFrame, winAnsiSafe, type TextItem } from "../../src/lib/pdfpure.ts";
 
@@ -51,13 +51,56 @@ await t("markdown page carries a CSP that forbids scripts and network", () => {
 });
 
 // ---- AUD-082
+// A fake `ctx.exec` that behaves like the real one: every line goes to onLine, but the result keeps only the last 60 lines.
+const fakeExec = (lines: string[], code = 0) => async (onLine: (l: string, s: "out" | "err") => void) => {
+  for (const l of lines) onLine(l, "out");
+  return { code, stdout: lines.slice(-60).join("\n") };
+};
+const listing = (n: number, size: number) => ["Path = a.zip", "Type = zip", "Physical Size = 500", "", "----------", ...Array.from({ length: n }, (_, i) => `Path = f${i}\r\nSize = ${size}\r\nPacked Size = 1\r\n`.split("\r\n").join("\n").split("\n")).flat()];
 await t("zip bomb guard sums declared sizes and applies cap and ratio", () => {
-  const listing = "Path = a.zip\nType = zip\nPhysical Size = 500\n\n----------\nPath = x\nSize = 6000000000\nPacked Size = 10\n\nPath = y\nSize = 5000000000\nPacked Size = 10\n";
-  assert.equal(declaredUnpackedSize(listing), 11_000_000_000);
   assert.match(unpackedSizeProblem(11_000_000_000, 500)!, /zip bomb/);
   assert.equal(unpackedSizeProblem(11_000_000_000, 20_000_000_000), null);
   assert.equal(unpackedSizeProblem(100_000_000, 10), null); // small: ratio alone is not enough
   assert.match(unpackedSizeProblem(MAX_UNPACKED + 1, MAX_UNPACKED)!, /more than Kit will extract/);
+});
+await t("AUD-082: an archive with far more than 60 listing lines is still summed completely", async () => {
+  const lines = listing(500, 3_000_000_000); // 1,500+ lines, 1.5 TB declared
+  assert.ok(lines.length > 1500);
+  const total = await listedUnpackedSize(fakeExec(lines));
+  assert.equal(total, 500 * 3_000_000_000);
+  assert.match(unpackedSizeProblem(total!, 500_000)!, /more than Kit will extract/);
+  assert.match(unpackedSizeProblem(11_000_000_000, 500)!, /zip bomb/);
+});
+await t("AUD-082: real 7-Zip listing of a 250-entry zip, fed line by line like the process runner does", async () => {
+  const { existsSync, mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { spawn, execFileSync } = await import("node:child_process");
+  const { tmpdir } = await import("node:os");
+  const { join, resolve } = await import("node:path");
+  const exe = resolve(import.meta.dirname, "../../src-tauri/bin/7z.exe");
+  if (!existsSync(exe)) { console.log("skip (no bundled 7z.exe)"); return; }
+  const d = mkdtempSync(join(tmpdir(), "kit-aud082-"));
+  try {
+    for (let i = 0; i < 250; i++) writeFileSync(join(d, `f${i}.txt`), "x".repeat(1000 + i));
+    const zip = join(d, "a.zip");
+    execFileSync(exe, ["a", zip, join(d, "f*.txt")], { stdio: "ignore" });
+    const total = await listedUnpackedSize((onLine) => new Promise((res) => {
+      const p = spawn(exe, ["l", "-slt", zip, "-p", "-y"]);
+      let buf = "";
+      p.stdout.on("data", (c) => { buf += c; let i; while ((i = buf.indexOf("\n")) >= 0) { onLine(buf.slice(0, i), "out"); buf = buf.slice(i + 1); } });
+      p.on("close", (code) => { if (buf) onLine(buf, "out"); res({ code: code ?? 1 }); });
+    }));
+    let want = 0; for (let i = 0; i < 250; i++) want += 1000 + i;
+    assert.equal(total, want);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+await t("AUD-082: CRLF lines and err lines are handled; a listing with no entries is 0", async () => {
+  assert.equal(await listedUnpackedSize(fakeExec(["----------\r", "Path = a\r", "Size = 7\r"])), 7);
+  assert.equal(await listedUnpackedSize(fakeExec(["----------"])), 0);
+  const s = new ListingSizer(); s.feed("----------", "out"); s.feed("Size = 99", "err"); assert.equal(s.total, 0);
+});
+await t("AUD-082: fails closed when 7-Zip succeeded but the listing is incomplete; unreadable archives are left to the extraction", async () => {
+  await assert.rejects(listedUnpackedSize(fakeExec(["Path = a.zip", "Type = zip"])), /could not read the size list/);
+  assert.equal(await listedUnpackedSize(fakeExec(["Can not open the file as archive"], 2)), null);
 });
 
 // ---- AUD-083

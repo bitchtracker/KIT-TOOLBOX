@@ -20,7 +20,8 @@ import { canvasBytes, loadImagePath } from "../imaging";
 import { buildIco } from "../ico";
 import { decodeSubtitleWithInfo, subtitleDecodeNotice, parseCues, retime, retimeAss, toSrt, toVtt, FPS } from "../subtitles";
 import { diskList } from "../system";
-import { driveOf, imageSeqPattern, reverseProblem, sevenZipTotalSize, unpackProblem } from "../toolsafety";
+import { driveOf, imageSeqPattern, reverseProblem, unpackProblem } from "../toolsafety";
+import { listedUnpackedSize } from "../archiveguard";
 import { detectType } from "../filetype";
 import type { InFile, RunCtx, ToolDef } from "../types";
 
@@ -41,9 +42,7 @@ async function tmpDir(ctx: RunCtx, name: string) {
 
 /** Refuse an archive whose declared unpacked size would not fit on the drive of `target` (or looks like a zip bomb). Skipped when 7-Zip can't list it: unpacking then reports the real error. */
 async function checkUnpackSize(ctx: RunCtx, archive: InFile, target: string, password: string) {
-  const l = await ctx.exec("7z", ["l", archive.path, `-p${password}`, "-y"]);
-  if (l.code !== 0) return;
-  const total = sevenZipTotalSize(l.stdout);
+  const total = await listedUnpackedSize((onLine) => ctx.exec("7z", ["l", "-slt", archive.path, `-p${password}`, "-y"], onLine));
   if (total === null) return;
   const root = driveOf(target);
   const free = root ? (await diskList().catch(() => [])).find((d) => d.root.toLowerCase() === root)?.free : undefined;

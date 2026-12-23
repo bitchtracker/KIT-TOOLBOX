@@ -1,6 +1,6 @@
 // Unit tests for the pure safety helpers behind the tool runners. Run: node scripts/unit/tools-a.test.ts
 import assert from "node:assert/strict";
-import { driveOf, imageSeqPattern, partialsToClean, reverseMemoryBytes, reverseProblem, sevenZipTotalSize, unpackProblem } from "../../src/lib/toolsafety.ts";
+import { driveOf, imageSeqPattern, partialsToClean, reverseMemoryBytes, reverseProblem, unpackProblem } from "../../src/lib/toolsafety.ts";
 
 let fail = 0;
 function check(name: string, fn: () => void) {
@@ -32,14 +32,6 @@ check("AUD-084: a 5 min 1080p30 clip is refused, a 20 s one is allowed", () => {
   assert.match(reverseProblem(big)!, /GB of memory/);
   assert.equal(reverseProblem({ duration: 20, fps: 30, width: 1920, height: 1080 }), null);
   assert.ok(reverseProblem({ duration: 30, fps: 0, width: 3840, height: 2160 }) !== null, "unknown fps is assumed, not ignored");
-});
-
-check("AUD-082: archive footer size is read from 7z l output", () => {
-  const zip = "2026-12-24 00:25:30 ....A            6            6  a.txt\r\n------------------- ----- ------------ ------------  ----\r\n2026-12-24 00:25:30                 11           11  2 files\r\n";
-  assert.equal(sevenZipTotalSize(zip), 11);
-  const solid = "2026-12-24 00:25:30 ....A            5               b.txt\n---\n2026-12-24 00:25:30           10737418240           15  2 files, 1 folders\n";
-  assert.equal(sevenZipTotalSize(solid), 10737418240);
-  assert.equal(sevenZipTotalSize("Can not open file as archive"), null);
 });
 
 check("AUD-082: refuse when it does not fit, or looks like a bomb; allow normal archives", () => {

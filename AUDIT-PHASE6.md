@@ -910,7 +910,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - fix: run `7z l -slt` first, sum `Size`, compare with free space (and a sane cap/ratio), refuse or ask.
 - effort: M
 - reviewer id: TL-12
-- **Status: fixed (6G, Medium round)**, test/notes: tools-a.test.ts, tools-b.test.ts (`7z l` size/ratio guard; free-space check only on the Archive Converter path)
+- **Status: fixed (6G, Medium round; first attempt summed `ctx.exec` stdout, which keeps only the last 60 lines, so a normal multi-entry archive read as 0 bytes; corrected)**, test/notes: sizes are summed from the streamed `7z l -slt` lines (`ListingSizer`/`listedUnpackedSize` in `archiveguard.ts`, used by Unzip and the Archive Converter/Decrypt) and an incomplete listing with exit code 0 fails closed. tools-b.test.ts: >60-line listing, a real 7-Zip zip of 250 entries fed line by line, CRLF, fail-closed. Free-space check applies only on the Archive Converter/Decrypt path
 
 ### AUD-083 | Medium | Watermark PDF replaces unsupported characters with `?` without telling the user
 

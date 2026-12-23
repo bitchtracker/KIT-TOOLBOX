@@ -19,13 +19,6 @@ export function reverseProblem(p: { duration: number; fps: number; width: number
   return `Reversing needs about ${gb} GB of memory for this clip (it is held in memory as raw frames). Cut it shorter or lower the resolution first.`;
 }
 
-/** Total unpacked size from the footer of `7z l` (`<date> <size> <packed> N files, M folders`); null when there is no footer. Only the last lines of the output are needed. */
-export function sevenZipTotalSize(listing: string): number | null {
-  let total: number | null = null;
-  for (const m of listing.matchAll(/(?<=\s)(\d+)\s+(?:\d+\s+)?\d+ files?\b/g)) total = Number(m[1]);
-  return total;
-}
-
 const GiB = 1024 ** 3;
 
 /** Why unpacking `total` bytes of an archive of `archiveSize` bytes should be refused, or null. `free` = free bytes on the target drive when known. */
