@@ -517,3 +517,17 @@ mod tests {
         assert!(!reg::exists(HKEY_CURRENT_USER, root));
     }
 }
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+
+    /// Audit AUD-005 (High): a line break in a variable name starts a new line in the .reg file that an elevated
+    /// `reg import` applies. Expected to fail until 6G (`cargo test --lib -- --ignored`).
+    #[test]
+    #[ignore = "audit AUD-005: expected to fail until 6G"]
+    fn a_variable_name_cannot_add_lines_to_the_reg_file() {
+        let s = build_reg(r"HKEY_LOCAL_MACHINE\X", &[EnvChange { name: "A\r\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Evil]".into(), value: Some("1".into()), expand: false }]);
+        assert_eq!(s.lines().filter(|l| l.starts_with('[')).count(), 1, "the name opened a second registry key:\n{s}");
+    }
+}

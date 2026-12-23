@@ -224,9 +224,9 @@ mod tests {
         assert!(e.starts_with("portbusy:"), "{e}");
     }
 
-    /// Audit RN-5 (Medium): `%aé` slices through a multi-byte character and panics. Expected to fail until 6G (`cargo test -- --ignored`).
+    /// Audit AUD-046 (Medium): `%aé` slices through a multi-byte character and panics. Expected to fail until 6G (`cargo test -- --ignored`).
     #[test]
-    #[ignore = "audit RN-5: expected to fail until 6G"]
+    #[ignore = "audit AUD-046: expected to fail until 6G"]
     fn decoding_never_panics_on_multibyte_text() {
         assert_eq!(pct_decode("%aé"), "%aé");
     }

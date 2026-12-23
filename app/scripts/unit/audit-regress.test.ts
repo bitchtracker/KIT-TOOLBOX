@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { resolveOptions } from "../../src/lib/mcp/catalog.ts";
 import { convertData } from "../../src/lib/dataconv.ts";
+import { minifySql } from "../../src/lib/codefmt.ts";
 import { HEADLESS } from "../../src/lib/mcp/headless.ts";
 import { McpServer, type McpHost } from "../../src/lib/mcp/server.ts";
 import { mcpDefaults } from "../../src/lib/mcp/settings.ts";
@@ -16,14 +17,14 @@ const cases: Case[] = [];
 const t = (name: string, fn: Case["fn"]) => cases.push({ name, fn, bug: false });
 const bug = (id: string, name: string, fn: Case["fn"]) => cases.push({ name: `[${id}] ${name}`, fn, bug: true });
 
-// ---------------------------------------------------------------- AUDIT TT-1 (Critical): option text reaches ffmpeg filtergraphs
+// ---------------------------------------------------------------- AUDIT AUD-001 (Critical): option text reaches ffmpeg filtergraphs
 const colorTool = (id: string): ToolDef =>
   ({ id, name: id, desc: "", cat: "Images", aliases: [], network: "none", kind: "file", runEach: async () => {}, options: [{ key: "c", label: "Colour", type: "color", default: "#ffffff" }, { key: "t", label: "Time", type: "time", default: "0:10" }] }) as ToolDef;
-bug("TT-1", "a colour option accepts only #rgb / #rrggbb / #rrggbbaa, never filtergraph text", () => {
+bug("AUD-001", "a colour option accepts only #rgb / #rrggbb / #rrggbbaa, never filtergraph text", () => {
   assert.equal(resolveOptions(colorTool("x"), { c: "#ff8800" }).c, "#ff8800");
   for (const evil of ["white,drawtext=textfile=C\\:/secret.txt", "red:fontfile=x", "#fff;movie=a.mp4", "white[v]", "x'"]) assert.throws(() => resolveOptions(colorTool("x"), { c: evil }), undefined, evil);
 });
-bug("TT-1", "a time option accepts only a time", () => {
+bug("AUD-001", "a time option accepts only a time", () => {
   assert.equal(resolveOptions(colorTool("x"), { t: "1:30.5" }).t, "1:30.5");
   assert.throws(() => resolveOptions(colorTool("x"), { t: "5,drawtext=textfile=a" }));
 });
@@ -47,8 +48,8 @@ function server(over: Partial<ReturnType<typeof mcpDefaults>> = {}) {
 }
 const call = async (x: ReturnType<typeof server>, conn: string, id: number, name: string, args: object) => { await x.srv.onMessage(conn, JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } })); await new Promise((r) => setTimeout(r, 10)); };
 
-// ---------------------------------------------------------------- AUDIT LN-1 (High): the MCP log keeps what a text tool returned
-bug("LN-1", "the call log never contains the passwords a tool generated", async () => {
+// ---------------------------------------------------------------- AUDIT AUD-017 (High): the MCP log keeps what a text tool returned
+bug("AUD-017", "the call log never contains the passwords a tool generated", async () => {
   const x = server({ confirm: false });
   x.srv.open("pipe-1", "stdio");
   await call(x, "pipe-1", 1, "password_generator", { length: 24 });
@@ -57,8 +58,8 @@ bug("LN-1", "the call log never contains the passwords a tool generated", async 
   assert.ok(!JSON.stringify(x.logs).includes(answer), "the generated password is in the log");
 });
 
-// ---------------------------------------------------------------- AUDIT LN-3 (High): "Always allow" is keyed by a self-reported name
-bug("LN-3", "an unnamed client's 'always' does not approve the next unnamed client", async () => {
+// ---------------------------------------------------------------- AUDIT AUD-013 (High): "Always allow" is keyed by a self-reported name
+bug("AUD-013", "an unnamed client's 'always' does not approve the next unnamed client", async () => {
   const x = server();
   x.srv.open("pipe-1", "stdio");
   await call(x, "pipe-1", 1, "uuid_generator", {}); // first call: prompt, answered "always"
@@ -67,7 +68,7 @@ bug("LN-3", "an unnamed client's 'always' does not approve the next unnamed clie
   await call(x, "pipe-2", 1, "uuid_generator", {});
   assert.equal(x.prompts.length, 2, "the second, unnamed client was waved through");
 });
-bug("LN-3", "a client that claims the name of an approved client is asked again", async () => {
+bug("AUD-013", "a client that claims the name of an approved client is asked again", async () => {
   const x = server();
   x.s.clients["Claude Desktop"] = { always: true };
   x.srv.open("pipe-1", "stdio");
@@ -76,16 +77,21 @@ bug("LN-3", "a client that claims the name of an approved client is asked again"
   assert.equal(x.prompts.length, 1, "approval was inherited by name only");
 });
 
-// ---------------------------------------------------------------- AUDIT PA-1 / PA-2 (High): Data Converter changes the data
-bug("PA-1", "integers above 2^53 survive a conversion", () => {
+// ---------------------------------------------------------------- AUDIT AUD-014 (High): Data Converter changes the data
+bug("AUD-014", "integers above 2^53 survive a conversion", () => {
   const r = convertData('{"id": 12345678901234567890}', "json", "json");
   assert.match(r.out, /12345678901234567890/);
   assert.match(convertData('{"id": 12345678901234567890}', "json", "yaml").out, /12345678901234567890/);
 });
-bug("PA-2", "XML text such as 2.10, +4915… or 0042 stays text", () => {
+bug("AUD-014", "XML text such as 2.10, +4915… or 0042 stays text", () => {
   const out = convertData("<a><v>2.10</v><p>+49151</p><z>0042</z></a>", "xml", "json").out;
   const j = JSON.parse(out);
   assert.deepEqual([j.a.v, j.a.p, j.a.z], ["2.10", "+49151", "0042"]);
+});
+
+// ---------------------------------------------------------------- AUDIT AUD-015 (High): SQL minifier treats backslash as an escape in every dialect
+bug("AUD-015", "minifySql keeps whitespace inside string literals after 'C:\\'", () => {
+  assert.equal(minifySql("SELECT 'C:\\' , 'a   b'  FROM t"), "SELECT 'C:\\','a   b' FROM t");
 });
 
 // ---------------------------------------------------------------- runner
