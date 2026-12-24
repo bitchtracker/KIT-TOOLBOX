@@ -23,6 +23,8 @@
   $effect(() => {
     const un = win.onCloseRequested(async (ev) => {
       if (closeConfirmed) return;
+      // nothing running: let the window close as usual (Tauri then destroys it, see core:window:allow-destroy)
+      if (!closePrompts(running, rec.status === "recording").length) return;
       ev.preventDefault();
       if (closeAsking) return;
       closeAsking = true;

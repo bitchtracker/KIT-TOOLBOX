@@ -53,3 +53,13 @@ assert.doesNotMatch(systemSaveQuestion(2, true), /administrator permission/);
 assert.match(systemSaveQuestion(2, false), /2 changes.*administrator permission/);
 
 console.log("ui1 ok");
+
+// The title bar's close handler uses onCloseRequested; Tauri then destroys the window itself, which needs this permission.
+// Without it the X button silently does nothing.
+{
+  const { readFileSync } = await import("node:fs");
+  const caps = JSON.parse(readFileSync(new URL("../../src-tauri/capabilities/default.json", import.meta.url), "utf8"));
+  assert.ok(caps.permissions.includes("core:window:allow-destroy"), "core:window:allow-destroy is missing: the Close button cannot close the window");
+  assert.ok(caps.permissions.includes("core:window:allow-close"));
+  console.log("ui1 close permissions ok");
+}
