@@ -148,7 +148,7 @@ Each finding: id, severity, title, where, what, repro, fix, effort. "also report
 - effort: M
 - also reported as: LS-07
 - reviewer id: RM-01
-- **Status: fixed in `045d812`**, test: engines tests `install_policy_fails_closed`, `redirect_targets_use_the_host_policy`, fix-engines.test.ts
+- **Status: fixed in `045d812`**, test: engines tests `install_policy_fails_closed`, `redirect_targets_use_the_host_policy`, fix-engines.test.ts Follow-up: the "install anyway" flag was sent as `allowUnverified` but Rust reads `allow_unverified`, so confirmed installs were still refused; fixed in the 0.22.0 release commit, Rust test `install_args_read_allow_unverified`
 
 ### AUD-010 | High | Storage Explorer silently drops most of the tree (depth-first node budget); treemap sizes don't add up and nothing says so
 

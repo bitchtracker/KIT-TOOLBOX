@@ -908,6 +908,15 @@ mod tests {
         assert_eq!(engine_of_program("soffice"), None);
     }
 
+    /// The key the frontend sends must be the one serde reads: a misnamed key silently meant "never confirmed".
+    #[test]
+    fn install_args_read_allow_unverified() {
+        let a: InstallArgs = serde_json::from_str(r#"{"id":"qpdf","version":"1","url":"https://github.com/qpdf/qpdf/x.zip","sha256":null,"allow_unverified":true,"archive":"zip","expect":null}"#).unwrap();
+        assert!(a.allow_unverified);
+        let b: InstallArgs = serde_json::from_str(r#"{"id":"qpdf","version":"1","url":"u","sha256":null,"archive":"zip","expect":null}"#).unwrap();
+        assert!(!b.allow_unverified);
+    }
+
     #[test]
     fn listing_names() {
         assert!(has_name("  Enc  libx264   H.264\n V....D libx265 HEVC", "libx265") || has_name(" V....D libx265  HEVC", "libx265"));

@@ -43,7 +43,9 @@ const reset = () => E(`E.resetEngineCache(); return true;`);
 const sha = (p) => createHash("sha256").update(readFileSync(p)).digest("hex");
 const BUNDLED = ["yt-dlp.exe", "ffmpeg.exe", "ffprobe.exe", "qpdf.exe", "qpdf30.dll", "7z.exe", "7z.dll", "exiftool.exe", "avcodec-63.dll"];
 const before = Object.fromEntries(BUNDLED.map((f) => [f, sha(join(BIN, f))]));
-const ENC_CACHE = join(process.env.APPDATA ?? "", "Kit", "encoders.json");
+// a debug exe with a portable.txt next to it keeps its data (and the encoder cache) in data\\ beside the exe
+const DEBUG_DIR = join(ROOT, "src-tauri", "target", "debug");
+const ENC_CACHE = existsSync(join(DEBUG_DIR, "portable.txt")) ? join(DEBUG_DIR, "data", "encoders.json") : join(process.env.APPDATA ?? "", "Kit", "encoders.json");
 let encBefore = 0;
 const psPath = (name) => { try { return execFileSync("powershell", ["-NoProfile", "-Command", `(Get-Process ${name} -ErrorAction SilentlyContinue | Select-Object -First 1).Path`], { encoding: "utf8" }).trim(); } catch { return ""; } };
 
@@ -57,7 +59,7 @@ const snap = await ev(`JSON.stringify({ raw: localStorage.getItem("kit.settings.
 rmSync(root, { recursive: true, force: true });
 mkdirSync(root, { recursive: true });
 const mock = await startEngineMock({ binDir: BIN, workDir: join(ROOT, "test", "out", "engine-mock") });
-await ev(`localStorage.setItem("kit.engines.testBase", ${J(mock.base)}); true`);
+await ev(`localStorage.setItem("kit.engines.testBase", ${J(mock.base)}); window.__asked = []; window.__askAnswer = true; true`);
 await ev(`(() => { window.__invLog = []; const t = window.__TAURI_INTERNALS__; if (!t.__orig) { t.__orig = t.invoke; t.invoke = (c, a, o) => { window.__invLog.push([c, JSON.stringify(a ?? {})]); return t.__orig(c, a, o); }; } window.__errs = []; if (!window.__errH) { window.__errH = 1; const ce = console.error.bind(console); console.error = (...a) => { window.__errs.push(a.map(String).join(" ")); ce(...a); }; } return true; })()`);
 
 try {
@@ -91,7 +93,7 @@ try {
   check("five updates → one grouped box, nothing asks to install by itself", n1.filter((n) => n.kind === "update").length === 5 && (await ev(`!!document.querySelector("#note-group")`)) && n1.every((n) => n.kind === "update"));
   await k.screenshot(join(SHOTS, "notifications-grouped.png"));
   check("an update note has Update / Later / Release notes", J(n1.find((n) => n.id === "engine-update:yt-dlp").actions) === J(["Update", "Later", "Release notes"]));
-  check("no checksum published → the note says so", n1.find((n) => n.id === "engine-update:7zip").text.includes("not checksum-verified"));
+  check("no checksum published → the note says it will not install automatically and the button asks first", n1.find((n) => n.id === "engine-update:7zip").text.includes("lists no checksum") && n1.find((n) => n.id === "engine-update:7zip").actions.includes("Update…"));
   await clickAction("engine-update:7zip", "Later");
   check("Later dismisses the note", !(await notes()).some((n) => n.id === "engine-update:7zip"));
   for (const id of ["qpdf", "exiftool", "ffmpeg"]) await E(`N.dismissNote("engine-update:${id}"); return true;`);
@@ -160,8 +162,10 @@ try {
   await reset();
   await E(`await E.checkEngine("qpdf", true); return true;`);
   const lq = (await rows()).qpdf;
-  const mm = await inv("engine_install", { args: { id: "qpdf", version: "99.0.0", url: `${mock.base}/dl/qpdf-99.0.0-msvc64.zip`, sha256: null, archive: "zip", expect: "9999.1" } });
+  const mm = await inv("engine_install", { args: { id: "qpdf", version: "99.0.0", url: `${mock.base}/dl/qpdf-99.0.0-msvc64.zip`, sha256: null, allow_unverified: true, archive: "zip", expect: "9999.1" } });
   check("a download that reports another version than announced is rejected", !mm.ok && /reports version/.test(mm.e) && !existsSync(join(root, "qpdf", "99.0.0")), J(mm));
+  const nc = await inv("engine_install", { args: { id: "qpdf", version: "99.0.0", url: `${mock.base}/dl/qpdf-99.0.0-msvc64.zip`, sha256: null, archive: "zip", expect: null } });
+  check("an install without a published checksum is refused unless the user confirmed it", !nc.ok && /no checksum is published/.test(nc.e) && !existsSync(join(root, "qpdf", "99.0.0")), J(nc));
   const bs = await inv("engine_install", { args: { id: "qpdf", version: "99.0.0", url: `${mock.base}/dl/qpdf-99.0.0-msvc64.zip`, sha256: "f".repeat(64), archive: "zip", expect: null } });
   check("the checksum is enforced in Rust as well", !bs.ok && /checksum/.test(bs.e));
   const bl = await inv("engine_install", { args: { id: "qpdf", version: "99.0.0", url: "https://example.org/qpdf.zip", sha256: null, archive: "zip", expect: null } });
@@ -176,6 +180,12 @@ try {
   const q = await inv("run_capture", { program: "qpdf", args: ["--version"] });
   const x = await ev(`window.__kit.backend.exiftoolRun(["-ver"]).then((r) => r.stdout ?? JSON.stringify(r))`);
   check("both run from the updated copies", q.ok && q.v.code === 0 && /13\.\d+/.test(String(x)), String(x).slice(0, 80));
+  await E(`E.resetEngineCache(); return true;`);
+  // 7-Zip lists no checksum: declining the "install anyway" question installs nothing, accepting it goes on
+  await ev(`window.__asked = []; window.__askAnswer = false; true`);
+  await E(`await E.checkEngine("7zip", true); await E.installEngine("7zip"); return true;`);
+  check("no published checksum: the question is asked and 'No' installs nothing", (await ev(`window.__asked.length`)) === 1 && /lists no checksum/.test(await ev(`window.__asked[0]`)) && (await rows())["7zip"].source === "bundled" && !existsSync(join(root, "7zip")));
+  await ev(`window.__askAnswer = true; true`);
   await E(`E.resetEngineCache(); return true;`);
   // 7-Zip: the switch waits while a job is running
   await E(`await E.checkEngine("7zip", true); window.__kit.jobs.push({ id: "fake-job", toolId: "x", toolName: "Fake", status: "running", files: [], progress: 0, statusText: "", outDir: "", outputs: [], texts: [], notes: [] }); window.__p7 = E.installEngine("7zip"); return true;`);
@@ -199,7 +209,7 @@ try {
   await sleep(1500);
   const path = psPath("ffmpeg");
   check("a real ffmpeg process runs from the updated copy", path.includes("engines-test"), path);
-  const pend = await inv("engine_install", { args: { id: "ffmpeg", version: "n9.9-second", url: `${mock.base}/dl/ffmpeg-n9.9-latest-win64-gpl-shared-9.9.zip`, sha256: null, archive: "zip", expect: null } });
+  const pend = await inv("engine_install", { args: { id: "ffmpeg", version: "n9.9-second", url: `${mock.base}/dl/ffmpeg-n9.9-latest-win64-gpl-shared-9.9.zip`, sha256: null, allow_unverified: true, archive: "zip", expect: null } });
   check("a second FFmpeg version can be prepared while one runs", pend.ok, J(pend));
   const busy = await inv("engine_activate", { id: "ffmpeg", version: "n9.9-second" });
   check("but it is never switched while an ffmpeg process is running", !busy.ok && /^busy/.test(busy.e), J(busy));
@@ -213,7 +223,8 @@ try {
   const rf2 = (await rows()).ffmpeg;
   check("once it has stopped, the switch works and keeps one previous version", sw.ok && rf2.active === "n9.9-second" && rf2.previous?.startsWith("n9.9-2027"), J(rf2));
   await E(`await E.rollbackEngine("ffmpeg"); return true;`);
-  await E(`await E.rollbackEngine("ffmpeg"); return true;`);
+  // the encoder re-detection after the first rollback runs ffmpeg for a moment, and a running ffmpeg blocks the next switch: retry until it has finished
+  await until(async () => { await E(`await E.rollbackEngine("ffmpeg"); return true;`); return (await rows()).ffmpeg.source === "bundled"; }, 30000, 1000);
   const rf3 = (await rows()).ffmpeg;
   const eps3 = await E(`return await window.__kit.backend.engines();`);
   check("rolled back twice: bundled FFmpeg again, updated folders deleted", rf3.source === "bundled" && eps3.ffmpeg_dir === eps3.bin_dir && !existsSync(join(root, "ffmpeg", "n9.9-second")), J(rf3));

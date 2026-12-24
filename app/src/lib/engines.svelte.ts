@@ -69,6 +69,16 @@ function endpoints(): Endpoints {
 }
 const testing = () => endpoints() !== REAL_ENDPOINTS;
 
+/** The native yes/no question. Dev builds talking to the test publisher let the test script answer it (`window.__askAnswer`). */
+const askUser = (message: string, opts: { title: string; kind: "warning" }) => {
+  const w = window as unknown as { __askAnswer?: boolean; __asked?: string[] };
+  if (import.meta.env.DEV && testing() && typeof w.__askAnswer === "boolean") {
+    (w.__asked ??= []).push(message);
+    return Promise.resolve(w.__askAnswer);
+  }
+  return ask(message, opts);
+};
+
 const http = (url: string, etag?: string | null) => invoke<HttpReply>("engine_http", { url, etag: etag ?? null });
 
 const rowOf = (id: string) => eng.rows.find((r) => r.id === id);
@@ -218,7 +228,7 @@ export async function installEngine(id: EngineId, auto = false) {
   let allowUnverified = false;
   if (!version && !installsUnattended(l)) {
     if (auto) return; // Install automatically never installs an unverified download
-    allowUnverified = await ask(
+    allowUnverified = await askUser(
       `The publisher lists no checksum for ${r.name} ${shortVersion(id, l.version)}, so Kit cannot check that the download is genuine. It would be downloaded from ${l.source}, tested and then used by Kit's tools. Install it anyway?`,
       { title: "No published checksum", kind: "warning" },
     );

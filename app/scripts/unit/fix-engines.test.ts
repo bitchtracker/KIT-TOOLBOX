@@ -16,9 +16,9 @@ const base: Latest = { version: "2026.12.20", expect: "2026.12.20", url: "https:
 const sha = "b".repeat(64);
 check("no checksum: not installable unattended", !installsUnattended(base));
 check("checksum: installable unattended", installsUnattended({ ...base, sha256: sha }));
-check("no checksum, not confirmed: allowUnverified false", installArgs("yt-dlp", base, true, false).allowUnverified === false);
-check("no checksum, confirmed: allowUnverified true", installArgs("yt-dlp", base, true, true).allowUnverified === true);
-check("with a checksum a stray confirmation is dropped", installArgs("yt-dlp", { ...base, sha256: sha }, true, true).allowUnverified === false);
+check("no checksum, not confirmed: allow_unverified false", installArgs("yt-dlp", base, true, false).allow_unverified === false);
+check("no checksum, confirmed: allow_unverified true", installArgs("yt-dlp", base, true, true).allow_unverified === true);
+check("with a checksum a stray confirmation is dropped", installArgs("yt-dlp", { ...base, sha256: sha }, true, true).allow_unverified === false);
 check("install args carry the hash and the version check", (() => {
   const a = installArgs("yt-dlp", { ...base, sha256: sha }, true, false);
   return a.sha256 === sha && a.expect === "2026.12.20" && a.url === base.url && a.archive === "exe" && installArgs("yt-dlp", base, false, false).expect === null;

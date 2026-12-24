@@ -218,9 +218,9 @@ export function installsUnattended(l: Pick<Latest, "sha256">): boolean {
   return l.sha256 !== null;
 }
 
-/** The arguments of the `engine_install` command. `allowUnverified` is set only after the user confirmed "no published checksum". */
+/** The arguments of the `engine_install` command. `allow_unverified` is set only after the user confirmed "no published checksum". */
 export function installArgs(id: EngineId, l: Latest, expect: boolean, allowUnverified: boolean) {
-  return { id, version: l.version, url: l.url, sha256: l.sha256, allowUnverified: allowUnverified && l.sha256 === null, archive: l.archive, expect: expect ? l.expect : null };
+  return { id, version: l.version, url: l.url, sha256: l.sha256, allow_unverified: allowUnverified && l.sha256 === null, archive: l.archive, expect: expect ? l.expect : null };
 }
 
 // ---------------------------------------------------------------- scheduling
