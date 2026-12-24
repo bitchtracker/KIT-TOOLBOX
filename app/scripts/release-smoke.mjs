@@ -214,7 +214,7 @@ if (mcpCheck.exe) {
 }
 const mcpOk = mcpCheck.exe && /Settings → MCP server/.test(mcpCheck.off) && mcpCheck.server === "kit" && mcpCheck.tools >= 80 && mcpCheck.system === 0;
 console.log(`MCP: kit-mcp.exe ${mcpCheck.exe ? "bundled" : "MISSING"}; server off → "${mcpCheck.off.slice(0, 60)}"; on → ${mcpCheck.server}, ${mcpCheck.tools} tools, ${mcpCheck.system} System tools`);
-const EXPECT_VERSION = "0.21.0";
+const EXPECT_VERSION = "0.22.0";
 const installer = portable ? join(ROOT, "src-tauri", "target", "release", "bundle", "portable", `Kit_${EXPECT_VERSION}_x64-portable.zip`) : join(ROOT, "src-tauri", "target", "release", "bundle", "nsis", `Kit_${EXPECT_VERSION}_x64-setup.exe`);
 const openOk = Object.entries(r2.opened).every(([n, o]) => o.found && o.heading === n && o.errors.length === 0);
 const expectCats = { All: 160, Video: 28, Audio: 16, Images: 20, PDF: 21, Documents: 7, Files: 12, "AI Tools": 8, Converters: 4, Developer: 24, System: 20 };
@@ -228,7 +228,7 @@ console.log(`version UI=${r2.uiVersion} (want ${EXPECT_VERSION}), installer ${ex
 console.log(ok2 ? "RELEASE ROUND-3 CHECKS: PASS" : "RELEASE ROUND-3 CHECKS: FAIL");
 
 await send("Page.captureScreenshot", { format: "png" }).then((s) =>
-  import("node:fs").then((fs) => fs.writeFileSync(join(ROOT, "test", "release.png"), Buffer.from(s.data, "base64"))));
+  import("node:fs").then((fs) => fs.writeFileSync(join(ROOT, "test", "out", "release.png"), Buffer.from(s.data, "base64"))));
 // Restore the user's settings (Recent list etc.) and reload so the in-memory copy can't write the test state back.
 await ev(`(() => { const v = ${JSON.stringify(savedSettings)}; if (v === null) localStorage.removeItem(${JSON.stringify(SETTINGS_KEY)}); else localStorage.setItem(${JSON.stringify(SETTINGS_KEY)}, v); setTimeout(() => location.reload(), 50); return true; })()`);
 ws.close();

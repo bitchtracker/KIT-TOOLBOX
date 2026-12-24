@@ -580,9 +580,29 @@ fn remove_file_sync(path: &str) -> Result<(), String> {
     if p.is_dir() {
         return Err(format!("{path}: folders are only removed inside Kit's own temp folder"));
     }
-    fsops::recycle(vec![path.to_string()])?;
+    match fsops::recycle(vec![path.to_string()]) {
+        Ok(_) => {}
+        // Recycle Bin turned off on this drive: the file goes to a "Kit review" folder next to it (never deleted for good).
+        Err(_) if !fsops::recycle_bin_enabled(path.to_string()) => move_to_review(p)?,
+        Err(e) => return Err(e),
+    }
     release_reservation(p);
     Ok(())
+}
+
+/// Moves `p` into `<its folder>\Kit review\` under a free name; the user can delete that folder when they are sure.
+fn move_to_review(p: &Path) -> Result<(), String> {
+    let dir = p.parent().ok_or_else(|| format!("{}: no folder", p.display()))?.join("Kit review");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let name = p.file_name().ok_or_else(|| format!("{}: no file name", p.display()))?.to_string_lossy().to_string();
+    let (stem, ext) = match name.rfind('.') { Some(i) if i > 0 => (name[..i].to_string(), name[i..].to_string()), _ => (name.clone(), String::new()) };
+    let mut dest = dir.join(&name);
+    let mut n = 2;
+    while dest.exists() {
+        dest = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
+    }
+    std::fs::rename(p, &dest).map_err(|e| format!("{}: {e}", p.display()))
 }
 
 #[tauri::command(async)]
@@ -619,7 +639,7 @@ fn reservation_key(p: &Path) -> String {
     p.to_string_lossy().to_lowercase()
 }
 
-fn release_reservation(p: &Path) {
+pub(crate) fn release_reservation(p: &Path) {
     if let Some(map) = HANDED_OUT.lock().unwrap().as_mut() {
         map.remove(&reservation_key(p));
     }
@@ -1141,8 +1161,44 @@ mod audit_tests {
         let r = remove_file_sync(&outside.to_string_lossy());
         if r.is_err() {
             assert!(outside.exists(), "a refused delete must leave the file");
+        } else if !outside.exists() && d.join("Kit review").join("a.docx").exists() {
+            // Recycle Bin off on this drive: the file is kept in the review folder, never gone for good
+            assert_eq!(std::fs::read(d.join("Kit review").join("a.docx")).unwrap(), b"mine");
         }
         let _ = std::fs::remove_dir_all(&kit);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A name handed out by `unique_path` and then used through `move_path` is free again once the file is moved away (organize, undo, organize).
+    #[test]
+    fn moved_in_then_moved_out_name_is_free_again() {
+        let d = std::env::temp_dir().join(format!("kit-undo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let src = d.join("src.txt");
+        std::fs::write(&src, b"x").unwrap();
+        let dest = unique_path(d.to_string_lossy().to_string(), "Urlaub.txt".into());
+        fsops::move_path(src.to_string_lossy().to_string(), dest.clone()).unwrap();
+        fsops::move_path(dest.clone(), src.to_string_lossy().to_string()).unwrap(); // undo
+        let again = unique_path(d.to_string_lossy().to_string(), "Urlaub.txt".into());
+        assert_eq!(again, dest, "the undone name was still reserved");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// With the Recycle Bin off, a removed file lands in "Kit review" next to it, and a second file of the same name does not replace the first.
+    #[test]
+    fn review_folder_keeps_every_file() {
+        let d = std::env::temp_dir().join(format!("kit-review-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("a.txt");
+        std::fs::write(&f, b"one").unwrap();
+        move_to_review(&f).unwrap();
+        std::fs::write(&f, b"two").unwrap();
+        move_to_review(&f).unwrap();
+        assert!(!f.exists());
+        assert_eq!(std::fs::read(d.join("Kit review").join("a.txt")).unwrap(), b"one");
+        assert_eq!(std::fs::read(d.join("Kit review").join("a (2).txt")).unwrap(), b"two");
         let _ = std::fs::remove_dir_all(&d);
     }
 

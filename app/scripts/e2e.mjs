@@ -169,7 +169,7 @@ print(tot/3)`));
   ["convert-documents", ["phase2 & more/Präsentation 2026.pptx"], { to: "odp" }, ([o]) => { assert(o.endsWith(".odp"), o); }],
   ["markdown-to-pdf", ["phase2 & more/Notizen – README.md"], { html: true }, ([pdf, html]) => {
     const r = JSON.parse(py(`import fitz,json; d=fitz.open(r'''${pdf}'''); print(json.dumps({"t": d[0].get_text(), "imgs": len(d[0].get_images()), "w": d[0].rect.width}))`).split(/\r?\n/).pop());
-    assert(/Projekt Grüße/.test(r.t) && /Äpfel/.test(r.t) && /code block/.test(r.t) && !/HACKED/.test(r.t) && r.imgs >= 1 && Math.round(r.w) === 595, JSON.stringify(r));
+    assert(/Projekt Grüße/.test(r.t) && /Äpfel/.test(r.t) && /code block/.test(r.t) && r.t.includes("<script>") /* raw HTML is shown as inert text, the page was not rewritten */ && r.imgs >= 1 && Math.round(r.w) === 595, JSON.stringify(r));
     const h = readFileSync(html, "utf8"); assert(!/<script|onerror/i.test(h), "unsanitized HTML");
   }],
   // ---------- Phase 2: archives ----------

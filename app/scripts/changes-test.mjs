@@ -998,7 +998,8 @@ print(json.dumps(dict(white=all(p==(255,255,255,255) for p in w), grey=all(p==(5
     await waitFor(`document.querySelector("#exif-file")?.textContent?.includes("Strip")`, 20000);
     await waitFor(`document.querySelectorAll("tr.editable").length > 5`, 20000);
     // a tag ExifTool doesn't know: write fails cleanly, no leftover copy
-    const before = readdirSync(outDay()).length;
+    const outFiles = () => readdirSync(outDay()).filter((n) => n !== "Kit review"); // with the Recycle Bin off, removed leftovers wait in "Kit review"
+    const before = outFiles().length;
     await setVal("#exif-add-tag", "XMP-dc:NoSuchTagKit");
     await setVal("#exif-add-value", "x");
     await click("#exif-add");
@@ -1006,7 +1007,7 @@ print(json.dumps(dict(white=all(p==(255,255,255,255) for p in w), grey=all(p==(5
     await waitFor(`!!document.querySelector("#exif-result")`, 30000);
     const r1 = await ev(`document.querySelector("#exif-result").innerText`);
     assert(/not defined|Nothing was changed/i.test(r1), "unknown tag not reported: " + r1);
-    assert(readdirSync(outDay()).length === before, "a failed write left a file behind");
+    assert(outFiles().length === before, "a failed write left a file behind");
     await ev(`[...document.querySelectorAll("#exif-pending button")].find((b) => b.textContent === "Discard").click()`);
     // remove all metadata into a copy
     await click("#exif-strip");

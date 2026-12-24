@@ -59,6 +59,7 @@ async function runJob(id, file, over) {
     const opts = { ...k.state.defaultsFor(t), ...${J(over ?? {})} };
     const job = k.startJob(t, files, opts);
     while (job.status === "running") await new Promise(r => setTimeout(r, 100));
+    await new Promise(r => setTimeout(r, 500)); // the output size is added just after the status flips
     return JSON.parse(JSON.stringify(job));
   })()`);
 }

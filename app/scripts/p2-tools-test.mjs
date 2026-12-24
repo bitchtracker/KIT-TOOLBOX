@@ -80,6 +80,7 @@ const tests = {
     await open("text-diff");
     await set("#diff-a", "eins\nzwei\ndrei\n");
     await set("#diff-b", "eins\n2\ndrei\nvier\n");
+    await sleep(800); // the diff runs in a worker
     const st = await text("#diff-stats");
     const ins = await all("#diff-out ins"), del = await all("#diff-out del");
     assert(/\+2/.test(st) && /−1/.test(st) && ins.join("|") === "2|vier" && del.join("|") === "zwei", `${st} ins=${ins} del=${del}`);
@@ -88,10 +89,12 @@ const tests = {
     await open("regex-tester");
     await set("#re-pattern", "(?<user>\\w+)@(\\w+)\\.com");
     await set("main textarea", "anna@example.com, ben@test.com, nope@x.org");
+    await sleep(800); // matching runs in a worker after a short debounce
     const n = await text("#re-count");
     await clickText("Replace", "main label") .catch(() => ev(`(() => { [...document.querySelectorAll("main label")].find(l => /Replace/.test(l.textContent)).querySelector("input").click(); return true; })()`));
     await sleep(80);
     await set('main input[placeholder^="Replacement"]', "$<user> at $2");
+    await sleep(800);
     const r = await text("#re-replaced");
     assert(n === "2" && r === "anna at example, ben at test, nope@x.org", `count ${n}, replaced "${r}"`);
   },

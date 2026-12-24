@@ -113,6 +113,16 @@ fn is_cross_device(e: &std::io::Error) -> bool {
 /// Creates missing parent folders. Files move across drives by copy + delete.
 #[tauri::command(async)]
 pub fn move_path(from: String, to: String) -> Result<(), String> {
+    let r = move_path_inner(&from, &to);
+    if r.is_ok() {
+        // the name `unique_path` handed out for `to` is now a real file; a later undo must not leave it "taken"
+        crate::release_reservation(Path::new(&to));
+    }
+    r
+}
+
+fn move_path_inner(from: &str, to: &str) -> Result<(), String> {
+    let (from, to) = (from.to_string(), to.to_string());
     let (src, dst) = (Path::new(&from), Path::new(&to));
     if !src.exists() {
         return Err(format!("{from} no longer exists"));
@@ -339,6 +349,7 @@ pub fn recycle(paths: Vec<String>) -> Result<usize, String> {
             continue;
         }
         if !Path::new(p).exists() {
+            crate::release_reservation(Path::new(p)); // a name handed out for an output that was never written
             continue; // already gone
         }
         match recycle_one(p) {

@@ -1,6 +1,6 @@
 [package]
 name = "kit-mcp"
-version = "0.21.0"
+version = "0.22.0"
 description = "Kit MCP bridge: connects an MCP client's stdio to the running Kit"
 edition = "2021"
 
